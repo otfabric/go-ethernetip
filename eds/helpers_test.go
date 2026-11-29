@@ -5,6 +5,7 @@ package eds
 import (
 	"fmt"
 	"go/ast"
+	"go/build"
 	"go/importer"
 	goparser "go/parser"
 	"go/token"
@@ -65,6 +66,14 @@ func typeCheck(t testing.TB, src []byte) (*ast.File, *types.Scope) {
 	typeMu.Lock()
 	defer typeMu.Unlock()
 	if typeImporter == nil {
+		// The source importer reads packages through build.Default. Its
+		// CgoEnabled follows the test binary: under GOARCH=386 on an
+		// amd64 host the binary is 386, so go/build enables cgo and the
+		// importer runs "go tool cgo" for net, which needs a 32-bit C
+		// toolchain the host may not have. The library uses no cgo and
+		// the go command builds it with cgo off when cross-compiling, so
+		// type-check the same pure Go files.
+		build.Default.CgoEnabled = false
 		typeImporter = importer.ForCompiler(typeFset, "source", nil)
 	}
 	file, err := goparser.ParseFile(typeFset, "gen.go", src, goparser.ParseComments)
