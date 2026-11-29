@@ -61,6 +61,17 @@ func startAdapter(t testing.TB, opts ...server.Option) *adapter {
 // startAdapterAt is startAdapter on a given TCP address.
 func startAdapterAt(t testing.TB, addr string, opts ...server.Option) *adapter {
 	t.Helper()
+	a, err := tryStartAdapterAt(t, addr, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+// tryStartAdapterAt is startAdapterAt that returns the error of Listen
+// instead of failing the test.
+func tryStartAdapterAt(t testing.TB, addr string, opts ...server.Option) (*adapter, error) {
+	t.Helper()
 	opts = append([]server.Option{
 		server.WithIdentity(testIdentity),
 		server.WithIOAddress("127.0.0.1:0"),
@@ -87,7 +98,8 @@ func startAdapterAt(t testing.TB, addr string, opts ...server.Option) *adapter {
 	}
 	a.out.OnWrite(func(data []byte, _ bool) { _ = a.in.SetData(data) })
 	if err := srv.Listen(addr); err != nil {
-		t.Fatal(err)
+		_ = srv.Close()
+		return nil, err
 	}
 	a.addr = srv.Addr().String()
 	done := make(chan error, 1)
@@ -103,11 +115,11 @@ func startAdapterAt(t testing.TB, addr string, opts ...server.Option) *adapter {
 			t.Error("Serve did not return after Close")
 		}
 	})
-	return a
+	return a, nil
 }
 
 // startUDPAdapter is startAdapter for a test of ListIdentity over UDP. The
-// server opens its UDP socket on the number of its ephemeral TCP port and
+// server opens its UDP socket on the number of its TCP port and
 // carries on without one when that number is taken: every test package
 // binds ephemeral UDP ports, and Windows hands out the same numbers for TCP
 // and UDP, so the datagram of such a test would reach another socket. An
@@ -116,7 +128,19 @@ func startUDPAdapter(t testing.TB, opts ...server.Option) *adapter {
 	t.Helper()
 	const attempts = 20
 	for range attempts {
-		a := startAdapter(t, opts...)
+		// The number of a UDP port that was free a moment ago, not the
+		// next ephemeral TCP port: Windows hands out TCP ports in order,
+		// so retries on ephemeral TCP ports can walk a run of UDP numbers
+		// that other packages hold.
+		port, err := freeUDPPort()
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, err := tryStartAdapterAt(t, net.JoinHostPort("127.0.0.1", port), opts...)
+		if err != nil {
+			t.Logf("TCP port %s is taken: trying another port (%v)", port, err)
+			continue
+		}
 		if a.srv.UDPAddr() != nil {
 			return a
 		}
@@ -124,6 +148,18 @@ func startUDPAdapter(t testing.TB, opts ...server.Option) *adapter {
 	}
 	t.Fatalf("no adapter with a UDP socket in %d attempts", attempts)
 	return nil
+}
+
+// freeUDPPort returns the number of a UDP port on loopback that was free
+// when it was asked for.
+func freeUDPPort() (string, error) {
+	c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = c.Close() }()
+	_, port, err := net.SplitHostPort(c.LocalAddr().String())
+	return port, err
 }
 
 func dial(t testing.TB, addr string, opts ...client.Option) *client.Client {
