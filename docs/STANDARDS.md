@@ -17,7 +17,9 @@ The implementation is built from:
   copied;
 - public documents: Rockwell Automation's *Logix 5000 Controllers Data
   Access* (1756-PM020) for the Logix services, IANA's port registry (44818,
-  2222, 2221), vendor documentation of CIP Security ports;
+  2222, 2221), vendor documentation of CIP Security ports, ODVA's public
+  *Specification Mandatory Change List* (PUB00317) for what Volume 8
+  changed;
 - the codes recorded per entry in [CATALOG.md](../CATALOG.md).
 
 Where public information is missing, the library follows what the
@@ -59,9 +61,38 @@ as EtherNet/IP (`dtls.port 2221 enip`); EtherNet/IP over TLS is therefore
 the encapsulation protocol unchanged inside a TLS stream, which is what the
 library sends and what `interop/tlspeers` checks against the dissector.
 
-Implemented: the TLS transport (`client.WithTLS`, `server.WithTLS`), with
-the security of `crypto/tls`; with it the server serves nothing on UDP
-2221, whose registration is DTLS. Not implemented:
+ODVA's public [*Specification Mandatory Change
+List*](https://www.odva.org/wp-content/uploads/2026/04/PUB00317_ODVA-specification-mandatory-change-list_R23_rev3.pdf)
+(PUB00317 R23 rev3, updated 2 April 2026; a summary of changes, not the
+specification; its effective date is when conformance testing enforces a
+change) names further Volume 8 requirements. The library follows none of
+them; they are recorded here so that no reader takes TLS support for CIP
+Security:
+
+- Volume 8 edition 1.20 (published November 2025, effective May 2027):
+  opening a non-secure Class 0/1 connection on UDP 2222 with a
+  Forward_Open sent over TLS on TCP 2221 is deprecated, and new devices
+  may not offer it. The library's server accepts such a Forward_Open, and
+  its scanner sends one, unless the application refuses it
+  ([SECURITY.md](../SECURITY.md#secure-only-operation)).
+- Volume 8 edition 1.21 (published and effective April 2026): EtherNet/IP
+  over TLS and DTLS use TLS 1.2 and DTLS 1.2 only. The library uses
+  `crypto/tls` as configured, which negotiates TLS 1.3 unless `MaxVersion`
+  is TLS 1.2.
+- Volume 8 editions 1.13 to 1.18: required and recommended cipher suites
+  (Tables 3-5.4 and 3-5.5, not public), pre-shared-key suites for the
+  resource-constrained profile, Encrypt-then-MAC (RFC 7366) with AES-CBC
+  suites, DTLS timeouts that cannot be disabled, the pull model of
+  configuration. `crypto/tls` has no pre-shared keys; the library checks
+  no suite list.
+
+Implemented, and only this: EtherNet/IP over TLS for explicit messaging
+(`client.WithTLS`, `server.WithTLS`), with the security of `crypto/tls`;
+with it the server serves nothing on UDP 2221, whose registration is DTLS.
+That is TLS support. Enabling it does not turn off plain EtherNet/IP on
+44818 or cleartext I/O on 2222; secure-only and mixed operation are the
+application's choice ([SECURITY.md](../SECURITY.md#tls-support-is-not-cip-security)).
+Not implemented:
 
 - DTLS for Class 0/1 I/O: the Go standard library has none and the module
   has no dependencies; how a Forward_Open over TLS selects DTLS, and how

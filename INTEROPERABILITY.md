@@ -37,7 +37,7 @@ sources in [CATALOG.md](CATALOG.md).
 | Encapsulation status codes | ✅ (`*EncapError`) | ✅ | Implemented |
 | Common packet format: null, connected and sequenced address, connected and unconnected data, identity, services, Sockaddr Info O->T and T->O | ✅ | ✅ | Interop verified |
 | Encapsulation inactivity timeout (TCP/IP attribute 13) | — | ✅ | Implemented |
-| EtherNet/IP over TLS (CIP Security transport, TCP 2221) | ✅ | ✅ | Implemented: TLS 1.2 and 1.3 against OpenSSL in both roles, the stream decoded by Wireshark ([below](#ethernetip-over-tls)); no EtherNet/IP peer that implements it |
+| EtherNet/IP over TLS (TCP 2221; TLS support, not CIP Security) | ✅ | ✅ | Implemented: TLS 1.2 and 1.3 against OpenSSL in both roles, the stream decoded by Wireshark ([below](#ethernetip-over-tls)); no EtherNet/IP peer that implements it |
 | IndicateStatus, Cancel | — | answered "invalid command" | Not implemented: legacy commands |
 
 ### CIP

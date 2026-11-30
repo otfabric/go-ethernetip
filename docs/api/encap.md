@@ -31,8 +31,8 @@ const (
 	TCPPort = 44818
 	// IOPort is the implicit (I/O) messaging port, UDP (2222).
 	IOPort = 2222
-	// SecurePort is EtherNet/IP over TLS (TCP) and DTLS (UDP), CIP
-	// Security (2221).
+	// SecurePort is the port IANA registers for EtherNet/IP over TLS (TCP)
+	// and over DTLS (UDP), 2221.
 	SecurePort = 2221
 )
 ```

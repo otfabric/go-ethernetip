@@ -38,8 +38,11 @@ The library provides:
 - **Electronic Data Sheets**: parser, validation, writer, an EDS builder,
   and a generator of Go constants, assembly structs and scanner
   configurations from an EDS file
-- **EtherNet/IP over TLS** (the transport of CIP Security, port 2221) for
-  explicit messaging, with `crypto/tls`
+- **EtherNet/IP over TLS** (TCP 2221) for explicit messaging, with
+  `crypto/tls`. This is TLS support, not CIP Security: enabling it does not
+  turn off plain EtherNet/IP on 44818 or cleartext I/O on 2222, and DTLS
+  and the CIP Security objects are not implemented
+  ([SECURITY.md](SECURITY.md#tls-support-is-not-cip-security))
 - What production use needs: `context.Context` on every call, typed and
   sentinel errors with the peer's general and extended status, structured
   logging, metrics hooks, bounded allocations on every decoder, connection
@@ -96,8 +99,8 @@ see where more interop or more features would help.
 | ListIdentity over UDP, discovery | C, T; broadcast | ✅ | ✅ | ✅ | C, T | — | — | broadcast only | ✅ | ✅ | ✅ | unicast ¹ | — | C, T; broadcast |
 | ListServices | C, T | ✅ | — | — | C, T | — | C ² | — | ✅ | TCP | — | — | ✅ | — |
 | ListInterfaces | C, T | ✅ | — | — | T | — | — | — | — | — | — | — | not tested | — |
-| EtherNet/IP over TLS (port 2221) | explicit messaging | — | — | — | — | — | — | — | — | — | — | — | — | — |
-| CIP Security beyond TLS (DTLS, security objects) | — (open issue) | — | — | — | — | — | — | — | — | — | — | — | — | — |
+| EtherNet/IP over TLS (port 2221) | explicit messaging (TLS support, not CIP Security) | — | — | — | — | — | — | — | — | — | — | — | — | — |
+| CIP Security (DTLS, security objects, profile) | — (not implemented) | — | — | — | — | — | — | — | — | — | — | — | — | — |
 | **Explicit messaging** | | | | | | | | | | | | | |  |
 | Get_Attribute_Single | C, T | ✅ | ✅ | ✅ | C, T | C ³ | C ² | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | C, T |
 | Set_Attribute_Single | C, T | ✅ | ✅ | ✅ | C, T | C ³ | C ² | ✅ | — | ✅ | ✅ | ✅ | ✅ | C, T |
@@ -392,10 +395,14 @@ claim.** See [docs/STANDARDS.md](docs/STANDARDS.md).
 
 ## Limitations
 
-- **CIP Security**: EtherNet/IP over TLS for explicit messaging only; DTLS
-  for I/O and the CIP Security, EtherNet/IP Security and Certificate
-  Management objects are not implemented (no DTLS in the standard library,
-  no reference peer in the interop suite).
+- **CIP Security is not supported.** The library has EtherNet/IP over TLS
+  for explicit messaging only; DTLS for I/O, the CIP Security, EtherNet/IP
+  Security and Certificate Management objects and the CIP Security profile
+  are not implemented (ODVA Volume 8 is not available, no DTLS in the
+  standard library, no reference peer in the interop suite). With TLS
+  enabled, I/O still runs in clear on UDP 2222 and plain EtherNet/IP is
+  not turned off; secure-only and mixed operation are the application's
+  choice ([SECURITY.md](SECURITY.md#tls-support-is-not-cip-security)).
 - **No routing beyond the device**: the server answers routes to its own
   slot; it does not bridge to other ports.
 - **Class 2 connections, safety (CIP Safety), motion (CIP Motion), DLR,

@@ -34,22 +34,122 @@ replace output data; anyone on the path can read and alter the traffic.
   never expose 44818 or 2222 to the Internet.
 - **Use EtherNet/IP over TLS** for explicit messaging across untrusted
   networks (`client.WithTLS`, `server.WithTLS`, port 2221), or a VPN.
-  I/O (UDP) has no protection in this library: DTLS is not implemented,
-  and the I/O connections a Forward_Open over TLS opens still run on UDP
-  2222 in the clear (refuse them with `server.WithAuthorizer` where that
-  matters).
+  Enabling TLS protects the explicit messages of that one connection and
+  nothing else: I/O (UDP) has no protection in this library, and TLS does
+  not turn plain EtherNet/IP off ([below](#tls-support-is-not-cip-security)).
 - The server checks the source **address** of O->T datagrams (not the
   port: originators send from any port). That stops other hosts, not
   spoofing on the same network.
+
+### TLS support is not CIP Security
+
+The library supports **EtherNet/IP over TLS**: the encapsulation protocol,
+unchanged, inside a TLS stream on TCP 2221, for explicit messaging. It
+does **not** support CIP Security, and nothing in it should be read as a
+claim that it does. Four things are distinct:
+
+| Term | Meaning here | Status |
+|---|---|---|
+| TLS support | Sessions, ListIdentity/ListServices/ListInterfaces over the TLS connection, unconnected requests and Class 3 connections over TLS on TCP 2221 (`client.WithTLS`, `server.WithTLS`), with `crypto/tls` as the application configures it | **Implemented**; TLS 1.2 and 1.3 against OpenSSL in both roles, the stream decoded by Wireshark; no EtherNet/IP peer that implements CIP Security has been tested |
+| Secure-only operation | A device or originator that exchanges nothing in clear: no plain encapsulation on TCP or UDP 44818, no cleartext Class 0/1 I/O on UDP 2222, no plain UDP discovery | **The application's deployment choice**: there is no switch for it. With the library as it is, it means no Class 0/1 I/O at all ([how](#secure-only-operation)) |
+| Mixed operation | TLS on 2221 for originators that use it, plain EtherNet/IP on 44818 (and cleartext I/O) for those that do not | **The application's deployment choice**: two servers ([how](#mixed-operation)) |
+| Full CIP Security profile | What ODVA's CIP Security specification (Volume 8) requires of a device or originator: DTLS for I/O and UDP messaging, the CIP Security (0x5D), EtherNet/IP Security (0x5E) and Certificate Management (0x5F) objects and their configuration, the profile's restrictions on protocol versions, cipher suites and authentication (certificates, pre-shared keys), and its rules on what may still be done in clear | **Not implemented**; Volume 8 is not available to this project ([docs/STANDARDS.md](docs/STANDARDS.md#cip-security)), and the library makes no CIP Security conformance claim |
+
+#### What enabling TLS does, and does not do
+
+At this version (pinned by `TestTLSDeploymentModes` in `e2e/tls_test.go`):
+
+- **Server.** `server.WithTLS` makes that server's TCP listener a TLS
+  listener (port 2221 when the address passed to `Listen` has none) and
+  makes `Listen` open no UDP socket on that port. Nothing else changes:
+  `Listen` still opens the server's I/O endpoint (UDP 2222 of the same
+  host, or `WithIOAddress`), a Forward_Open of a Class 0/1 connection that
+  arrives over TLS is accepted like any other, and that connection's
+  datagrams run on the I/O endpoint **in clear**. A server with `WithTLS`
+  does not listen on 44818 itself, but `WithTLS` does not stop, refuse or
+  affect any other server the application runs on 44818 or elsewhere:
+  nothing in the library turns plain EtherNet/IP off.
+- **Client.** `client.WithTLS` dials TLS (port 2221 when the address has
+  none). A scanner on that client sends its Forward_Open over TLS and
+  exchanges the connection's I/O on its own UDP endpoint in clear.
+  `client.Discover` and `client.ListIdentity` (UDP) are plain and are not
+  affected by `WithTLS`.
+
+ODVA's public list of mandatory changes (PUB00317 R23 rev3, Volume 8
+edition 1.20; [docs/STANDARDS.md](docs/STANDARDS.md#cip-security))
+deprecates exactly this: a Forward_Open sent over TLS on
+2221 that opens a non-secure Class 0/1 connection on UDP 2222, which new
+CIP Security devices may no longer offer. The library still accepts and
+sends it unless the application refuses it, as below.
+
+#### Secure-only operation
+
+On a server:
+
+1. Run one server, with `server.WithTLS`, and no server without it. Give
+   `UseListeners` no UDP socket.
+2. Set `MinVersion: tls.VersionTLS12`; for mutual authentication
+   `ClientAuth: tls.RequireAndVerifyClientCert` with `ClientCAs`, and admit
+   by the verified certificate in `server.WithAuthorizer` (`Peer.Verified`,
+   `Peer.TLS`).
+3. Refuse every Forward_Open of a Class 0/1 connection with
+   `server.WithAuthorizer` (`op.Kind == server.OpForwardOpen &&
+   op.Open.Class != 3`): its I/O would be in clear. The I/O endpoint stays
+   open (`Listen` always opens one and `UseListeners` needs one); with
+   every I/O Forward_Open refused it carries no connection and drops every
+   datagram as an unknown connection (reported to `IOMetrics.OnIODropped`,
+   and counted as `UnknownConnection` by `implicit.Endpoint.Stats` of an
+   endpoint given to `UseListeners`). To keep it off the network as well,
+   bind it to a loopback address with `server.WithIOAddress`.
+
+On a client: `client.WithTLS` with `RootCAs` (and `Certificates` for
+mutual authentication); `client.WithAllowedConnections(cip.MessageRouterPath())`
+so that no I/O Forward_Open is sent, the Class 3 connection of
+`Client.OpenConnection` only; no `client.Discover` or `client.ListIdentity`.
+
+This is secure-only with respect to what the library sends and accepts. It
+is not the CIP Security profile: the device has none of the CIP Security
+objects, cannot be configured by a CIP Security tool, and accepts the TLS
+versions and cipher suites its `tls.Config` allows. The same change list
+(Volume 8 edition 1.21) permits only TLS 1.2 and DTLS 1.2 for EtherNet/IP
+over TLS and DTLS; `crypto/tls` negotiates TLS 1.3 unless `MaxVersion` is
+`tls.VersionTLS12`.
+
+#### Mixed operation
+
+TLS and plain EtherNet/IP side by side are two `server.Server` values: one
+created with `server.WithTLS` (on 2221), one without (on 44818).
+
+- They share nothing unless the application shares it: each has its own
+  object model (assemblies, user objects, the symbol handler), Connection
+  Manager, sessions, limits, decisions (`WithAuthorizer`) and security
+  events. `Peer.TLS` is set on the TLS server's peers only.
+- Both default to the I/O endpoint on UDP 2222 of the host, so the second
+  `Listen` fails ("address already in use"). Open one `implicit.Endpoint`
+  (`implicit.Listen`) and give it to both with `UseListeners` (the servers
+  do not close it), or give them different `WithIOAddress`.
+- Output ownership is per server: an exclusive owner of an output assembly
+  on one server does not exclude an owner of the assembly with the same
+  instance number on the other, because they are two assemblies. When
+  both should reach the same process data, the application decides which
+  server may own it (for example by refusing I/O Forward_Opens on one).
+- The plain server is reachable by anyone who can reach 44818: TLS on 2221
+  protects only the originators that use it, and adds nothing against one
+  that uses the plain port.
+
+Plain discovery next to a TLS-only server is the narrower form: a UDP
+socket of the application's (for example on 44818) given to the TLS
+server's `UseListeners` answers ListIdentity and ListServices in clear.
 
 ### TLS
 
 `WithTLS` takes a standard `*tls.Config`, used as given. Set `MinVersion`
 to TLS 1.2 or later; for mutual authentication set `ClientAuth:
 tls.RequireAndVerifyClientCert` with `ClientCAs` on the server and
-`Certificates` on the client. This is the TLS transport of CIP Security;
-the CIP Security objects (0x5D, 0x5E, 0x5F) and their configuration are not
-implemented, and the library makes no CIP Security conformance claim.
+`Certificates` on the client. The library does not check a configuration
+against CIP Security (versions, cipher suites, certificate profile), and
+`crypto/tls` has no pre-shared keys and no cipher suites without
+encryption.
 
 Certificate verification is `crypto/tls`'s, as configured: the library
 adds none and skips none. What each side learns of the other, and how:
@@ -71,11 +171,12 @@ implemented, so plain ListIdentity is served over the TLS connection only
 example on 44818, where plain discovery is wanted).
 
 Evidence: the end-to-end suite runs mutual TLS 1.2 and 1.3 between the
-library's ends; `interop/tlspeers` runs the library's server against
-OpenSSL's TLS client, its client against OpenSSL's TLS server, and has
-Wireshark's dissector decrypt and decode a session on 2221 as EtherNet/IP
-([INTEROPERABILITY.md](INTEROPERABILITY.md)). No EtherNet/IP stack that
-implements CIP Security is among the references.
+library's ends and pins the behaviour above (`TestTLSDeploymentModes`);
+`interop/tlspeers` runs the library's server against OpenSSL's TLS
+client, its client against OpenSSL's TLS server, and has Wireshark's
+dissector decrypt and decode a session on 2221 as EtherNet/IP
+([INTEROPERABILITY.md](INTEROPERABILITY.md)). No EtherNet/IP stack or
+device that implements CIP Security is among the references.
 
 ### Application-defined enforcement
 
