@@ -62,8 +62,9 @@ var (
 
 	// ErrRefused reports an operation an application-defined decision
 	// refused: a server's Authorizer (the reason of its security events)
-	// or a client's WithAllowedServices, which refuses before anything is
-	// sent.
+	// or one of a client's allow-lists (WithAllowedCommands,
+	// WithAllowedServices, WithAllowedConnections), which refuse before
+	// anything is sent with a *client.RefusedError.
 	ErrRefused = errors.New("ethernetip: refused")
 
 	// ErrCallbackExited reports application code that ended the library

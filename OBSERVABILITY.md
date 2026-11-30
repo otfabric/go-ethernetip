@@ -88,6 +88,24 @@ logged and changes nothing. Unset, the events and the decision points cost
 nothing: allocation tests pin the explicit request path and the I/O receive
 path.
 
+### Client
+
+`client.WithSecurityEvents(f)` reports `client.SecurityEvent` values of
+one kind, `EventRefused`: an allow-list (`WithAllowedCommands`,
+`WithAllowedServices`, `WithAllowedConnections`) refused something before
+it was sent. `Err` is the `*client.RefusedError` the caller also gets (the
+list, the command, the service, a Forward_Open's connection path); the
+stage is the refusal decided, nothing sent, except for UnRegisterSession,
+which `Close` leaves out and reports after the session ended. Each event
+carries `Target` (the address dialed), `Session` (the target's session
+handle, 0 before a session, as for a refused RegisterSession) and, for a
+Class 3 request, `ConnID` (its O->T connection ID): keys, not metric
+labels. f runs synchronously on the goroutine that tried to send (the
+caller, or a scanner's reconnecting goroutine) and must return at once; a
+panic is logged and changes nothing. Unset, the check of a request costs no
+allocation (`TestPermittedAllocations`), and the I/O datagrams of an open
+connection are never checked.
+
 ## State
 
 `Client.State()` and `IO.State()` return `ethernetip.State`

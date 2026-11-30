@@ -1,5 +1,61 @@
 # go-ethernetip Releases
 
+## v0.11.0
+
+**Date:** 2026-11-30
+**Previous release:** v0.10.0
+
+## Summary
+
+A minor release on v0.10.0: the client's local allow-list, which covered
+the CIP services it sends, now also covers the encapsulation commands
+(`client.WithAllowedCommands`) and the connections a Forward_Open opens
+(`client.WithAllowedConnections`), and every refusal is a typed error and a
+typed fact (`client.RefusedError`, `client.WithSecurityEvents`). Exported
+identifiers are only added; nothing changes without the new options.
+
+## Changes
+
+### Additions
+
+- **client**: `WithAllowedCommands(...encap.Command)` restricts the
+  encapsulation commands a client sends (RegisterSession,
+  UnRegisterSession, ListIdentity, ListServices, ListInterfaces,
+  SendRRData, SendUnitData; another command is an invalid option). A
+  refused RegisterSession fails `Connect`, `Dial` and every
+  auto-reconnection before anything is dialed (the error also matches
+  `ErrConnectFailed`); a refused UnRegisterSession makes `Close` close the
+  TCP connection without it; the other commands fail their calls before
+  anything is written.
+- **client**: `WithAllowedConnections(...cip.Path)` restricts the
+  connections the client opens with Forward_Open or Large_Forward_Open
+  (Class 3, the scanner's I/O connections, any carried by `Do`, `DoRoute`
+  or `Conn.Do`) to those whose connection path has the same logical and
+  symbolic segments as one listed; the route, the electronic key, network
+  and data segments are not compared. It is checked once per Forward_Open:
+  the cyclic I/O path is unchanged and checks nothing per datagram.
+- **client**: `RefusedError` (`List`, `Command`, `Service`, `Path`, `Err`)
+  and `AllowList` (`ListCommands`, `ListServices`, `ListConnections`): the
+  error of every refusal of the three lists, matching `ErrRefused`.
+  `WithAllowedServices` refusals are now `*RefusedError` too, with the same
+  text and still matching `ErrRefused` and the decode error of a carrier.
+- **client**: `WithSecurityEvents(func(SecurityEvent))`,
+  `SecurityEvent` (`Kind`, `Target`, `Session`, `ConnID`, `Err`),
+  `SecurityEventKind` (`EventRefused`): each refusal as a typed fact on the
+  goroutine that tried to send, keyed by the target, the session handle and
+  the Class 3 connection ID.
+- **ci**: the release workflow uses `go-package-release.yml` v3.9.0.
+
+### Documentation
+
+- SECURITY.md lists the three originator-side allow-lists, what each
+  checks and how it refuses; docs/LIMITATIONS.md what they do not cover
+  (UDP discovery, Forward_Close, each I/O datagram) and why the cyclic path
+  is decided at Forward_Open; OBSERVABILITY.md the client's security event;
+  API.md and ERRORS.md the new identifiers.
+
+---
+
 ## v0.10.0
 
 **Date:** 2026-11-30

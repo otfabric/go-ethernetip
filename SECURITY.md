@@ -91,10 +91,30 @@ Forward_Open is claimed by the originator. Request handlers get the same
 `Peer` (`Request.Peer`, `server.PeerOf(ctx)`), as do the `logix.TagServer`
 checks, which are asked after the Authorizer.
 
-**Originator side.** `client.WithAllowedServices(...)` restricts the CIP
-services a client sends, carried ones included; a refused request returns an
-error matching `ethernetip.ErrRefused` before anything is sent. It is a guard
-for tools, not access control: the target decides.
+**Originator side.** Three local allow-lists restrict what a client sends,
+so that a deployment states in one place what its tools and scanners may
+issue. Each is unset by default (everything is sent, as before); set with
+an empty list it allows nothing of its kind. A refusal is decided before
+anything is sent, returns a `*client.RefusedError` that matches
+`ethernetip.ErrRefused` (with no `RequestMetrics` report), and is reported
+to `client.WithSecurityEvents` on the goroutine that tried to send.
+
+| Allow-list | Checked | Refused |
+|---|---|---|
+| `WithAllowedCommands` | the encapsulation commands a client sends: RegisterSession (`Connect`, `Dial`, auto-reconnect), UnRegisterSession (`Close`), ListIdentity, ListServices, ListInterfaces (the `Client` methods), SendRRData (every unconnected request, Forward_Open and Forward_Close included), SendUnitData (the requests of a Class 3 `Conn`) | the call fails, nothing is dialed or written; a refused RegisterSession also matches `ErrConnectFailed`; `Close` closes the TCP connection without UnRegisterSession and returns nil |
+| `WithAllowedServices` | every CIP service sent, and those a Multiple Service Packet or an Unconnected_Send carries | the request fails |
+| `WithAllowedConnections` | every Forward_Open and Large_Forward_Open sent or carried: Class 3 (`OpenConnection`), the scanner's I/O connections, any other; its connection path's logical and symbolic segments (class, configuration instance, connection points, symbols) against the list; route, electronic key, network and data segments are not compared | the connection is not opened; `scanner.Open` fails with the error |
+
+A carrier, an embedded request or a Forward_Open that a list must look into
+and that does not decode is refused, and so are requests carried eight or
+more deep. The lists are fixed at construction and checked once per
+packet the client would send; an I/O connection is checked once, at its
+Forward_Open (and each reopening), and its cyclic datagrams cost nothing
+more: a connection the list allows is the decision for all of them. Not
+covered: `client.Discover` and the package function `client.ListIdentity`
+(ListIdentity over UDP, without a `Client`), and Forward_Close, which ends
+a connection. They are guards for the originator's own code, not access
+control: the target decides what it serves.
 
 ### Security events
 

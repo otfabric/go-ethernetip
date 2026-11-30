@@ -239,7 +239,7 @@ func (cn *Conn) Info() ethernetip.ConnectionInfo { return cn.info }
 // response whose status is not success is returned with a
 // *ethernetip.CIPError.
 func (cn *Conn) Do(ctx context.Context, req cip.Request) (cip.Response, error) {
-	if err := cn.c.permitted(req); err != nil {
+	if err := cn.c.permitted(encap.CommandSendUnitData, req, cn.info.OTConnID); err != nil {
 		return cip.Response{}, err
 	}
 	start := time.Now()

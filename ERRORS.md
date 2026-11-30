@@ -19,7 +19,7 @@ function.
 | `ErrBusy` | a limit was reached | reserved for limits reported locally |
 | `ErrUnsupported` | the peer does not support the service or attribute, or the platform lacks a feature | `*CIPError` with status 0x08 or 0x14; `*EncapError` invalid command; multicast on an unsupported OS |
 | `ErrInvalidOption` | an option or argument cannot be used | bad option values, paths that do not encode, values that do not fit (a `Reset` type above 255, more than 65535 attributes for `GetAttributeList`, an RPI below 1 µs) |
-| `ErrRefused` | an application-defined decision refused the operation | a client request with a service `client.WithAllowedServices` does not allow (nothing is sent); the reason in a server's security events |
+| `ErrRefused` | an application-defined decision refused the operation | a client's allow-lists: an encapsulation command `client.WithAllowedCommands`, a CIP service `client.WithAllowedServices` or a connection path `client.WithAllowedConnections` does not allow, or a request they cannot check (a carrier or a Forward_Open that does not decode); nothing is sent and the error is a `*client.RefusedError`; a refused RegisterSession also matches `ErrConnectFailed`. The reason in a server's security events |
 | `ErrCallbackExited` | application code ended the library goroutine it was called on with `runtime.Goexit` | the reason of a server security event, and of the closing of a connection whose Forward_Open's configuration `OnWrite` ended its goroutine |
 
 A cancelled context returns `context.Canceled` (not `ErrTimeout`); a

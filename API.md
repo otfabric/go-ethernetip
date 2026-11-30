@@ -51,7 +51,9 @@ timeout rules.
 | Symbol | |
 |---|---|
 | `New(addr, opts...)`, `Dial(ctx, addr, opts...)` | a client of a target (port 44818, 2221 with TLS) |
-| `WithTimeout`, `WithRoute`, `WithMaxPending`, `WithMaxPacket`, `WithAutoReconnect`, `WithOriginator`, `WithTLS`, `WithDialer`, `WithLogger`, `WithMetrics`, `WithStateHandler`, `WithAllowedServices` | options |
+| `WithTimeout`, `WithRoute`, `WithMaxPending`, `WithMaxPacket`, `WithAutoReconnect`, `WithOriginator`, `WithTLS`, `WithDialer`, `WithLogger`, `WithMetrics`, `WithStateHandler` | options |
+| `WithAllowedCommands`, `WithAllowedServices`, `WithAllowedConnections` | local allow-lists of the encapsulation commands, CIP services and connection paths the client sends; a refusal is a `*RefusedError` (`List`: `ListCommands`, `ListServices`, `ListConnections`; `Command`, `Service`, `Path`, `Err`) that matches `ErrRefused`, nothing sent ([SECURITY.md](SECURITY.md#application-defined-enforcement)) |
+| `WithSecurityEvents(func(SecurityEvent))` | the refusals as typed facts: `SecurityEvent` (`Kind` `EventRefused`, `Target`, `Session`, `ConnID`, `Err`) ([OBSERVABILITY.md](OBSERVABILITY.md#security-events)) |
 | `Client.Connect`, `Close`, `State`, `Session`, `Addr`, `RemoteAddr`, `LocalAddr` | session |
 | `Client.Do`, `DoRoute` | any explicit request (`cip.Request` → `cip.Response`) |
 | `GetAttributeSingle`, `SetAttributeSingle`, `GetAttributesAll`, `SetAttributesAll`, `GetAttributeList`, `Reset`, `Identity`, `MultipleService`, `ResponseError` | services |

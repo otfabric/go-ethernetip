@@ -42,7 +42,7 @@ func (c *Client) DoRoute(ctx context.Context, req cip.Request, route cip.Path) (
 // do sends req with extra CPF items and returns the response and the
 // reply's other items.
 func (c *Client) do(ctx context.Context, req cip.Request, extra []encap.Item, route cip.Path) (cip.Response, []encap.Item, error) {
-	if err := c.permitted(req); err != nil {
+	if err := c.permitted(encap.CommandSendRRData, req, 0); err != nil {
 		return cip.Response{}, nil, err
 	}
 	start := time.Now()
@@ -90,53 +90,6 @@ func (c *Client) doUnreported(ctx context.Context, req cip.Request, extra []enca
 		return cip.Response{}, rr.Items, c.protocolError("SendRRData reply", err)
 	}
 	return checkResponse(req, resp, len(route) > 0, rr.Items)
-}
-
-// maxCarried bounds how deep permitted looks into requests carried by
-// requests (a Multiple Service Packet in an Unconnected_Send ...); deeper
-// ones are refused.
-const maxCarried = 8
-
-// permitted checks req, and every request it carries, against
-// WithAllowedServices.
-func (c *Client) permitted(req cip.Request) error {
-	if c.opts.allowed == nil {
-		return nil
-	}
-	return permittedIn(c.opts.allowed, req, 0)
-}
-
-func permittedIn(allowed *[256]bool, req cip.Request, depth int) error {
-	if !allowed[req.Service] {
-		return fmt.Errorf("%w: service 0x%02X (%s) is not among WithAllowedServices", ethernetip.ErrRefused, uint8(req.Service), req.Service)
-	}
-	if depth >= maxCarried {
-		return fmt.Errorf("%w: requests carried %d deep", ethernetip.ErrRefused, depth)
-	}
-	class, _ := req.Path.Class()
-	switch {
-	case req.Service == cip.ServiceMultipleServicePacket:
-		parts, err := cip.SplitMultiple(req.Data)
-		if err != nil {
-			return fmt.Errorf("%w: Multiple Service Packet that does not decode: %w", ethernetip.ErrRefused, err)
-		}
-		for _, p := range parts {
-			inner, err := cip.DecodeRequest(p)
-			if err != nil {
-				return fmt.Errorf("%w: embedded request that does not decode: %w", ethernetip.ErrRefused, err)
-			}
-			if err := permittedIn(allowed, inner, depth+1); err != nil {
-				return err
-			}
-		}
-	case req.Service == cip.ServiceUnconnectedSend && class == cip.ClassConnectionManager:
-		us, err := cip.DecodeUnconnectedSend(req.Data)
-		if err != nil {
-			return fmt.Errorf("%w: Unconnected_Send that does not decode: %w", ethernetip.ErrRefused, err)
-		}
-		return permittedIn(allowed, us.Request, depth+1)
-	}
-	return nil
 }
 
 // checkResponse matches a response with its request and turns an error
@@ -396,6 +349,9 @@ func multipleService(ctx context.Context, d Doer, reqs []cip.Request) ([]cip.Res
 // ListIdentity sends ListIdentity over the session's TCP connection and
 // returns the target's identity item.
 func (c *Client) ListIdentity(ctx context.Context) (encap.IdentityItem, error) {
+	if err := c.permitCommand(encap.CommandListIdentity); err != nil {
+		return encap.IdentityItem{}, err
+	}
 	pkt, err := c.roundTrip(ctx, encap.CommandListIdentity, nil)
 	if err != nil {
 		return encap.IdentityItem{}, err
@@ -422,6 +378,9 @@ func decodeListIdentity(b []byte) (encap.IdentityItem, error) {
 // ListServices sends ListServices over the session's TCP connection and
 // returns the services the target offers.
 func (c *Client) ListServices(ctx context.Context) ([]encap.ServiceItem, error) {
+	if err := c.permitCommand(encap.CommandListServices); err != nil {
+		return nil, err
+	}
 	pkt, err := c.roundTrip(ctx, encap.CommandListServices, nil)
 	if err != nil {
 		return nil, err
@@ -451,6 +410,9 @@ func decodeListServices(b []byte) ([]encap.ServiceItem, error) {
 // ListInterfaces sends ListInterfaces over the session's TCP connection and
 // returns the items of the reply; most targets have none.
 func (c *Client) ListInterfaces(ctx context.Context) ([]encap.Item, error) {
+	if err := c.permitCommand(encap.CommandListInterfaces); err != nil {
+		return nil, err
+	}
 	pkt, err := c.roundTrip(ctx, encap.CommandListInterfaces, nil)
 	if err != nil {
 		return nil, err

@@ -176,6 +176,10 @@ func (c *Client) Connect(ctx context.Context) error {
 		return nil
 	}
 	c.mu.Unlock()
+	if e := c.commandRefused(encap.CommandRegisterSession); e != nil {
+		// Nothing is dialed: the state stays.
+		return fmt.Errorf("%w: %w", ethernetip.ErrConnectFailed, c.refuse(e, 0, 0))
+	}
 	c.setState(ethernetip.StateConnecting, nil)
 	s, err := c.dial(ctx)
 	if err != nil {
@@ -307,7 +311,9 @@ func (c *Client) onReceived(remote net.Addr, pkt encap.Packet) {
 // Close unregisters the session and closes the connection. Pending
 // requests fail with ErrClosed. Close first waits for a write in
 // progress, which ends within the client's timeout (WithTimeout). Close is
-// idempotent.
+// idempotent. When WithAllowedCommands does not allow UnRegisterSession,
+// Close only closes the connection and reports the refusal to
+// WithSecurityEvents after the session ended.
 func (c *Client) Close() error {
 	c.mu.Lock()
 	if c.closed {
@@ -318,13 +324,21 @@ func (c *Client) Close() error {
 	s := c.sess
 	c.sess = nil
 	c.mu.Unlock()
+	var refused *RefusedError
 	if s != nil {
 		s.closing.Store(true)
-		_, _ = s.writeBy(encap.Packet{Header: encap.Header{Command: encap.CommandUnRegisterSession, Session: s.handle}}, time.Now().Add(time.Second))
+		if refused = c.commandRefused(encap.CommandUnRegisterSession); refused == nil {
+			_, _ = s.writeBy(encap.Packet{Header: encap.Header{Command: encap.CommandUnRegisterSession, Session: s.handle}}, time.Now().Add(time.Second))
+		}
 		s.close(ethernetip.ErrClosed)
 		<-s.done
 	}
 	c.setState(ethernetip.StateDisconnected, nil)
+	if refused != nil {
+		// Reported last: the client is closed whatever the application's
+		// code does.
+		_ = c.refuse(refused, s.handle, 0)
+	}
 	return nil
 }
 

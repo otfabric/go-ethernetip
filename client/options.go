@@ -11,6 +11,7 @@ import (
 
 	ethernetip "github.com/otfabric/go-ethernetip"
 	"github.com/otfabric/go-ethernetip/cip"
+	"github.com/otfabric/go-ethernetip/encap"
 )
 
 // Option configures a [Client].
@@ -35,8 +36,14 @@ type options struct {
 	origSerial  uint32
 	stateChange func(ethernetip.State, error)
 	// allowed, when set, are the services the client may send
-	// (WithAllowedServices).
-	allowed *[256]bool
+	// (WithAllowedServices); allowedCmds the encapsulation commands
+	// (WithAllowedCommands); allowedConns the application paths of the
+	// connections it may open (WithAllowedConnections).
+	allowed      *[256]bool
+	allowedCmds  map[encap.Command]bool
+	allowedConns *[]cip.Path
+	// events receives the security events (WithSecurityEvents).
+	events func(SecurityEvent)
 }
 
 func defaultOptions() options {
@@ -134,9 +141,11 @@ func WithRoute(route cip.Path) Option {
 // WithRoute or DoRoute is not, the request it carries is. It covers
 // Client.Do, DoRoute, every helper built on them (Forward_Open and
 // Forward_Close included) and the requests of a Class 3 Conn; the
-// encapsulation commands (ListIdentity, ListServices, ListInterfaces,
-// RegisterSession) are not CIP services and are not covered. Without the
-// option every service may be sent; with an empty list none may.
+// encapsulation commands are not CIP services: [WithAllowedCommands]
+// restricts them, and [WithAllowedConnections] the connections a
+// Forward_Open opens. The error is a *[RefusedError], also reported to
+// WithSecurityEvents. Without the option every service may be sent; with
+// an empty list none may.
 func WithAllowedServices(services ...cip.Service) Option {
 	return func(o *options) error {
 		var a [256]bool

@@ -42,6 +42,35 @@ ResponseError returns the \*ethernetip.CIPError of resp, the response to req, or
 
 ## Types
 
+### type AllowList
+
+```go
+type AllowList uint8
+```
+
+AllowList names a client's allow-list.
+
+```go
+const (
+	// ListCommands is WithAllowedCommands.
+	ListCommands AllowList = iota + 1
+	// ListServices is WithAllowedServices.
+	ListServices
+	// ListConnections is WithAllowedConnections.
+	ListConnections
+)
+```
+
+The client's allow-lists.
+
+#### func (AllowList) String
+
+```go
+func (l AllowList) String() string
+```
+
+String returns the name of the option, for example "WithAllowedCommands".
+
 ### type AttributeValue
 
 ```go
@@ -101,7 +130,7 @@ Addr returns the address of the target.
 func (c *Client) Close() error
 ```
 
-Close unregisters the session and closes the connection. Pending requests fail with ErrClosed. Close first waits for a write in progress, which ends within the client's timeout (WithTimeout). Close is idempotent.
+Close unregisters the session and closes the connection. Pending requests fail with ErrClosed. Close first waits for a write in progress, which ends within the client's timeout (WithTimeout). Close is idempotent. When WithAllowedCommands does not allow UnRegisterSession, Close only closes the connection and reports the refusal to WithSecurityEvents after the session ended.
 
 #### func (Client) Connect
 
@@ -467,13 +496,42 @@ type Option func(*options) error
 
 Option configures a [Client](#type-client).
 
+#### func WithAllowedCommands
+
+```go
+func WithAllowedCommands(commands ...encap.Command) Option
+```
+
+WithAllowedCommands restricts the encapsulation commands the client sends to commands, which must be among those a Client sends: RegisterSession, UnRegisterSession, ListIdentity, ListServices, ListInterfaces, SendRRData and SendUnitData. What another command would carry is refused with a \*[RefusedError](#type-refusederror) (it matches ethernetip.ErrRefused) before anything is sent, and reported to WithSecurityEvents:
+
+  - RegisterSession: [Client.Connect](#func-client-connect) (and so [Dial](#func-dial) and every reconnection of WithAutoReconnect) fails before it dials, with an error that also matches ethernetip.ErrConnectFailed. The client can then send nothing.
+  - UnRegisterSession: [Client.Close](#func-client-close) closes the TCP connection without it, which ends the session at the target too; Close still returns nil.
+  - ListIdentity, ListServices, ListInterfaces: the Client methods of the same names.
+  - SendRRData: every unconnected request ([Client.Do](#func-client-do), DoRoute, every helper built on them, Forward\_Open and Forward\_Close included, and so [Client.OpenConnection](#func-client-openconnection), [Conn.Close](#func-conn-close) and the scanner's I/O connections), without a RequestMetrics report.
+  - SendUnitData: the requests of a Class 3 [Conn](#type-conn), without a RequestMetrics report.
+
+The package functions [Discover](#func-discover) and [ListIdentity](#func-listidentity) send ListIdentity over UDP without a Client and are not covered, nor are the I/O datagrams of the scanner, which are not encapsulation packets (see [WithAllowedConnections](#func-withallowedconnections) for the connections that carry them). Without the option every command may be sent; with an empty list none may.
+
+#### func WithAllowedConnections
+
+```go
+func WithAllowedConnections(paths ...cip.Path) Option
+```
+
+WithAllowedConnections restricts the connections the client opens with Forward\_Open or Large\_Forward\_Open (Class 3 connections of [Client.OpenConnection](#func-client-openconnection), I/O connections of the scanner, and any other) to those whose connection path addresses one of paths. Two paths address the same when their logical and symbolic segments (class, instance, connection points, attribute, member, symbol names) are the same, in the same order; port segments (the route, WithRoute included), the electronic key, network segments and data segments (configuration data) are not compared. An I/O path is the Assembly class, the configuration instance and the two connection points, for example
+
+	cip.Path{cip.ClassSegment(cip.ClassAssembly), cip.InstanceSegment(151),
+		cip.ConnectionPointSegment(150), cip.ConnectionPointSegment(100)}
+
+and the Class 3 path of OpenConnection is the Message Router, cip.MessageRouterPath(). Every Forward\_Open the client sends is checked, whether built by [Client.ForwardOpen](#func-client-forwardopen) or carried by a request given to [Client.Do](#func-client-do), DoRoute or [Conn.Do](#func-conn-do) (in an Unconnected\_Send or a Multiple Service Packet). One that is not allowed, one that does not decode, and a request that carries others and does not decode, are refused with a \*[RefusedError](#type-refusederror) (it matches ethernetip.ErrRefused) before anything is sent, without a RequestMetrics report, and reported to WithSecurityEvents. The check runs once per Forward\_Open: the I/O datagrams of an open connection cost nothing more. Forward\_Close is not checked: it ends a connection. A path with no logical or symbolic segment is an invalid option. Without the option every connection may be opened; with an empty list none may.
+
 #### func WithAllowedServices
 
 ```go
 func WithAllowedServices(services ...cip.Service) Option
 ```
 
-WithAllowedServices restricts the CIP services the client sends to services: a request with another service is refused with an error that matches ethernetip.ErrRefused, before anything is sent and without a RequestMetrics report. Every service of a request is checked: the services a Multiple Service Packet or an Unconnected\_Send request carries as well as the carrier itself; the Unconnected\_Send the client adds for WithRoute or DoRoute is not, the request it carries is. It covers Client.Do, DoRoute, every helper built on them (Forward\_Open and Forward\_Close included) and the requests of a Class 3 Conn; the encapsulation commands (ListIdentity, ListServices, ListInterfaces, RegisterSession) are not CIP services and are not covered. Without the option every service may be sent; with an empty list none may.
+WithAllowedServices restricts the CIP services the client sends to services: a request with another service is refused with an error that matches ethernetip.ErrRefused, before anything is sent and without a RequestMetrics report. Every service of a request is checked: the services a Multiple Service Packet or an Unconnected\_Send request carries as well as the carrier itself; the Unconnected\_Send the client adds for WithRoute or DoRoute is not, the request it carries is. It covers Client.Do, DoRoute, every helper built on them (Forward\_Open and Forward\_Close included) and the requests of a Class 3 Conn; the encapsulation commands are not CIP services: [WithAllowedCommands](#func-withallowedcommands) restricts them, and [WithAllowedConnections](#func-withallowedconnections) the connections a Forward\_Open opens. The error is a \*[RefusedError](#type-refusederror), also reported to WithSecurityEvents. Without the option every service may be sent; with an empty list none may.
 
 #### func WithAutoReconnect
 
@@ -539,6 +597,14 @@ func WithRoute(route cip.Path) Option
 
 WithRoute routes every unconnected request through the target's Connection Manager with Unconnected\_Send along route, and prefixes the connection path of every Forward\_Open with it: for example cip.ParseRoute("1/0") reaches the controller in slot 0 of a ControlLogix chassis through its EtherNet/IP module.
 
+#### func WithSecurityEvents
+
+```go
+func WithSecurityEvents(f func(SecurityEvent)) Option
+```
+
+WithSecurityEvents makes the client report its security events ([SecurityEventKind](#type-securityeventkind)) to f. f is called synchronously on the goroutine that tried to send: the caller of the request, of Connect or of Close, or a scanner's reconnecting goroutine. It must return at once; an application that forwards the events owns the queue, its bound and the count of what it drops. A panic in f is logged and changes nothing the client does; a call of runtime.Goexit ends the caller's goroutine, after nothing was sent. The event is a copy. Unset, a refusal costs nothing more than its error.
+
 #### func WithStateHandler
 
 ```go
@@ -562,3 +628,107 @@ func WithTimeout(d time.Duration) Option
 ```
 
 WithTimeout sets the time a request may take when its context has no earlier deadline: the wait for the reply, and for Connect the dial and RegisterSession. Default 5 seconds.
+
+### type RefusedError
+
+```go
+type RefusedError struct {
+	// List is the allow-list that refused.
+	List AllowList
+	// Command is the encapsulation command refused (ListCommands), or the
+	// one that would have carried the request (SendRRData, SendUnitData).
+	Command encap.Command
+	// Service is the CIP service refused (ListServices) or the
+	// Forward_Open whose connection was refused (ListConnections); 0 for
+	// ListCommands, and for a request too deep to check.
+	Service cip.Service
+	// Path is, for ListConnections, the connection path of the
+	// Forward_Open as it would have been sent (the route included), a copy;
+	// nil otherwise.
+	Path cip.Path
+	// Err is why the request could not be checked: a Multiple Service
+	// Packet, an Unconnected_Send, an embedded request or a Forward_Open
+	// that does not decode. nil when what was refused is not on the list.
+	Err error
+
+}
+```
+
+RefusedError reports something the client refused to send because one of its allow-lists does not allow it. Nothing of it was sent. It matches ethernetip.ErrRefused.
+
+#### func (RefusedError) Error
+
+```go
+func (e *RefusedError) Error() string
+```
+
+Error describes the refusal, for example "ethernetip: refused: service 0x10 (Set\_Attribute\_Single) is not among WithAllowedServices".
+
+#### func (RefusedError) Is
+
+```go
+func (e *RefusedError) Is(target error) bool
+```
+
+Is makes a RefusedError match ethernetip.ErrRefused.
+
+#### func (RefusedError) Unwrap
+
+```go
+func (e *RefusedError) Unwrap() error
+```
+
+Unwrap returns Err.
+
+### type SecurityEvent
+
+```go
+type SecurityEvent struct {
+	Kind SecurityEventKind
+	// Target is the target's address, as the client dials it
+	// ([Client.Addr]).
+	Target string
+	// Session is the handle of the session the refused packet would have
+	// been sent on ([Client.Session]); 0 when there is none, as for a
+	// refused RegisterSession. It is the target's, unique among its
+	// sessions while this one lasts.
+	Session uint32
+	// ConnID is the O->T connection ID of the Class 3 connection a refused
+	// SendUnitData would have been sent on ([ethernetip.ConnectionInfo]);
+	// 0 otherwise.
+	ConnID uint32
+	// Err is the reason: for EventRefused, a *RefusedError.
+	Err error
+}
+```
+
+SecurityEvent is a security-relevant fact of a client.
+
+### type SecurityEventKind
+
+```go
+type SecurityEventKind uint8
+```
+
+SecurityEventKind is the kind of a client's [SecurityEvent](#type-securityevent).
+
+```go
+const (
+	// EventRefused: an allow-list refused something before it was sent
+	// (Err is the *RefusedError). It is reported when the refusal is
+	// decided: nothing of it was sent, and the caller gets the same error
+	// next, except for UnRegisterSession, which Close leaves out and
+	// reports after the session ended.
+	EventRefused SecurityEventKind = iota + 1
+)
+```
+
+The kinds of a client's security events.
+
+#### func (SecurityEventKind) String
+
+```go
+func (k SecurityEventKind) String() string
+```
+
+String returns "refused".
