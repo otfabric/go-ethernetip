@@ -45,6 +45,43 @@ type Endpoint struct {
 	// recvID is the identifier (internal/goid) of the receiving goroutine,
 	// set when it starts: Close called on it does not wait for it.
 	recvID atomic.Uint64
+
+	// malformed and unknown count the datagrams dropped before they reach
+	// a connection (EndpointStats).
+	malformed, unknown atomic.Uint64
+}
+
+// The reasons OnIODropped reports for an I/O datagram it drops.
+const (
+	// DropMalformed: the datagram, or its payload, does not decode.
+	DropMalformed = "malformed"
+	// DropUnknownConnection: no connection of the endpoint consumes its
+	// connection ID.
+	DropUnknownConnection = "unknown connection"
+	// DropWrongSource: it comes from another address than the
+	// connection's Source.
+	DropWrongSource = "wrong source"
+	// DropWrongSize: its data is not the connection's consumed size.
+	DropWrongSize = "wrong size"
+	// DropOldSequence: its encapsulation sequence number is not newer than
+	// the last one consumed (a repeat, or out of order).
+	DropOldSequence = "old encapsulation sequence"
+)
+
+// EndpointStats counts the datagrams an endpoint dropped before they
+// reached a connection; a connection counts its own (Stats).
+type EndpointStats struct {
+	// Malformed datagrams did not decode as a common packet format.
+	Malformed uint64
+	// UnknownConnection datagrams named no connection of the endpoint.
+	UnknownConnection uint64
+}
+
+// Stats returns the endpoint's counters. Reading them costs a few atomic
+// loads; counting them costs the receiving goroutine one atomic add per
+// dropped datagram.
+func (e *Endpoint) Stats() EndpointStats {
+	return EndpointStats{Malformed: e.malformed.Load(), UnknownConnection: e.unknown.Load()}
 }
 
 // EndpointOption configures an [Endpoint].
@@ -146,14 +183,26 @@ func (e *Endpoint) Close() error {
 	return err
 }
 
+// receive reads the endpoint's datagrams. When application code it calls
+// (OnData, IOMetrics) ends its goroutine with runtime.Goexit, the rest of
+// the datagram in hand is not handled and a new goroutine receives from the
+// next datagram on.
 func (e *Endpoint) receive(c *net.UDPConn) {
+	// Deferred first, run last: the goroutine that takes over is counted
+	// before this one is not.
 	defer e.wg.Done()
+	returned := false
+	defer callback.Resume(&returned, func() {
+		e.wg.Add(1)
+		go e.receive(c)
+	})
 	e.recvID.Store(goid.ID())
 	buf := make([]byte, 65536)
 	for {
 		n, from, err := c.ReadFromUDPAddrPort(buf)
 		if err != nil {
 			if errors.Is(err, net.ErrClosed) {
+				returned = true
 				return
 			}
 			var ne net.Error
@@ -173,14 +222,19 @@ func (e *Endpoint) receive(c *net.UDPConn) {
 func (e *Endpoint) handle(from netip.AddrPort, b []byte) {
 	m, err := Decode(b)
 	if err != nil {
-		e.drop(from, "malformed")
+		e.malformed.Add(1)
+		e.drop(from, DropMalformed)
 		return
 	}
 	e.mu.Lock()
-	cs := append([]*Connection(nil), e.conns[m.ConnID]...)
+	// A connection ID is shared by the listen-only connections of a
+	// multicast production; a few fit without allocating.
+	var stack [4]*Connection
+	cs := append(stack[:0], e.conns[m.ConnID]...)
 	e.mu.Unlock()
 	if len(cs) == 0 {
-		e.drop(from, "unknown connection")
+		e.unknown.Add(1)
+		e.drop(from, DropUnknownConnection)
 		return
 	}
 	for _, c := range cs {

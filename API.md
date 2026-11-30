@@ -40,7 +40,7 @@ timeout rules.
 
 | Symbol | |
 |---|---|
-| `ErrClosed`, `ErrNotConnected`, `ErrConnectFailed`, `ErrConnectionLost`, `ErrTimeout`, `ErrProtocol`, `ErrSession`, `ErrBusy`, `ErrUnsupported`, `ErrInvalidOption` | sentinels ([ERRORS.md](ERRORS.md)) |
+| `ErrClosed`, `ErrNotConnected`, `ErrConnectFailed`, `ErrConnectionLost`, `ErrTimeout`, `ErrProtocol`, `ErrSession`, `ErrBusy`, `ErrUnsupported`, `ErrInvalidOption`, `ErrRefused`, `ErrCallbackExited` | sentinels ([ERRORS.md](ERRORS.md)) |
 | `CIPError`, `EncapError`, `StatusOf` | the peer's answers |
 | `Logger`, `FieldLogger`, `ContextLogger`, `NopLogger`, `NewStdLogger`, `NewSlogLogger`, `NewSlogFieldLogger` | logging ([OBSERVABILITY.md](OBSERVABILITY.md)) |
 | `Metrics`, `NopMetrics`, `RequestMetrics`, `ServerMetrics`, `IOMetrics`, `ConnectionInfo` | metrics |
@@ -51,7 +51,7 @@ timeout rules.
 | Symbol | |
 |---|---|
 | `New(addr, opts...)`, `Dial(ctx, addr, opts...)` | a client of a target (port 44818, 2221 with TLS) |
-| `WithTimeout`, `WithRoute`, `WithMaxPending`, `WithMaxPacket`, `WithAutoReconnect`, `WithOriginator`, `WithTLS`, `WithDialer`, `WithLogger`, `WithMetrics`, `WithStateHandler` | options |
+| `WithTimeout`, `WithRoute`, `WithMaxPending`, `WithMaxPacket`, `WithAutoReconnect`, `WithOriginator`, `WithTLS`, `WithDialer`, `WithLogger`, `WithMetrics`, `WithStateHandler`, `WithAllowedServices` | options |
 | `Client.Connect`, `Close`, `State`, `Session`, `Addr`, `RemoteAddr`, `LocalAddr` | session |
 | `Client.Do`, `DoRoute` | any explicit request (`cip.Request` → `cip.Response`) |
 | `GetAttributeSingle`, `SetAttributeSingle`, `GetAttributesAll`, `SetAttributesAll`, `GetAttributeList`, `Reset`, `Identity`, `MultipleService`, `ResponseError` | services |
@@ -78,7 +78,9 @@ timeout rules.
 | `WithIdentity`, `WithIOAddress`, `WithSlot`, `WithMaxSessions`, `WithMaxConnections`, `WithMaxConnectionsPerOriginator`, `WithMaxPacket`, `WithInactivityTimeout`, `WithRPIRange`, `WithRunIdleHeader`, `WithDiscoveryDelay`, `WithInterface`, `WithResetHandler`, `WithTLS`, `WithLogger`, `WithMetrics` | options |
 | `ListenAndServe`, `Listen` + `Serve`, `UseListeners`, `Close`, `Addr`, `UDPAddr`, `IOAddr` | lifecycle |
 | `AddAssembly` → `*Assembly` (`SetData`, `Data`, `Run`, `OnWrite`, `Size`, `Kind`, `Instance`); `Assembly(instance)` | assemblies |
-| `RegisterObject`, `Object`, `Classes`, `HandleSymbols`, `Identity`, `SetIdentityStatus`, `Sessions`, `Connections` | objects and state |
+| `RegisterObject`, `Object`, `Classes`, `HandleSymbols`, `Identity`, `SetIdentityStatus`, `Sessions`, `Connections`, `IOStats` | objects and state |
+| `WithAuthorizer(Authorizer)`, `Operation`, `OperationKind` (`OpConnection`, `OpRegisterSession`, `OpDiscovery`, `OpRequest`, `OpForwardOpen`, `OpForwardClose`), `ConnectionRequest`, `Ownership`, `RefusalError`, `ErrDecisionEnded`; `Peer`, `PeerOf`, `Request.Peer`; `Disconnect`, `CloseConnection` | application-defined decisions and ending what they granted ([SECURITY.md](SECURITY.md)) |
+| `WithSecurityEvents`, `SecurityEvent`, `SecurityEventKind`, `Limit` | security events ([OBSERVABILITY.md](OBSERVABILITY.md)) |
 | `Object`, `SymbolHandler`, `Request`, `NewObject` → `*StandardObject` (`AddInstance`, `RemoveInstance`, `Instance`, `SetClassAttribute`, `HandleService`), `Instance.SetAttribute`, `Attribute`, `ServiceFunc` | the object model ([docs/OBJECTS.md](docs/OBJECTS.md)) |
 
 ## `logix` (vendor specific)
@@ -117,7 +119,9 @@ WithMaxTemplateReplies)` with `Read`, `Write`, `WriteBit`,
 
 `implicit`: `Message`, `Decode`, `Payload`, `AppendPayload`, `SplitPayload`,
 `Format`, `SeqNewer`; `Listen`/`NewEndpoint` → `*Endpoint` (`Open` →
-`*Connection`, `LocalAddr`, `Close`); `Config`, `Stats`.
+`*Connection`, `LocalAddr`, `Stats` → `EndpointStats`, `Close`); `Config`,
+`Stats`; the drop reasons `DropMalformed`, `DropUnknownConnection`,
+`DropWrongSource`, `DropWrongSize`, `DropOldSequence`.
 
 ## Stability
 

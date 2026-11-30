@@ -146,7 +146,8 @@ func TestClosedIOReportsNothing(t *testing.T) {
 	n := reports.Load()
 	io.timedOut()
 	io.wg.Add(1) // as the reopen loop holds it
-	if io.report(ethernetip.StateConnecting, nil) {
+	counted := true
+	if io.report(ethernetip.StateConnecting, nil, &counted) || counted {
 		t.Error("report on a closed IO returned true")
 	}
 	io.wg.Wait()

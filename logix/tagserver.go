@@ -173,6 +173,12 @@ func (ts *TagServer) CheckRead(f func(name string) cip.GeneralStatus) {
 // Read-Modify-Write modifies the current value. A write the database itself
 // refuses (a type or a range that does not hold) is never asked. Each
 // fragment of a fragmented write is a request of its own, asked on its own.
+// ctx is the request's: server.PeerOf(ctx) is the originator, and it is
+// canceled when the server closes or the request's connection ends; a
+// success returned after that does not take effect (the request is
+// answered with general status 0x10). A panic refuses the write (0x10), and
+// a call of runtime.Goexit refuses it too (the request is not answered).
+// It is supplemental to the server's Authorizer, which is asked first.
 // nil (the default) takes every write.
 func (ts *TagServer) CheckWrite(f func(ctx context.Context, name string, v Value) cip.GeneralStatus) {
 	ts.mu.Lock()
@@ -618,6 +624,11 @@ func (ts *TagServer) checkedWrite(ctx context.Context, t target, r *server.Reque
 	ts.mu.Unlock()
 	if st := check(ctx, t.full, v); st != cip.StatusSuccess {
 		return cip.Response{Status: st}
+	}
+	if ctx.Err() != nil {
+		// Taken after the server closed or the request's connection
+		// ended: the write does not take effect.
+		return cip.Response{Status: cip.StatusDeviceStateConflict}
 	}
 	ts.mu.Lock()
 	defer ts.mu.Unlock()

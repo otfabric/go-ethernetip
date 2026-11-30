@@ -22,6 +22,12 @@ var DefaultIdentity = cip.Identity{
 
 DefaultIdentity is the identity of a server built without WithIdentity: an unregistered vendor (0xFFFF), a communications adapter.
 
+```go
+var ErrDecisionEnded = fmt.Errorf("%w: decision returned after the server or the connection closed", ethernetip.ErrRefused)
+```
+
+ErrDecisionEnded is the reason of an operation whose Authorizer allowed it after the server was closed, or after the connection the operation arrived on ended: the operation does not start.
+
 ## Types
 
 ### type Assembly
@@ -68,7 +74,7 @@ Kind returns the kind.
 func (a *Assembly) OnWrite(f func(data []byte, run bool))
 ```
 
-OnWrite sets a function called with the new data whenever an originator writes the assembly, by an I/O connection (with its run/idle state), by Set\_Attribute\_Single (run true) or, for a configuration assembly, by the configuration data of a Forward\_Open (run true). It is called on a server goroutine and must not block; data is only valid during the call. When it does not return normally, the failure is logged with its stack: the data stays written, a Set\_Attribute\_Single is answered with general status 0x10 (device state conflict), a Forward\_Open is refused with it, and an I/O connection goes on.
+OnWrite sets a function called with the new data whenever an originator writes the assembly, by an I/O connection (with its run/idle state), by Set\_Attribute\_Single (run true) or, for a configuration assembly, by the configuration data of a Forward\_Open (run true). It is called on a server goroutine and must not block; data is only valid during the call. When it does not return normally, the failure is logged with its stack: the data stays written, a Set\_Attribute\_Single is answered with general status 0x10 (device state conflict), a Forward\_Open is refused with it, and an I/O connection goes on. When it calls runtime.Goexit, the data stays written too: on an I/O connection the I/O endpoint goes on with a new receiving goroutine; otherwise the request is not answered (see [Object](#type-object)).
 
 #### func (Assembly) Run
 
@@ -153,6 +159,44 @@ type Attribute struct {
 
 Attribute is an attribute of a [StandardObject](#type-standardobject)'s class or instance.
 
+### type Authorizer
+
+```go
+type Authorizer func(ctx context.Context, op Operation) error
+```
+
+Authorizer decides whether the server carries out an operation: a nil error allows it, any other error refuses it. See [WithAuthorizer](#func-withauthorizer).
+
+### type ConnectionRequest
+
+```go
+type ConnectionRequest struct {
+	// ForwardOpen is the decoded request, a copy. Its triad (connection
+	// serial, vendor ID, originator serial) is claimed by the originator.
+	ForwardOpen cip.ForwardOpen
+	// Class is the transport class: 0 or 1 (I/O), 3 (explicit).
+	Class uint8
+	// Ownership is the kind of connection.
+	Ownership Ownership
+	// Config, Consumed and Produced are the assembly instances an I/O
+	// connection touches: the configuration assembly (0 when the path names
+	// none), the O->T point the server consumes (an output, or the
+	// heartbeat point of an input-only or listen-only connection) and the
+	// T->O point it produces. All 0 for a Class 3 connection.
+	Config, Consumed, Produced uint32
+	// ConfigData is the configuration data the Forward_Open writes to the
+	// configuration assembly, a copy; nil without a data segment.
+	ConfigData []byte
+	// Multicast is set when the T->O data is multicast (a production that
+	// connections of the same T->O point share).
+	Multicast bool
+	// OTRPI and TORPI are the requested packet intervals.
+	OTRPI, TORPI time.Duration
+}
+```
+
+ConnectionRequest is what the Connection Manager made of a Forward\_Open it is about to open, for an [Authorizer](#type-authorizer).
+
 ### type Instance
 
 ```go
@@ -190,6 +234,49 @@ type Interface struct {
 
 Interface describes the network interface the TCP/IP Interface and Ethernet Link objects report. It does not change how the server listens.
 
+### type Limit
+
+```go
+type Limit uint8
+```
+
+Limit names a limit of the server, in an EventLimit.
+
+```go
+const (
+	// LimitTCPConnections: the TCP connections WithMaxSessions bounds
+	// (2n+16); the new connection is closed.
+	LimitTCPConnections Limit = iota + 1
+	// LimitSessions: WithMaxSessions; RegisterSession answers 0x0002.
+	LimitSessions
+	// LimitConnections: WithMaxConnections; Forward_Open answers
+	// 0x01/0x0113.
+	LimitConnections
+	// LimitConnectionsPerOriginator: WithMaxConnectionsPerOriginator;
+	// Forward_Open answers 0x01/0x0113.
+	LimitConnectionsPerOriginator
+	// LimitPacketSize: WithMaxPacket; the packet is answered 0x0065 and
+	// the connection closed.
+	LimitPacketSize
+	// LimitPendingDiscovery: the delayed UDP ListIdentity replies waiting
+	// (256); the request is not answered.
+	LimitPendingDiscovery
+	// LimitEmbeddedServices: the services of one Multiple Service Packet
+	// (1000); it answers 0x02.
+	LimitEmbeddedServices
+)
+```
+
+The limits.
+
+#### func (Limit) String
+
+```go
+func (l Limit) String() string
+```
+
+String returns the limit's name, for example "sessions".
+
 ### type Object
 
 ```go
@@ -207,7 +294,101 @@ type Object interface {
 
 Object is a CIP object class the Message Router dispatches requests to. ServeCIP is called from the goroutine of the session that received the request, concurrently for different sessions: an Object must be safe for concurrent use.
 
-The handlers of a request (ServeCIP, a [SymbolHandler](#type-symbolhandler), a [ServiceFunc](#type-servicefunc), the functions of an [Attribute](#type-attribute), the reset handler) may call the server's methods, Close included (see [Server.Close](#func-server-close)). A handler that does not return normally is logged with its stack, at Error level, and its request is answered with general status 0x10 (device state conflict); the session goes on, and within a Multiple Service Packet so do the other services.
+The handlers of a request (ServeCIP, a [SymbolHandler](#type-symbolhandler), a [ServiceFunc](#type-servicefunc), the functions of an [Attribute](#type-attribute), the reset handler) may call the server's methods, Close included (see [Server.Close](#func-server-close)). A handler that does not return normally is logged with its stack, at Error level, and its request is answered with general status 0x10 (device state conflict); the session goes on, and within a Multiple Service Packet so do the other services. A handler that calls runtime.Goexit ends the handling of the packet in hand: it is not answered (nor are the other services of its Multiple Service Packet), and a new goroutine serves the connection from its next packet on; a Class 3 request ended so is handled again when the originator repeats it. Handlers run on the goroutine of their TCP connection; the context they receive is canceled when the server closes or the connection ends (Server.Disconnect), and [PeerOf](#func-peerof) returns its originator.
+
+### type Operation
+
+```go
+type Operation struct {
+	Kind OperationKind
+	// Peer is the originator.
+	Peer Peer
+	// Command is the encapsulation command that carried the operation:
+	// RegisterSession, ListIdentity, ListServices, ListInterfaces,
+	// SendRRData or SendUnitData; 0 for OpConnection.
+	Command encap.Command
+	// Packet is the number of the encapsulation packet on its connection,
+	// from 1: the services of one Multiple Service Packet share it. 0 for
+	// OpConnection and over UDP.
+	Packet uint64
+
+	// Request is the CIP request, for OpRequest, OpForwardOpen and
+	// OpForwardClose: the service, the path and the data (for a Set, the
+	// values it would write), copies.
+	Request cip.Request
+	// Class, Instance, Attribute and HasAttribute are what the request's
+	// path addresses, as the Message Router read it; Symbolic is set, and
+	// Class is 0, for a path that starts with a symbol segment (Logix
+	// tags).
+	Class        cip.Class
+	Instance     uint32
+	Attribute    uint16
+	HasAttribute bool
+	Symbolic     bool
+	// Connected is set for a request received on a Class 3 connection,
+	// whose O->T connection ID is ConnID.
+	Connected bool
+	ConnID    uint32
+	// Via are the services that carry the request, outermost first
+	// (Multiple Service Packet, Unconnected_Send); nil for a request sent
+	// on its own.
+	Via []cip.Service
+
+	// Open is set for OpForwardOpen.
+	Open *ConnectionRequest
+	// Connection is, for OpForwardClose, the connection it would close.
+	Connection ethernetip.ConnectionInfo
+}
+```
+
+Operation describes an operation the server is about to carry out, for an [Authorizer](#type-authorizer). It is a description: its slices are copies, and changing it changes nothing the server does.
+
+### type OperationKind
+
+```go
+type OperationKind uint8
+```
+
+OperationKind is the class of operation an [Authorizer](#type-authorizer) decides.
+
+```go
+const (
+	// OpConnection is a TCP connection the server accepted, after its TLS
+	// handshake (WithTLS) and before anything is read from it.
+	OpConnection OperationKind = iota + 1
+	// OpRegisterSession is a RegisterSession that passed the checks of the
+	// encapsulation protocol, before the session is registered.
+	OpRegisterSession
+	// OpDiscovery is a ListIdentity, ListServices or ListInterfaces, over
+	// TCP or UDP (Command says which), before it is answered.
+	OpDiscovery
+	// OpRequest is an explicit CIP request that the Message Router is about
+	// to hand to an object or to the symbol handler: one sent on its own
+	// (SendRRData, or SendUnitData on a Class 3 connection) or carried by
+	// another (each service of a Multiple Service Packet, the request of an
+	// Unconnected_Send; Via says which). The carriers are requests too, and
+	// are asked first.
+	OpRequest
+	// OpForwardOpen is a Forward_Open or Large_Forward_Open that passed the
+	// Connection Manager's checks of its format, path, intervals, sizes and
+	// types, before the connection is registered, an output claimed or the
+	// configuration data written.
+	OpForwardOpen
+	// OpForwardClose is a Forward_Close of an existing connection of the
+	// same originator, before the connection is closed.
+	OpForwardClose
+)
+```
+
+The classes of operation. See [WithAuthorizer](#func-withauthorizer) for where each is asked and how a refusal is answered.
+
+#### func (OperationKind) String
+
+```go
+func (k OperationKind) String() string
+```
+
+String returns the kind's name, for example "request".
 
 ### type Option
 
@@ -216,6 +397,30 @@ type Option func(*options) error
 ```
 
 Option configures a [Server](#type-server).
+
+#### func WithAuthorizer
+
+```go
+func WithAuthorizer(f Authorizer) Option
+```
+
+WithAuthorizer makes the server ask f before it carries out each operation of [OperationKind](#type-operationkind): a TCP connection, a session, a discovery request, every explicit CIP request whatever carries it, every Forward\_Open and Forward\_Close. It is a supplemental decision point: it is asked after the checks of the encapsulation protocol and of the CIP Connection Manager and the server's limits that come before it, which still apply after an allow; it can only refuse what they allow. A nil f leaves the server without one.
+
+f is called on the goroutine of the TCP connection the operation arrived on, as the request handlers are: while it runs, that connection's next packets wait, its place among WithMaxSessions (and the TCP connections they bound) stays taken, and the other connections go on. A discovery request over UDP is asked on the server's UDP goroutine: every UDP request waits. ctx is canceled when the server closes or the connection ends (Server.Disconnect); it has no deadline. A decision that blocks grants nothing and holds what this paragraph names until it returns.
+
+What does not let the operation start: an error; a panic (logged as application code that did not return normally); a call of runtime.Goexit, which ends the handling of the packet in hand (it is not answered, and the connection goes on, served by a new goroutine); and a nil error returned after Close was called or the connection ended (ErrDecisionEnded). f must not call Server.Close itself (go srv.Close() is fine): Close waits for the connection's goroutine.
+
+The refusal, unless a \*[RefusalError](#type-refusalerror) selects another answer:
+
+  - OpConnection: the connection is closed;
+  - OpRegisterSession: encapsulation status 0x0002 (insufficient memory), the answer of a full session table, so that a refused originator learns nothing more;
+  - OpDiscovery: over TCP, encapsulation status 0x0001 (invalid or unsupported command); over UDP, no answer;
+  - OpRequest: general status 0x0F (privilege violation, "a permission or privilege check failed"); within a Multiple Service Packet the other services go on and the packet answers 0x1E;
+  - OpForwardOpen and OpForwardClose: general status 0x0F with the unsuccessful response's connection triad, counted among the Connection Manager's other rejects.
+
+It is not asked for what the server answers to whoever asks or what ends a grant: NOP, UnRegisterSession, encapsulation packets that do not decode or that the protocol refuses (answered with their encapsulation status), a repeated Class 3 request answered with the previous reply, CIP messages that do not decode, requests to classes the server does not have (general status 0x05), and the I/O datagrams of an open connection, which its Forward\_Open decided.
+
+What a decision grants: OpConnection, the TCP connection until it closes; OpRegisterSession, the session until UnRegisterSession, the connection's end or the inactivity timeout; OpDiscovery and OpRequest, the one answer or request; OpForwardOpen, the CIP connection until Forward\_Close, its timeout, the end of its session (Class 3) or Close; OpForwardClose, the one close. A grant is not asked again. To end one, call Server.Disconnect (a connection and its session) or Server.CloseConnection (a CIP connection).
 
 #### func WithDiscoveryDelay
 
@@ -329,6 +534,14 @@ func WithRunIdleHeader(consumed, produced bool) Option
 
 WithRunIdleHeader sets the real-time formats of I/O connections: whether consumed (O->T) data carries the 32-bit run/idle header (default true) and whether produced (T->O) data does (default false).
 
+#### func WithSecurityEvents
+
+```go
+func WithSecurityEvents(f func(SecurityEvent)) Option
+```
+
+WithSecurityEvents makes the server report the security events of [SecurityEventKind](#type-securityeventkind) to f. f is called synchronously on the goroutine that detected the event: the TCP connection's for most (while it runs, that connection waits), the UDP goroutine's for discovery over UDP (all UDP requests wait), a timer's or an I/O connection's for a timeout, and the caller's for Close, Disconnect and CloseConnection. It must return at once; an application that forwards the events owns the queue, its bound and the count of what it drops. A panic in f is logged and changes nothing the server does; a call of runtime.Goexit ends the handling of the packet in hand, as in any callback. The event is a copy.
+
 #### func WithSlot
 
 ```go
@@ -344,6 +557,124 @@ func WithTLS(cfg *tls.Config) Option
 ```
 
 WithTLS serves EtherNet/IP over TLS, the CIP Security transport of explicit messages (port 2221). The configuration is used as given; require client certificates with ClientAuth.
+
+### type Ownership
+
+```go
+type Ownership uint8
+```
+
+Ownership is the kind of a connection a Forward\_Open asks for.
+
+```go
+const (
+	// OwnershipExplicit is a Class 3 connection to the Message Router.
+	OwnershipExplicit Ownership = iota + 1
+	// OwnershipExclusive is an exclusive owner I/O connection: it owns the
+	// output assembly it writes.
+	OwnershipExclusive
+	// OwnershipInputOnly is an input-only I/O connection: it consumes the
+	// produced assembly and sends heartbeats.
+	OwnershipInputOnly
+	// OwnershipListenOnly is a listen-only I/O connection: it joins a
+	// multicast production an owner opened, and ends with it.
+	OwnershipListenOnly
+)
+```
+
+The kinds of connection.
+
+#### func (Ownership) String
+
+```go
+func (o Ownership) String() string
+```
+
+String returns "explicit", "exclusive-owner", "input-only" or "listen-only".
+
+### type Peer
+
+```go
+type Peer struct {
+	// Conn numbers the TCP (or TLS) connection, from 1, unique for the
+	// life of the server; 0 for an operation received over UDP. The
+	// server assigns it: it is a key that joins the decisions, events and
+	// requests of one connection, not an identity, and never a metric
+	// label.
+	Conn uint64
+	// Remote is the network address of the connection or datagram. It is
+	// an address, not an authentication: anyone on the path can use it.
+	Remote net.Addr
+	// Session is the session handle the server assigned to the
+	// connection's RegisterSession, 0 before it (and over UDP). The server
+	// chose it at random; it identifies nothing beyond the connection,
+	// which it is bound to.
+	Session uint32
+	// TLS is the state of the connection's TLS session (EtherNet/IP over
+	// TLS, WithTLS), nil without TLS. The peer's certificate is verified
+	// cryptographically when VerifiedChains is not empty, which
+	// tls.RequireAndVerifyClientCert ensures; PeerCertificates without
+	// VerifiedChains are claimed. It is the server's copy: changing it
+	// changes nothing.
+	TLS *tls.ConnectionState
+}
+```
+
+Peer identifies the originator of an operation, as far as the server knows it. Each field says how it was established; none is an authentication unless TLS says so.
+
+#### func PeerOf
+
+```go
+func PeerOf(ctx context.Context) (Peer, bool)
+```
+
+PeerOf returns the peer of the request whose context ctx is: the context a request handler (Object.ServeCIP, a SymbolHandler, a ServiceFunc), the Authorizer, or a logix.TagServer check receives. It reports false for another context.
+
+#### func (Peer) Verified
+
+```go
+func (p Peer) Verified() bool
+```
+
+Verified reports whether the peer presented a certificate that the TLS configuration verified (VerifiedChains not empty).
+
+### type RefusalError
+
+```go
+type RefusalError struct {
+	// Status is the general status of a refused OpRequest, OpForwardOpen
+	// or OpForwardClose (cip.StatusPrivilegeViolation when 0), and
+	// Extended its additional status words: for a Forward_Open, for
+	// example, cip.StatusConnectionFailure with
+	// cip.ConnStatusOutOfConnections.
+	Status   cip.GeneralStatus
+	Extended []uint16
+	// Encap is the encapsulation status of a refused OpRegisterSession or
+	// OpDiscovery over TCP (the default when 0); a refused OpConnection
+	// and a refused OpDiscovery over UDP have no answer.
+	Encap encap.Status
+	// Err is the reason, for the application's logs and security events.
+	Err error
+}
+```
+
+RefusalError is an error an [Authorizer](#type-authorizer) returns to select the answer of a refusal instead of the default one. Its text is not sent.
+
+#### func (RefusalError) Error
+
+```go
+func (e *RefusalError) Error() string
+```
+
+Error describes the refusal.
+
+#### func (RefusalError) Unwrap
+
+```go
+func (e *RefusalError) Unwrap() error
+```
+
+Unwrap returns Err.
 
 ### type Request
 
@@ -362,6 +693,10 @@ type Request struct {
 	Remote net.Addr
 	// Connected is true for a request received on a Class 3 connection.
 	Connected bool
+	// Peer identifies the originator: its TCP connection's number, its
+	// address, its session handle and its TLS state (see [Peer] for how
+	// each is established).
+	Peer Peer
 	// MaxReply, for a request received on a Class 3 connection, is the
 	// largest reply data the connection carries (its T->O size less the
 	// sequence count and the reply header). An object that can split its
@@ -373,12 +708,145 @@ type Request struct {
 
 Request is an explicit request as an object sees it.
 
+### type SecurityEvent
+
+```go
+type SecurityEvent struct {
+	Kind SecurityEventKind
+	// Peer is what the server knows of the originator: Remote always (nil
+	// when it is not known), Conn for an event of a TCP connection, Session
+	// once registered.
+	Peer Peer
+	// Command is the encapsulation command concerned, 0 when none.
+	Command encap.Command
+	// Packet is the number of the encapsulation packet on its connection
+	// (as Operation.Packet), 0 when the event is not about one. Peer.Conn
+	// and Packet identify a request for the life of the server.
+	Packet uint64
+	// Op is the class of operation of an EventDecision.
+	Op OperationKind
+	// Service, Class and Instance are the CIP request concerned (an
+	// EventDecision of a CIP operation, an EventForwardOpenRefused, an
+	// EventLimit of a Multiple Service Packet).
+	Service  cip.Service
+	Class    cip.Class
+	Instance uint32
+	// Connection is the CIP connection of an EventCIPConnectionOpened or
+	// Closed, the one an OpForwardClose would close, or what is known of
+	// the one a Forward_Open asked for (its triad, class and intervals).
+	Connection ethernetip.ConnectionInfo
+	// Status and Extended are the CIP answer of an
+	// EventForwardOpenRefused.
+	Status   cip.GeneralStatus
+	Extended []uint16
+	// EncapStatus is the encapsulation status answered, when there is one.
+	EncapStatus encap.Status
+	// Limit is the limit of an EventLimit.
+	Limit Limit
+	// Err is the reason of a refusal or failure, nil otherwise.
+	Err error
+}
+```
+
+SecurityEvent is a security-relevant fact the server detected. It names what happened at the stage its kind documents, no later one: a decision is not an answer sent, and a connection opened is not a reply the originator received.
+
+### type SecurityEventKind
+
+```go
+type SecurityEventKind uint8
+```
+
+SecurityEventKind is the kind of a [SecurityEvent](#type-securityevent).
+
+```go
+const (
+	// EventConnectionRefused: an accepted TCP connection was closed before
+	// it was served: the server holds the TCP connections WithMaxSessions
+	// allows (Limit), or the Authorizer refused it (Err).
+	EventConnectionRefused SecurityEventKind = iota + 1
+	// EventHandshakeFailed: the TLS handshake of an accepted connection
+	// failed (Err), and the connection was closed.
+	EventHandshakeFailed
+	// EventConnectionOpened: the server started serving a TCP connection,
+	// after its handshake and its OpConnection decision.
+	EventConnectionOpened
+	// EventConnectionClosed: a TCP connection the server served ended,
+	// after its stream was closed, its session unregistered and its Class
+	// 3 connections closed. Err is why: nil for the peer closing it, the
+	// server closing or Disconnect; the read error otherwise; an error
+	// matching ethernetip.ErrCallbackExited when application code ended
+	// the goroutine before the connection was served.
+	EventConnectionClosed
+	// EventSessionRegistered: a session is in the server's table (Peer has
+	// its handle). The reply is written next: this is not a reply the peer
+	// received.
+	EventSessionRegistered
+	// EventSessionRefused: a RegisterSession was refused with EncapStatus:
+	// an unsupported protocol version or options, a connection with a
+	// session already, the session table full (also EventLimit), or the
+	// Authorizer (Err).
+	EventSessionRefused
+	// EventDecision: the Authorizer decided an operation (Op, and for a CIP
+	// request Service, Class and Instance): Err nil allows, any other
+	// refuses (ErrDecisionEnded for a decision returned too late). It is
+	// reported after the decision and before the operation starts or its
+	// refusal is answered: it is not the answer, which is decided and
+	// written later.
+	EventDecision
+	// EventMalformed: input that breaks the encapsulation's framing,
+	// structure or sequence: a packet with options, an unknown command, an
+	// invalid session handle, an item list that does not decode, a CIP
+	// message that does not decode, a SendUnitData for no connection of
+	// the session. EncapStatus is the answer when there is one (0 when the
+	// packet is discarded or answered with a CIP status); Err describes the
+	// input. Datagrams of the UDP discovery port that do not decode are
+	// reported too.
+	EventMalformed
+	// EventLimit: a limit of the server was reached (Limit), and what
+	// exceeded it was refused or dropped.
+	EventLimit
+	// EventForwardOpenRefused: a Forward_Open or Large_Forward_Open was
+	// refused with Status and Extended, for any reason (Err describes it:
+	// the Connection Manager's checks, a limit, the Authorizer).
+	// Connection has the triad and the class asked for. Reported when the
+	// refusal is decided, before it is written.
+	EventForwardOpenRefused
+	// EventCIPConnectionOpened: a CIP connection (Connection) is registered
+	// and, for I/O, its datagrams flow; the Forward_Open reply is built
+	// and written next.
+	EventCIPConnectionOpened
+	// EventCIPConnectionClosed: a CIP connection (Connection) ended, after
+	// it was stopped: by Forward_Close (Err nil), its timeout
+	// (ethernetip.ErrTimeout), its session's end or its multicast
+	// production's end (ethernetip.ErrConnectionLost), CloseConnection or
+	// Close (ethernetip.ErrClosed). Peer is the originator that opened it.
+	EventCIPConnectionClosed
+	// EventCallbackExited: application code called on one of the server's
+	// goroutines ended it with runtime.Goexit (Err matches
+	// ethernetip.ErrCallbackExited). The packet in hand is not answered;
+	// the connection goes on, served by a new goroutine. Reported for the
+	// connection's goroutine and the UDP goroutine.
+	EventCallbackExited
+)
+```
+
+The kinds of security events.
+
+#### func (SecurityEventKind) String
+
+```go
+func (k SecurityEventKind) String() string
+```
+
+String returns the kind's name, for example "decision".
+
 ### type Server
 
 ```go
 type Server struct {
 
 	// see jitter
+	// numbers the TCP connections (Peer.Conn)
 
 	// every TCP connection, registered or not
 
@@ -442,6 +910,14 @@ func (s *Server) Close() error
 
 Close stops the server: listeners close, sessions end, every connection is closed. It waits for the server's goroutines to end, the request handlers in progress included, except the session goroutine it is called on: a handler may call Close, which then returns while the handler's session goroutine ends when the handler returns. Close is idempotent.
 
+#### func (Server) CloseConnection
+
+```go
+func (s *Server) CloseConnection(otConnID uint32) bool
+```
+
+CloseConnection closes the CIP connection whose O->T connection ID is otConnID (ConnectionInfo.OTConnID), as a Forward\_Close would: it ends what the Authorizer granted with OpForwardOpen. The connection is reported closed with ethernetip.ErrClosed. It reports whether the connection was open.
+
 #### func (Server) Connections
 
 ```go
@@ -449,6 +925,14 @@ func (s *Server) Connections() []ethernetip.ConnectionInfo
 ```
 
 Connections returns the open CIP connections.
+
+#### func (Server) Disconnect
+
+```go
+func (s *Server) Disconnect(conn uint64) bool
+```
+
+Disconnect ends the TCP connection numbered conn (Peer.Conn): its session is unregistered, its Class 3 connections close, the TCP connection closes. It ends what the Authorizer granted with OpConnection and OpRegisterSession. A request being handled on it is not answered; its handler's context is canceled. It reports whether the connection was open.
 
 #### func (Server) HandleSymbols
 
@@ -465,6 +949,14 @@ func (s *Server) IOAddr() netip.AddrPort
 ```
 
 IOAddr returns the address of the I/O endpoint.
+
+#### func (Server) IOStats
+
+```go
+func (s *Server) IOStats(otConnID uint32) (implicit.Stats, bool)
+```
+
+IOStats returns the counters of the I/O connection whose O->T connection ID is otConnID: what it consumed (O->T datagrams received, dropped as old or from another address, duplicates) and, for a point-to-point connection, what it produced. A multicast production shared by several connections is not counted here. It reports false for no such I/O connection.
 
 #### func (Server) Identity
 

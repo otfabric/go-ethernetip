@@ -129,7 +129,10 @@ func (a *Assembly) SetData(data []byte) error {
 // When it does not return normally, the failure is logged with its stack:
 // the data stays written, a Set_Attribute_Single is answered with general
 // status 0x10 (device state conflict), a Forward_Open is refused with it,
-// and an I/O connection goes on.
+// and an I/O connection goes on. When it calls runtime.Goexit, the data
+// stays written too: on an I/O connection the I/O endpoint goes on with a
+// new receiving goroutine; otherwise the request is not answered (see
+// [Object]).
 func (a *Assembly) OnWrite(f func(data []byte, run bool)) {
 	a.mu.Lock()
 	defer a.mu.Unlock()

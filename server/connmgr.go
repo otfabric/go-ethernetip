@@ -7,16 +7,19 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"math"
 	"net"
 	"net/netip"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	ethernetip "github.com/otfabric/go-ethernetip"
 	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/encap"
+	"github.com/otfabric/go-ethernetip/implicit"
 )
 
 // Counters of the Connection Manager instance, attributes 1 to 8.
@@ -46,12 +49,17 @@ type connectionManager struct {
 	counters    [numCounters]uint16
 	nextGroup   uint32
 	closed      bool // closeAll ran: no connection is added
+	// replaced is set once the application set its own handler of a
+	// service the Connection Manager decides itself (HandleService).
+	replaced [3]atomic.Bool
 }
 
 // conn is an open connection of the registry.
 type conn interface {
 	connInfo() ethernetip.ConnectionInfo
 	originator() netip.Addr
+	// opener is the peer whose Forward_Open opened the connection.
+	opener() Peer
 	// shutdown stops the connection; the registry entry is removed by the
 	// caller.
 	shutdown(err error)
@@ -74,11 +82,86 @@ func newConnectionManager(s *Server) *connectionManager {
 			return cip.AppendUint16(nil, cm.counters[i])
 		}, InGetAll: true})
 	}
-	cm.HandleService(cip.ServiceForwardOpen, cm.forwardOpen)
-	cm.HandleService(cip.ServiceLargeForwardOpen, cm.forwardOpen)
-	cm.HandleService(cip.ServiceForwardClose, cm.forwardClose)
-	cm.HandleService(cip.ServiceUnconnectedSend, cm.unconnectedSend)
+	cm.StandardObject.HandleService(cip.ServiceForwardOpen, cm.forwardOpen)
+	cm.StandardObject.HandleService(cip.ServiceLargeForwardOpen, cm.forwardOpen)
+	cm.StandardObject.HandleService(cip.ServiceForwardClose, cm.forwardClose)
+	cm.StandardObject.HandleService(cip.ServiceUnconnectedSend, cm.unconnectedSend)
 	return cm
+}
+
+// connectionServiceIndex numbers the services the Connection Manager
+// decides itself (OpForwardOpen, OpForwardClose); -1 for another.
+func connectionServiceIndex(svc cip.Service) int {
+	switch svc {
+	case cip.ServiceForwardOpen:
+		return 0
+	case cip.ServiceLargeForwardOpen:
+		return 1
+	case cip.ServiceForwardClose:
+		return 2
+	default:
+		return -1
+	}
+}
+
+// HandleService sets the handler of service s, as StandardObject's does. A
+// handler of Forward_Open, Large_Forward_Open or Forward_Close replaces the
+// Connection Manager's own: the Authorizer is then asked about its requests
+// as OpRequest, since no connection is opened or closed by the server.
+func (cm *connectionManager) HandleService(s cip.Service, f ServiceFunc) {
+	if i := connectionServiceIndex(s); i >= 0 {
+		cm.replaced[i].Store(true)
+	}
+	cm.StandardObject.HandleService(s, f)
+}
+
+// decides reports whether the Connection Manager decides the requests of
+// service svc itself (with OpForwardOpen or OpForwardClose).
+func (cm *connectionManager) decides(svc cip.Service) bool {
+	i := connectionServiceIndex(svc)
+	return i >= 0 && !cm.replaced[i].Load()
+}
+
+// closeID closes the connection with O->T connection ID id.
+func (cm *connectionManager) closeID(id uint32) bool {
+	cm.mu.Lock()
+	var found conn
+	for _, c := range cm.conns {
+		if c.connInfo().OTConnID == id {
+			found = c
+			break
+		}
+	}
+	cm.mu.Unlock()
+	if found == nil {
+		return false
+	}
+	cm.remove(found, ethernetip.ErrClosed)
+	return true
+}
+
+// ioStats returns the counters of the I/O connection with O->T connection
+// ID id.
+func (cm *connectionManager) ioStats(id uint32) (implicit.Stats, bool) {
+	cm.mu.Lock()
+	var found *ioConn
+	for _, c := range cm.conns {
+		if ic, ok := c.(*ioConn); ok && ic.info.OTConnID == id {
+			found = ic
+			break
+		}
+	}
+	cm.mu.Unlock()
+	if found == nil {
+		return implicit.Stats{}, false
+	}
+	found.mu.Lock()
+	consumer := found.consumer
+	found.mu.Unlock()
+	if consumer == nil {
+		return implicit.Stats{}, true
+	}
+	return consumer.Stats(), true
 }
 
 func (cm *connectionManager) count(i int) {
@@ -120,8 +203,22 @@ func (cm *connectionManager) closeAll(err error) {
 		all = append(all, c)
 	}
 	cm.mu.Unlock()
-	for _, c := range all {
-		cm.remove(c, err)
+	cm.removeAll(all, err)
+}
+
+// removeAll removes the connections cs. When a hook called for one of them
+// ends the goroutine (runtime.Goexit), the rest are removed before it
+// ends.
+func (cm *connectionManager) removeAll(cs []conn, err error) {
+	i := 0
+	defer func() {
+		if i < len(cs) {
+			// A hook ended the goroutine while cs[i] was removed.
+			cm.removeAll(cs[i+1:], err)
+		}
+	}()
+	for ; i < len(cs); i++ {
+		cm.remove(cs[i], err)
 	}
 }
 
@@ -145,6 +242,7 @@ func (cm *connectionManager) remove(c conn, err error) {
 		cm.count(cntTimeouts)
 	}
 	cm.s.log.Info("connection closed", "ot", info.OTConnID, "to", info.TOConnID, "class", info.Class, "error", err)
+	cm.s.observe(SecurityEvent{Kind: EventCIPConnectionClosed, Peer: c.opener(), Connection: info, Err: err})
 	if m := cm.s.sm; m != nil {
 		var remote net.Addr
 		if a := c.originator(); a.IsValid() {
@@ -164,9 +262,7 @@ func (cm *connectionManager) sessionClosed(ss *session) {
 		}
 	}
 	cm.mu.Unlock()
-	for _, c := range mine {
-		cm.remove(c, ethernetip.ErrConnectionLost)
-	}
+	cm.removeAll(mine, ethernetip.ErrConnectionLost)
 }
 
 // explicitConn returns the Class 3 connection with O->T ID id opened on
@@ -185,6 +281,24 @@ func (cm *connectionManager) explicitConn(id uint32, ss *session) *explicitConn 
 type failure struct {
 	status   cip.GeneralStatus
 	extended []uint16
+	// err is the reason, for the security events; limit the limit reached,
+	// if one was.
+	err   error
+	limit Limit
+}
+
+// refused is the failure of a Forward_Open or Forward_Close the Authorizer
+// refused with err.
+func refused(err error) *failure {
+	st, ext := refusalStatus(err)
+	return &failure{status: st, extended: ext, err: err}
+}
+
+// limitFailure is the failure of a Forward_Open beyond limit l.
+func limitFailure(l Limit) *failure {
+	f := connFailure(cip.ConnStatusOutOfConnections)
+	f.err, f.limit = ethernetip.ErrBusy, l
+	return f
 }
 
 func connFailure(ext cip.ConnectionStatus, more ...uint16) *failure {
@@ -212,22 +326,31 @@ func (cm *connectionManager) forwardOpen(ctx context.Context, r *Request) cip.Re
 	if ex == nil {
 		return cip.Response{Status: cip.StatusDeviceStateConflict}
 	}
-	reply, items, f := cm.open(ex, fo, r.Remote)
-	if f != nil && f.status != cip.StatusConnectionFailure {
+	reply, items, f := cm.open(ctx, ex, r, fo)
+	if f != nil {
+		cm.refusedOpen(ctx, r, fo, f)
+	}
+	if f != nil && f.status != cip.StatusConnectionFailure && f.err == nil {
 		// The configuration data's OnWrite did not return normally.
 		cm.count(cntOpenOtherRejects)
 		return cip.Response{Status: f.status}
 	}
 	if f != nil {
-		switch f.extended[0] {
-		case uint16(cip.ConnStatusOutOfConnections), uint16(cip.ConnStatusTargetOutOfConnections):
+		var ext uint16
+		if len(f.extended) > 0 {
+			ext = f.extended[0]
+		}
+		switch {
+		case f.status != cip.StatusConnectionFailure:
+			cm.count(cntOpenOtherRejects)
+		case ext == uint16(cip.ConnStatusOutOfConnections), ext == uint16(cip.ConnStatusTargetOutOfConnections):
 			cm.count(cntOpenResourceRejects)
-		case uint16(cip.ConnStatusInvalidSegment), uint16(cip.ConnStatusInvalidNetworkParameter):
+		case ext == uint16(cip.ConnStatusInvalidSegment), ext == uint16(cip.ConnStatusInvalidNetworkParameter):
 			cm.count(cntOpenFormatRejects)
 		default:
 			cm.count(cntOpenOtherRejects)
 		}
-		cm.s.log.Info("Forward_Open refused", "remote", addrString(r.Remote), "status", cip.ConnectionStatus(f.extended[0]).String())
+		cm.s.log.Info("Forward_Open refused", "remote", addrString(r.Remote), "status", f.status.String(), "extended", cip.ConnectionStatus(ext).String())
 		return f.response(fo.Triad)
 	}
 	ex.addItems = append(ex.addItems, items...)
@@ -236,6 +359,27 @@ func (cm *connectionManager) forwardOpen(ctx context.Context, r *Request) cip.Re
 		return cip.Response{Status: cip.StatusReplyDataTooLarge}
 	}
 	return cip.Response{Data: b}
+}
+
+// refusedOpen reports a refused Forward_Open.
+func (cm *connectionManager) refusedOpen(ctx context.Context, r *Request, fo cip.ForwardOpen, f *failure) {
+	if cm.s.opts.events == nil {
+		return
+	}
+	info := ethernetip.ConnectionInfo{Class: fo.Transport.Class(), Serial: fo.Serial, VendorID: fo.VendorID, OriginatorSerial: fo.OriginatorSerial,
+		OTRPI: time.Duration(fo.OTRPI) * time.Microsecond, TORPI: time.Duration(fo.TORPI) * time.Microsecond, Path: copyPath(fo.Path)}
+	base := SecurityEvent{Service: r.Service, Class: cip.ClassConnectionManager, Instance: 1, Connection: info}
+	if f.limit != 0 {
+		e := base
+		e.Kind, e.Limit, e.Err = EventLimit, f.limit, f.err
+		cm.s.observeCtx(ctx, e)
+	}
+	e := base
+	e.Kind, e.Status, e.Extended, e.Err = EventForwardOpenRefused, f.status, append([]uint16(nil), f.extended...), f.err
+	if e.Err == nil {
+		e.Err = fmt.Errorf("%w: Forward_Open refused with %s", ethernetip.ErrConnectFailed, f.status)
+	}
+	cm.s.observeCtx(ctx, e)
 }
 
 func addrString(a net.Addr) string {
@@ -335,7 +479,7 @@ func (cm *connectionManager) parsePath(p cip.Path) (openParts, *failure) {
 	return op, nil
 }
 
-func (cm *connectionManager) open(ex *exchange, fo cip.ForwardOpen, remote net.Addr) (cip.ForwardOpenReply, []encap.Item, *failure) {
+func (cm *connectionManager) open(ctx context.Context, ex *exchange, r *Request, fo cip.ForwardOpen) (cip.ForwardOpenReply, []encap.Item, *failure) {
 	var reply cip.ForwardOpenReply
 	if fo.TimeoutMultiplier > 7 {
 		return reply, nil, connFailure(cip.ConnStatusTimeoutMultiplierNotAcceptable)
@@ -365,9 +509,9 @@ func (cm *connectionManager) open(ex *exchange, fo cip.ForwardOpen, remote net.A
 	}
 	switch fo.Transport.Class() {
 	case 3:
-		return cm.openExplicit(ex, fo, parts, remote)
+		return cm.openExplicit(ctx, ex, r, fo, parts)
 	case 0, 1:
-		return cm.openIO(ex, fo, parts, remote)
+		return cm.openIO(ctx, ex, r, fo, parts)
 	default:
 		return reply, nil, connFailure(cip.ConnStatusTransportClassNotSupported)
 	}
@@ -380,15 +524,15 @@ const (
 	minClass3TO = 2 + 4
 )
 
-// full reports whether the connection limits leave no room for another
-// connection from orig. cm.mu is held.
-func (cm *connectionManager) full(orig netip.Addr) bool {
+// full returns the connection limit that leaves no room for another
+// connection from orig, 0 when there is room. cm.mu is held.
+func (cm *connectionManager) full(orig netip.Addr) Limit {
 	if len(cm.conns) >= cm.s.opts.maxConnections {
-		return true
+		return LimitConnections
 	}
 	limit := cm.s.opts.maxPerOriginator
 	if limit == 0 {
-		return false
+		return 0
 	}
 	n := 0
 	for _, c := range cm.conns {
@@ -396,7 +540,33 @@ func (cm *connectionManager) full(orig netip.Addr) bool {
 			n++
 		}
 	}
-	return n >= limit
+	if n >= limit {
+		return LimitConnectionsPerOriginator
+	}
+	return 0
+}
+
+// decideOpen asks the Authorizer about a Forward_Open the Connection
+// Manager is about to open as cr.
+func (cm *connectionManager) decideOpen(ctx context.Context, ex *exchange, r *Request, cr *ConnectionRequest) *failure {
+	if cm.s.opts.authorizer == nil {
+		return nil
+	}
+	cr.ForwardOpen.Path = copyPath(cr.ForwardOpen.Path)
+	cr.ConfigData = clone(cr.ConfigData)
+	op := Operation{Kind: OpForwardOpen, Peer: r.Peer, Command: encap.CommandSendRRData, Packet: ex.packet,
+		Request: cip.Request{Service: r.Service, Path: copyPath(r.Path), Data: clone(r.Data)},
+		Class:   cip.ClassConnectionManager, Instance: r.Instance, Connected: r.Connected, ConnID: ex.connID, Open: cr}
+	if ex.connID != 0 {
+		op.Command = encap.CommandSendUnitData
+	}
+	if via, ok := ctx.Value(viaKey{}).([]cip.Service); ok {
+		op.Via = append([]cip.Service(nil), via...)
+	}
+	if err := cm.s.authorize(ctx, &op); err != nil {
+		return refused(err)
+	}
+	return nil
 }
 
 // explicitConn is a Class 3 connection: requests in SendUnitData on the
@@ -407,6 +577,7 @@ type explicitConn struct {
 	info    ethernetip.ConnectionInfo
 	sess    *session
 	orig    netip.Addr
+	peer    Peer
 	timeout time.Duration
 	toSize  int // the T->O connection size
 
@@ -418,7 +589,8 @@ type explicitConn struct {
 	closed    bool
 }
 
-func (cm *connectionManager) openExplicit(ex *exchange, fo cip.ForwardOpen, parts openParts, remote net.Addr) (cip.ForwardOpenReply, []encap.Item, *failure) {
+func (cm *connectionManager) openExplicit(ctx context.Context, ex *exchange, r *Request, fo cip.ForwardOpen, parts openParts) (cip.ForwardOpenReply, []encap.Item, *failure) {
+	remote := r.Remote
 	if parts.class != cip.ClassMessageRouter || len(parts.points) != 1 || parts.points[0] != 1 || parts.hasData {
 		return cip.ForwardOpenReply{}, nil, connFailure(cip.ConnStatusInvalidSegment)
 	}
@@ -441,9 +613,14 @@ func (cm *connectionManager) openExplicit(ex *exchange, fo cip.ForwardOpen, part
 	if ex.sess == nil {
 		return cip.ForwardOpenReply{}, nil, connFailure(cip.ConnStatusMiscellaneous)
 	}
+	if f := cm.decideOpen(ctx, ex, r, &ConnectionRequest{ForwardOpen: fo, Class: 3, Ownership: OwnershipExplicit,
+		OTRPI: time.Duration(fo.OTRPI) * time.Microsecond, TORPI: time.Duration(fo.TORPI) * time.Microsecond}); f != nil {
+		return cip.ForwardOpenReply{}, nil, f
+	}
 	ec := &explicitConn{
 		cm:      cm,
 		sess:    ex.sess,
+		peer:    r.Peer,
 		orig:    remoteIP(remote),
 		timeout: cip.ConnectionTimeout(time.Duration(fo.OTRPI)*time.Microsecond, fo.TimeoutMultiplier),
 		toSize:  int(fo.TOParams.Size),
@@ -457,9 +634,9 @@ func (cm *connectionManager) openExplicit(ex *exchange, fo cip.ForwardOpen, part
 		cm.mu.Unlock()
 		return cip.ForwardOpenReply{}, nil, connFailure(cip.ConnStatusMiscellaneous)
 	}
-	if cm.full(ec.orig) {
+	if l := cm.full(ec.orig); l != 0 {
 		cm.mu.Unlock()
-		return cip.ForwardOpenReply{}, nil, connFailure(cip.ConnStatusOutOfConnections)
+		return cip.ForwardOpenReply{}, nil, limitFailure(l)
 	}
 	ot := cm.newID()
 	ec.info = ethernetip.ConnectionInfo{
@@ -475,15 +652,17 @@ func (cm *connectionManager) openExplicit(ex *exchange, fo cip.ForwardOpen, part
 	cm.conns[fo.Triad] = ec
 	cm.explicit[ot] = ec
 	cm.mu.Unlock()
-	cm.opened(remote, ec.info)
+	cm.opened(r.Peer, ec.info)
 	return cip.ForwardOpenReply{
 		OTConnID: ot, TOConnID: fo.TOConnID, Triad: fo.Triad,
 		OTAPI: fo.OTRPI, TOAPI: fo.TORPI,
 	}, nil, nil
 }
 
-func (cm *connectionManager) opened(remote net.Addr, info ethernetip.ConnectionInfo) {
+func (cm *connectionManager) opened(p Peer, info ethernetip.ConnectionInfo) {
+	remote := p.Remote
 	cm.s.log.Info("connection opened", "remote", addrString(remote), "class", info.Class, "ot", info.OTConnID, "to", info.TOConnID)
+	cm.s.observe(SecurityEvent{Kind: EventCIPConnectionOpened, Peer: p, Connection: info})
 	if m := cm.s.sm; m != nil {
 		cm.s.call("ServerMetrics.OnConnectionOpened", func() { m.OnConnectionOpened(remote, info) })
 	}
@@ -491,6 +670,7 @@ func (cm *connectionManager) opened(remote net.Addr, info ethernetip.ConnectionI
 
 func (ec *explicitConn) connInfo() ethernetip.ConnectionInfo { return ec.info }
 func (ec *explicitConn) originator() netip.Addr              { return ec.orig }
+func (ec *explicitConn) opener() Peer                        { return ec.peer }
 
 func (ec *explicitConn) shutdown(error) {
 	ec.mu.Lock()
@@ -544,6 +724,25 @@ func (cm *connectionManager) forwardClose(ctx context.Context, r *Request) cip.R
 		cm.count(cntCloseOtherRejects)
 		return connFailure(cip.ConnStatusNotFound).response(fc.Triad)
 	}
+	if cm.s.opts.authorizer != nil {
+		op := Operation{Kind: OpForwardClose, Peer: r.Peer, Command: encap.CommandSendRRData,
+			Request: cip.Request{Service: r.Service, Path: copyPath(r.Path), Data: clone(r.Data)},
+			Class:   cip.ClassConnectionManager, Instance: r.Instance, Connected: r.Connected, Connection: c.connInfo()}
+		op.Connection.Path = copyPath(op.Connection.Path)
+		if ex := exchangeOf(ctx); ex != nil {
+			op.Packet = ex.packet
+			if ex.connID != 0 {
+				op.Command, op.ConnID = encap.CommandSendUnitData, ex.connID
+			}
+		}
+		if via, ok := ctx.Value(viaKey{}).([]cip.Service); ok {
+			op.Via = append([]cip.Service(nil), via...)
+		}
+		if err := cm.s.authorize(ctx, &op); err != nil {
+			cm.count(cntCloseOtherRejects)
+			return refused(err).response(fc.Triad)
+		}
+	}
 	cm.remove(c, nil)
 	b, _ := cip.ForwardCloseReply{Triad: fc.Triad}.Encode()
 	return cip.Response{Data: b}
@@ -572,7 +771,7 @@ func (cm *connectionManager) unconnectedSend(ctx context.Context, r *Request) ci
 	}
 	// The reply of an Unconnected_Send is the embedded request's reply,
 	// with its service.
-	resp := cm.s.route(ctx, us.Request, r.Remote, r.Connected)
+	resp := cm.s.route(cm.s.withVia(ctx, cip.ServiceUnconnectedSend), us.Request, r.Remote, r.Connected)
 	resp.Service = us.Request.Service
 	return resp
 }

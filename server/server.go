@@ -42,6 +42,7 @@ type Server struct {
 	sm   ethernetip.ServerMetrics
 
 	jitterState atomic.Uint64 // see jitter
+	connSeq     atomic.Uint64 // numbers the TCP connections (Peer.Conn)
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -402,6 +403,45 @@ func (s *Server) Sessions() int {
 // Connections returns the open CIP connections.
 func (s *Server) Connections() []ethernetip.ConnectionInfo { return s.cm.list() }
 
+// Disconnect ends the TCP connection numbered conn (Peer.Conn): its
+// session is unregistered, its Class 3 connections close, the TCP
+// connection closes. It ends what the Authorizer granted with
+// OpConnection and OpRegisterSession. A request being handled on it is
+// not answered; its handler's context is canceled. It reports whether the
+// connection was open.
+func (s *Server) Disconnect(conn uint64) bool {
+	s.mu.Lock()
+	var found *session
+	for ss := range s.conns {
+		if ss.id == conn {
+			found = ss
+			break
+		}
+	}
+	s.mu.Unlock()
+	if found == nil {
+		return false
+	}
+	found.byApp.Store(true)
+	found.close()
+	return true
+}
+
+// CloseConnection closes the CIP connection whose O->T connection ID is
+// otConnID (ConnectionInfo.OTConnID), as a Forward_Close would: it ends
+// what the Authorizer granted with OpForwardOpen. The connection is
+// reported closed with ethernetip.ErrClosed. It reports whether the
+// connection was open.
+func (s *Server) CloseConnection(otConnID uint32) bool { return s.cm.closeID(otConnID) }
+
+// IOStats returns the counters of the I/O connection whose O->T
+// connection ID is otConnID: what it consumed (O->T datagrams received,
+// dropped as old or from another address, duplicates) and, for a
+// point-to-point connection, what it produced. A multicast production
+// shared by several connections is not counted here. It reports false for
+// no such I/O connection.
+func (s *Server) IOStats(otConnID uint32) (implicit.Stats, bool) { return s.cm.ioStats(otConnID) }
+
 // dispatch routes an explicit request through the Message Router.
 func (s *Server) dispatch(ctx context.Context, req cip.Request, remote net.Addr, connected bool) cip.Response {
 	start := time.Now()
@@ -428,8 +468,13 @@ func (s *Server) call(name string, f func()) bool { return callback.Do(s.log, na
 
 func (s *Server) route(ctx context.Context, req cip.Request, remote net.Addr, connected bool) cip.Response {
 	r := &Request{Request: req, Remote: remote, Connected: connected}
-	if e := exchangeOf(ctx); e != nil && connected {
-		r.MaxReply = e.maxReply
+	if e := exchangeOf(ctx); e != nil {
+		if connected {
+			r.MaxReply = e.maxReply
+		}
+		if e.sess != nil {
+			r.Peer = e.sess.peer()
+		}
 	}
 	if req.Path.Symbolic() {
 		s.mu.Lock()
@@ -437,6 +482,9 @@ func (s *Server) route(ctx context.Context, req cip.Request, remote net.Addr, co
 		s.mu.Unlock()
 		if h == nil {
 			return cip.Response{Status: cip.StatusPathDestinationUnknown}
+		}
+		if resp, refused := s.decideRequest(ctx, r); refused {
+			return resp
 		}
 		var resp cip.Response
 		if !s.call("SymbolHandler.ServeSymbol", func() { resp = h.ServeSymbol(ctx, r) }) {
@@ -470,6 +518,15 @@ func (s *Server) route(ctx context.Context, req cip.Request, remote net.Addr, co
 	s.mu.Unlock()
 	if o == nil {
 		return cip.Response{Status: cip.StatusPathDestinationUnknown}
+	}
+	// Forward_Open, Large_Forward_Open and Forward_Close of the server's
+	// Connection Manager are decided by the Connection Manager, with what
+	// it made of the connection (OpForwardOpen, OpForwardClose), unless
+	// the application replaced them (HandleService).
+	if o != Object(s.cm) || r.Instance != 1 || !s.cm.decides(req.Service) {
+		if resp, refused := s.decideRequest(ctx, r); refused {
+			return resp
+		}
 	}
 	// The object's services and attribute functions run within ServeCIP.
 	var resp cip.Response

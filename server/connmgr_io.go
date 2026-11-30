@@ -3,8 +3,8 @@
 package server
 
 import (
+	"context"
 	"errors"
-	"net"
 	"net/netip"
 	"sync"
 	"time"
@@ -22,6 +22,7 @@ type ioConn struct {
 	cm   *connectionManager
 	info ethernetip.ConnectionInfo
 	orig netip.Addr
+	peer Peer      // the peer whose Forward_Open opened it
 	out  *Assembly // the O->T point
 	in   *Assembly // the T->O point
 	// consumer consumes O->T; for point-to-point T->O it produces too.
@@ -48,6 +49,7 @@ type production struct {
 
 func (c *ioConn) connInfo() ethernetip.ConnectionInfo { return c.info }
 func (c *ioConn) originator() netip.Addr              { return c.orig }
+func (c *ioConn) opener() Peer                        { return c.peer }
 
 func (c *ioConn) shutdown(error) {
 	c.mu.Lock()
@@ -93,7 +95,7 @@ func (s *Server) formats(k AssemblyKind) (ot, to implicit.Format) {
 	return ot, to
 }
 
-func (cm *connectionManager) openIO(ex *exchange, fo cip.ForwardOpen, parts openParts, remote net.Addr) (cip.ForwardOpenReply, []encap.Item, *failure) {
+func (cm *connectionManager) openIO(ctx context.Context, ex *exchange, r *Request, fo cip.ForwardOpen, parts openParts) (cip.ForwardOpenReply, []encap.Item, *failure) {
 	var reply cip.ForwardOpenReply
 	if parts.class != cip.ClassAssembly {
 		return reply, nil, connFailure(cip.ConnStatusInvalidApplicationPath)
@@ -148,7 +150,7 @@ func (cm *connectionManager) openIO(ex *exchange, fo cip.ForwardOpen, parts open
 	if listenOnly && fo.TOParams.Type != cip.ConnectionMulticast {
 		return reply, nil, connFailure(cip.ConnStatusNonListenOnlyNotOpened)
 	}
-	orig := remoteIP(remote)
+	orig := remoteIP(r.Remote)
 	if !orig.IsValid() {
 		return reply, nil, connFailure(cip.ConnStatusMiscellaneous)
 	}
@@ -160,6 +162,22 @@ func (cm *connectionManager) openIO(ex *exchange, fo cip.ForwardOpen, parts open
 			toPort = sa.Port
 		}
 	}
+	cr := &ConnectionRequest{ForwardOpen: fo, Class: class, Ownership: OwnershipExclusive,
+		Config: cfgInst, Consumed: otPoint, Produced: toPoint, Multicast: fo.TOParams.Type == cip.ConnectionMulticast,
+		OTRPI: time.Duration(fo.OTRPI) * time.Microsecond, TORPI: time.Duration(fo.TORPI) * time.Microsecond}
+	switch out.kind {
+	case AssemblyInputOnly:
+		cr.Ownership = OwnershipInputOnly
+	case AssemblyListenOnly:
+		cr.Ownership = OwnershipListenOnly
+	default:
+	}
+	if parts.hasData {
+		cr.ConfigData = parts.config
+	}
+	if f := cm.decideOpen(ctx, ex, r, cr); f != nil {
+		return reply, nil, f
+	}
 
 	cm.mu.Lock()
 	if _, dup := cm.conns[fo.Triad]; dup {
@@ -170,16 +188,16 @@ func (cm *connectionManager) openIO(ex *exchange, fo cip.ForwardOpen, parts open
 		cm.mu.Unlock()
 		return reply, nil, connFailure(cip.ConnStatusMiscellaneous)
 	}
-	if cm.full(orig) {
+	if l := cm.full(orig); l != 0 {
 		cm.mu.Unlock()
-		return reply, nil, connFailure(cip.ConnStatusOutOfConnections)
+		return reply, nil, limitFailure(l)
 	}
 	prod := cm.productions[toPoint]
 	if listenOnly && (prod == nil || len(prod.owners) == 0) {
 		cm.mu.Unlock()
 		return reply, nil, connFailure(cip.ConnStatusNonListenOnlyNotOpened)
 	}
-	c := &ioConn{cm: cm, orig: orig, out: out, in: in, listen: listenOnly}
+	c := &ioConn{cm: cm, orig: orig, peer: r.Peer, out: out, in: in, listen: listenOnly}
 	if out.kind == AssemblyOutput {
 		// The output is claimed in the same critical section as the check,
 		// so that concurrent Forward_Opens cannot both own it.
@@ -223,7 +241,7 @@ func (cm *connectionManager) openIO(ex *exchange, fo cip.ForwardOpen, parts open
 	cm.conns[fo.Triad] = c
 	cm.mu.Unlock()
 
-	if parts.hasData && !cfg.write(parts.config, true) {
+	if parts.hasData && !cm.writeConfig(c, cfg, parts.config) {
 		cm.remove(c, errHandlerFailed)
 		return reply, nil, &failure{status: statusHandlerFailed}
 	}
@@ -281,7 +299,7 @@ func (cm *connectionManager) openIO(ex *exchange, fo cip.ForwardOpen, parts open
 		consumer.Close()
 		return reply, nil, connFailure(cip.ConnStatusMiscellaneous)
 	}
-	cm.opened(remote, c.info)
+	cm.opened(r.Peer, c.info)
 
 	var items []encap.Item
 	if p := ep.LocalAddr().Port(); p != encap.IOPort {
@@ -295,6 +313,23 @@ func (cm *connectionManager) openIO(ex *exchange, fo cip.ForwardOpen, parts open
 		OTConnID: otID, TOConnID: toID, Triad: fo.Triad,
 		OTAPI: fo.OTRPI, TOAPI: toRPI,
 	}, items, nil
+}
+
+// writeConfig writes the configuration data of the connection c, which is
+// registered and owns its output, and reports whether OnWrite returned
+// normally. When OnWrite ends the goroutine (runtime.Goexit), c is removed:
+// it would otherwise hold its output and its place with nothing to time it
+// out.
+func (cm *connectionManager) writeConfig(c *ioConn, cfg *Assembly, data []byte) bool {
+	exited := true
+	defer func() {
+		if exited {
+			cm.remove(c, ethernetip.ErrCallbackExited)
+		}
+	}()
+	ok := cfg.write(data, true)
+	exited = false
+	return ok
 }
 
 // sizeOK checks a requested connection size against the one the server
@@ -378,13 +413,15 @@ func (cm *connectionManager) leaveProduction(c *ioConn) {
 		}
 	}
 	cm.mu.Unlock()
-	for _, o := range orphans {
-		cm.remove(o, ethernetip.ErrConnectionLost)
-	}
 	if stop != nil {
-		c.in.removeProducer(stop)
-		stop.Close()
+		// Deferred: it runs when a hook of the orphans' removal ends
+		// the goroutine.
+		defer func() {
+			c.in.removeProducer(stop)
+			stop.Close()
+		}()
 	}
+	cm.removeAll(orphans, ethernetip.ErrConnectionLost)
 }
 
 // addProducer registers a connection that produces the assembly with a

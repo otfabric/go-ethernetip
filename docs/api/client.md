@@ -467,6 +467,14 @@ type Option func(*options) error
 
 Option configures a [Client](#type-client).
 
+#### func WithAllowedServices
+
+```go
+func WithAllowedServices(services ...cip.Service) Option
+```
+
+WithAllowedServices restricts the CIP services the client sends to services: a request with another service is refused with an error that matches ethernetip.ErrRefused, before anything is sent and without a RequestMetrics report. Every service of a request is checked: the services a Multiple Service Packet or an Unconnected\_Send request carries as well as the carrier itself; the Unconnected\_Send the client adds for WithRoute or DoRoute is not, the request it carries is. It covers Client.Do, DoRoute, every helper built on them (Forward\_Open and Forward\_Close included) and the requests of a Class 3 Conn; the encapsulation commands (ListIdentity, ListServices, ListInterfaces, RegisterSession) are not CIP services and are not covered. Without the option every service may be sent; with an empty list none may.
+
 #### func WithAutoReconnect
 
 ```go

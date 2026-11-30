@@ -1,5 +1,181 @@
 # go-ethernetip Releases
 
+## v0.10.0
+
+**Date:** 2026-11-30
+**Previous release:** v0.9.0
+
+## Summary
+
+A minor release on v0.9.0 for engineering policy 1.7 (SEC-R02, OBS-R02):
+the server asks an application-defined decision before every operation
+(`server.WithAuthorizer`) and reports typed security events
+(`server.WithSecurityEvents`); application code that ends a library
+goroutine with `runtime.Goexit` no longer leaves sessions, connections or
+readers behind. Exported identifiers are only added; none is removed or
+changed. Three orderings and one context change behaviour (Breaking).
+
+## Changes
+
+### Breaking
+
+- **server**: the context of a request handler, of a `logix.TagServer`
+  check and of the Authorizer is now canceled when the request's TCP
+  connection ends, not only when the server closes. A handler that passes
+  it on stops when its originator is gone.
+- **logix**: a `TagServer.CheckWrite` that takes a write after that
+  context was canceled no longer applies it: the request is answered with
+  0x10 (device state conflict).
+- **scanner**: `IO.Close` reports `StateDisconnected` after its
+  Forward_Close, not before it.
+- **client**: when the session is lost, the state handler is called after
+  the requests in progress failed, not before.
+
+Consumers (engineering `audit/dependency-graph.md`): ethernetipctl
+(v0.6.0) and ethernetip-interop's own adapter (v0.5.0) use
+`Assembly.OnWrite` and `TagServer.OnWrite` only, which return normally,
+and neither waits on a handler context, `CheckWrite`, `IO.Close` state
+ordering or the client's state handler: no change is needed in lockstep.
+
+### Additions
+
+- **server**: `WithAuthorizer(Authorizer)` asks the application before a
+  TCP connection is served, a session registered, a discovery request
+  answered (TCP and UDP), every explicit CIP request (on its own, on a
+  Class 3 connection, or carried by a Multiple Service Packet or an
+  Unconnected_Send: `Operation.Via`) and every Forward_Open,
+  Large_Forward_Open and Forward_Close. `Operation` describes each with
+  copies of its data; `ConnectionRequest` gives a Forward_Open's class,
+  `Ownership` (explicit, exclusive owner, input-only, listen-only),
+  assemblies, configuration data, RPIs and multicast. A refusal is
+  answered with general status 0x0F (privilege violation), with the triad
+  for the Connection Manager's services, encapsulation status 0x0002 for
+  RegisterSession, 0x0001 for TCP discovery, no answer for UDP discovery,
+  and a closed connection for a TCP connection; `RefusalError` selects
+  another. A panic, a `runtime.Goexit` and an allow returned after the
+  connection ended or the server closed (`ErrDecisionEnded`) refuse. A
+  Connection Manager service the application replaced with `HandleService`
+  is decided as a request (`OpRequest`), since the server opens or closes
+  nothing for it.
+- **server**: `Peer` (connection number, address, session handle, TLS
+  state, `Verified`), `PeerOf(ctx)` and `Request.Peer`: who an operation
+  comes from, labelled by how it is known.
+- **server**: `WithSecurityEvents` and `SecurityEvent`,
+  `SecurityEventKind`, `Limit`: typed facts of connections, handshakes,
+  sessions, decisions, malformed input, limits, Forward_Open refusals,
+  CIP connections and goroutines ended by application code, keyed by the
+  connection number and the packet number, each at a documented stage.
+- **server**: `Server.Disconnect(conn)` ends a TCP connection and its
+  session; `Server.CloseConnection(otConnID)` closes one CIP connection;
+  `Server.IOStats(otConnID)` returns the counters of one I/O connection.
+- **implicit**: `Endpoint.Stats` (`EndpointStats`: datagrams malformed or
+  for no connection), and the drop reasons as constants
+  (`DropMalformed`, `DropUnknownConnection`, `DropWrongSource`,
+  `DropWrongSize`, `DropOldSequence`, the strings of before).
+- **client**: `WithAllowedServices` restricts the CIP services a client
+  sends, carried ones included; another is refused before anything is
+  sent, with an error matching `ErrRefused`.
+- **root**: `ErrRefused` and `ErrCallbackExited`.
+
+### Fixes
+
+- **server**: application code that calls `runtime.Goexit` on a
+  session's goroutine (a handler, a metrics hook) left the session
+  registered, its TCP connection open and its Class 3 connections open,
+  and later requests unanswered. The session's cleanup is deferred, and a
+  new goroutine serves the connection on; the packet in hand is not
+  answered.
+- **server**: a configuration `Assembly.OnWrite` that called
+  `runtime.Goexit` during a Forward_Open left the connection registered
+  and owning its output. It is removed.
+- **server**: a connection-closed hook that ended its goroutine while
+  several connections closed (a session's Class 3 connections, `Close`, a
+  multicast production's listeners) left the others open. They close.
+- **implicit**: `runtime.Goexit` in `OnData` or an `IOMetrics` hook ended
+  the endpoint's only receiving goroutine, so every I/O connection timed
+  out; in `Produce` or `OnIOSent` it stopped the connection's production
+  and its watchdog. A new goroutine takes over in both.
+- **client**: `runtime.Goexit` in a hook of the session's reader left the
+  requests in progress to time out, the state connected and `Close`
+  blocked; in the state handler at `Dial` the reader never started; in
+  `OnConnect` the TCP connection was not closed. The reader goes on (the
+  reply in hand is lost), and the connection is closed.
+- **scanner**: `runtime.Goexit` in `OnState` at a timeout stopped the
+  reconnection or the end of the connection, during a reconnect attempt it
+  ended reconnection, and in `Open` it left the connection out of the
+  scanner. They go on.
+- **all packages**: a call of `runtime.Goexit` is logged with the value
+  "runtime.Goexit" (it was "<nil>").
+- **docs**: `ServerMetrics.OnConnectionOpened` is called before the
+  Forward_Open reply is written, `OnConnectionClosed` gives
+  `ErrConnectionLost` and `ErrClosed` too, and the server's
+  `OnDisconnect` gives nil when the peer closed the connection; the
+  documents said otherwise or less.
+- **implicit**: handing a datagram to its connections allocates once
+  instead of twice.
+
+### Documentation
+
+- The repository follows engineering policy 1.7 (`.otfabric/policy.yaml`,
+  the docs workflow at v1.7.0).
+- SECURITY.md describes each decision point (when it is asked, its input,
+  its refusal, what it grants), the identity kinds and the client's
+  allow-list; docs/LIMITATIONS.md what is not decided and why (the cyclic
+  I/O path is decided at its Forward_Open); OBSERVABILITY.md the security
+  events, their stages and keys; ERRORS.md and API.md the new identifiers;
+  the API reference (docs/api) is regenerated.
+
+### Tests
+
+- `TestAuthorizerRefusesEverything`: with everything refused, then
+  connections, then sessions allowed: every encapsulation command of the
+  16-bit range, every service 0x00-0x7F on every class and instance the
+  server has and on a symbol path, a valid Forward_Open of each kind
+  (plain, large, within an Unconnected_Send) and the services carried by
+  a Multiple Service Packet and an Unconnected_Send reach no handler,
+  attribute, reset, assembly or connection.
+- `TestAuthorizerConnectedAndClose`, `TestAuthorizerConnectedConnectionServices`,
+  `TestAuthorizerOperations`, `TestAuthorizerRefusalError`: Class 3
+  requests, Forward_Open and Forward_Close on a connection and routed,
+  what each operation describes (and that changing it changes nothing),
+  the answers a `RefusalError` selects.
+- `TestAuthorizerFailures`, `TestAuthorizerConnectionFailures`,
+  `TestAuthorizerUDPDiscovery`: a panic and a `runtime.Goexit` in each
+  decision refuse, and the connection or the UDP socket goes on.
+- `TestAuthorizerLateAllow`, `logix.TestTagServerCheckWriteLateAllow`:
+  an allow after `Disconnect` or `Close` takes no effect.
+- `TestAuthorizerBlocks`, `TestAuthorizerSessionTableFilled`,
+  `TestAuthorizerConnectionRefusedMetrics`: a blocking decision holds its
+  connection only; limits apply after an allow.
+- `TestSecurityEvents`, `TestSecurityEventsTLS`, `TestSecurityEventsPanic`,
+  `TestDisconnectAndCloseConnection`, `TestIOStatsWhileOpening`: the events
+  of real exchanges with their keys, TLS identity, an observer that panics,
+  ending grants.
+- `TestCallbackExitsServer`, `TestCallbackExitsServerReset`,
+  `TestCallbackExitsClass3`, `TestCallbackExitsConfiguration`,
+  `TestCallbackExitsIO`, `TestCallbackExitsAfterDisconnect`,
+  `TestMetricsExit`, `TestConnectionClosedHookExits`: `runtime.Goexit` in
+  every server callback and metrics hook.
+- `implicit`: `TestOnDataExits`, `TestProduceExits`, `TestOnTimeoutExits`,
+  `TestIOMetricsExit`, `TestEndpointStats`; `client`:
+  `TestReaderHookExits`, `TestDecodeErrorHookExits`,
+  `TestStateHandlerExitsAtConnect`, `TestStateHandlerExitsAtLoss`,
+  `TestConnectHookExits`, `TestRequestHooksExit`,
+  `TestDisconnectHookExits`, `TestAllowedServices`,
+  `TestAllowedServicesMalformed`; `scanner`: `TestOnInputExits`,
+  `TestOnStateExitsAtOpen`, `TestOnStateExitsAtTimeout`,
+  `TestOnStateExitsWhileReconnecting`, `TestOnStateExitsAtReconnected`,
+  `TestReopenExitsWhileClosing`; `logix`: `TestTagServerHooksFail`;
+  `internal/callback`: `TestDoGoexit`.
+- `TestUnsetExplicitPathAllocations`, `TestUnsetImplicitPathAllocations`:
+  with nothing configured, a SendRRData Get_Attribute_Single allocates 12
+  times (14 with the race detector), as at v0.9.0, and a Class 1
+  datagram once (twice at v0.9.0), with go1.27.4.
+- `TestAuthorizerEndToEnd` (e2e): an operator and a viewer over loopback
+  with the client, the scanner and the logix client.
+
+---
+
 ## v0.9.0
 
 **Date:** 2026-11-20

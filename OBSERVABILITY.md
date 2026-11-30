@@ -25,8 +25,12 @@ metrics hook, the state handler) is logged at Error level with the message
 call site: `OnData`, `Produce`, `OnTimeout`, `OnInput`, `OnState`,
 `Object.ServeCIP`, `SymbolHandler.ServeSymbol`, `Assembly.OnWrite`,
 `state handler`, `Metrics.OnConnect`, `ServerMetrics.OnHandled`,
-`IOMetrics.OnIOSent`, ...), `value` (what it ended with) and `stack`. The
-library then goes on as the callback's documentation states.
+`IOMetrics.OnIOSent`, `Authorizer`, `SecurityEvents`, ...), `value` (what it
+ended with: the panic value, or `runtime.Goexit`) and `stack`. The library
+then goes on as the callback's documentation states. A call of
+`runtime.Goexit` ends the library goroutine it was made on: the library
+continues on a new one (a "session reader ended by application code" Warn
+entry on the client), and the work in hand is lost.
 
 ## Metrics
 
@@ -39,15 +43,50 @@ need. A value that also implements:
   `OnRequestDone` with the service, duration and error of every explicit
   request;
 - `ethernetip.ServerMetrics` (server) gets `OnHandled` (service, general
-  status, duration), `OnConnectionOpened` and `OnConnectionClosed` (with
-  `ErrTimeout` for timeouts, nil for Forward_Close);
+  status, duration), `OnConnectionOpened` (when the connection is
+  registered, before the Forward_Open reply is written) and
+  `OnConnectionClosed` (with `ErrTimeout` for timeouts, nil for
+  Forward_Close, `ErrConnectionLost` with the session or the multicast
+  production, `ErrClosed` for `Close` and `CloseConnection`);
 - `ethernetip.IOMetrics` (server, I/O endpoints) gets `OnIOSent`,
-  `OnIOReceived` and `OnIODropped` with the reason ("unknown connection",
-  "wrong source", "wrong size", "old encapsulation sequence", "malformed").
+  `OnIOReceived` and `OnIODropped` with the reason, one of the constants
+  `implicit.DropUnknownConnection`, `DropWrongSource`, `DropWrongSize`,
+  `DropOldSequence` and `DropMalformed`.
+
+`OnDisconnect`'s error is nil when the application closed the connection
+and, on the server, when the peer closed it too.
 
 Callbacks run on the protocol goroutines: they must be safe for concurrent
 use and must not block. A metrics hook that does not return normally is
 logged as above; what the library sends and answers does not change.
+
+## Security events
+
+`server.WithSecurityEvents(f)` reports `server.SecurityEvent` values, one
+kind per fact, each at the stage its kind documents:
+
+| Kind | Stage |
+|---|---|
+| `EventConnectionRefused` | an accepted TCP connection closed before it was served (`Limit` or the Authorizer's `Err`) |
+| `EventHandshakeFailed` | a TLS handshake failed |
+| `EventConnectionOpened` / `EventConnectionClosed` | the server starts serving a connection / its stream, session and Class 3 connections are closed (`Err` nil for the peer, `Close` or `Disconnect`) |
+| `EventSessionRegistered` / `EventSessionRefused` | the session is in the table (the reply is written next) / refused with `EncapStatus` |
+| `EventDecision` | the Authorizer decided (`Op`, the request's `Service`, `Class`, `Instance`; `Err` nil allows) |
+| `EventMalformed` | input that breaks framing, structure or sequence (`EncapStatus` when answered) |
+| `EventLimit` | a limit was reached (`Limit`) and what exceeded it refused |
+| `EventForwardOpenRefused` | a Forward_Open refusal is decided (`Status`, `Extended`, the triad in `Connection`), before it is written |
+| `EventCIPConnectionOpened` / `EventCIPConnectionClosed` | a CIP connection is registered (the reply is written next) / stopped (`Err` as `OnConnectionClosed`) |
+| `EventCallbackExited` | application code ended a server goroutine with `runtime.Goexit` |
+
+Every event carries `Peer` (`Conn`, the server's number of the TCP
+connection, `Remote`, `Session`, `TLS`) and, about a packet, `Packet`, its
+number on the connection: `Peer.Conn` and `Packet` join an event to the
+decision and the request handler (`Request.Peer`, `server.PeerOf`) of the
+same packet. They are keys, not metric labels. f runs synchronously on the
+goroutine that detected the event and must return at once; a panic is
+logged and changes nothing. Unset, the events and the decision points cost
+nothing: allocation tests pin the explicit request path and the I/O receive
+path.
 
 ## State
 
@@ -55,7 +94,9 @@ logged as above; what the library sends and answers does not change.
 (disconnected, connecting, connected, timed-out); `WithStateHandler` and
 `IOConfig.OnState` report changes. `IO.Stats()` and
 `implicit.Connection.Stats()` count datagrams sent, received, dropped and
-duplicated. The server exposes `Sessions()`, `Connections()` (IDs, triad,
-RPIs, path) and the Connection Manager's counters (instance 1, attributes 1
+duplicated; `implicit.Endpoint.Stats()` counts the datagrams dropped before
+any connection saw them (malformed, unknown connection ID). The server
+exposes `Sessions()`, `Connections()` (IDs, triad, RPIs, path),
+`IOStats(otConnID)` (the counters of one I/O connection) and the Connection Manager's counters (instance 1, attributes 1
 to 8: open requests, format, resource and other rejects, close requests and
 rejects, connection timeouts), readable over the network.

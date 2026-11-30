@@ -5,6 +5,7 @@ package callback
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -57,4 +58,33 @@ func TestDo(t *testing.T) {
 	if Do(nil, "Handler", stopsAbnormally) {
 		t.Fatal("a function that does not return normally is reported as returned")
 	}
+}
+
+// TestDoGoexit: application code that calls runtime.Goexit is logged as
+// such, and its goroutine ends; Resume continues the work on another.
+func TestDoGoexit(t *testing.T) {
+	rec := &recorder{}
+	log := logx.New(rec, "test")
+	resumed := make(chan struct{})
+	ended := make(chan bool, 1)
+	go func() {
+		done := false
+		defer Resume(&done, func() { close(resumed) })
+		ended <- Do(log, "Handler", runtime.Goexit)
+		done = true
+	}()
+	<-resumed
+	select {
+	case <-ended:
+		t.Fatal("Do returned after runtime.Goexit")
+	default:
+	}
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	if len(rec.lines) != 1 || !strings.Contains(rec.lines[0], "value=runtime.Goexit") || !strings.Contains(rec.lines[0], "callback=Handler") {
+		t.Errorf("entries %q", rec.lines)
+	}
+	// A goroutine that returned is not resumed.
+	done := true
+	Resume(&done, func() { t.Error("resumed after a return") })
 }

@@ -26,7 +26,9 @@ type Metrics interface {
 	OnConnect(remote net.Addr)
 
 	// OnDisconnect is called when a TCP connection ends. err is nil when
-	// the application closed it.
+	// the application closed it (a client's Close; a server's Close or
+	// Disconnect) and, on a server, when the peer closed it; otherwise it
+	// is why the connection ended.
 	OnDisconnect(remote net.Addr, err error)
 
 	// OnPacketSent is called after an encapsulation packet was written.
@@ -81,11 +83,16 @@ type ServerMetrics interface {
 	// general status.
 	OnHandled(remote net.Addr, service cip.Service, status cip.GeneralStatus, duration time.Duration)
 
-	// OnConnectionOpened is called after a Forward_Open succeeded.
+	// OnConnectionOpened is called when the Connection Manager registered
+	// the connection a Forward_Open opens (an I/O connection's datagrams
+	// flow), before the Forward_Open reply is written: not when the
+	// originator received it.
 	OnConnectionOpened(remote net.Addr, info ConnectionInfo)
 
 	// OnConnectionClosed is called when a connection ends: by Forward_Close
-	// (err nil), by timeout (ErrTimeout), with its session, or on Close.
+	// (err nil), by timeout (ErrTimeout), with its session or its multicast
+	// production (ErrConnectionLost), on Close or Server.CloseConnection
+	// (ErrClosed).
 	OnConnectionClosed(remote net.Addr, info ConnectionInfo, err error)
 }
 

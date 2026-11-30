@@ -8,6 +8,7 @@ import (
 	"math"
 	"sync"
 
+	ethernetip "github.com/otfabric/go-ethernetip"
 	"github.com/otfabric/go-ethernetip/cip"
 )
 
@@ -116,6 +117,8 @@ func (s *Server) multipleService(ctx context.Context, r *Request) cip.Response {
 		return cip.Response{Status: cip.StatusNotEnoughData}
 	}
 	if len(parts) > maxEmbedded {
+		s.observeCtx(ctx, SecurityEvent{Kind: EventLimit, Service: cip.ServiceMultipleServicePacket, Class: cip.ClassMessageRouter, Instance: 1,
+			Limit: LimitEmbeddedServices, Err: ethernetip.ErrBusy})
 		return cip.Response{Status: cip.StatusResourceUnavailable}
 	}
 	resps := make([]cip.Response, len(parts))
@@ -126,7 +129,7 @@ func (s *Server) multipleService(ctx context.Context, r *Request) cip.Response {
 	// (replyRoom): those that assemble their reply from parts stop there.
 	bound := newReplyBound(ctx, r)
 	room := &replyRoom{}
-	ectx := context.WithValue(ctx, replyRoomKey{}, room)
+	ectx := context.WithValue(s.withVia(ctx, cip.ServiceMultipleServicePacket), replyRoomKey{}, room)
 	total := 2 + 2*len(parts)
 	for i, p := range parts {
 		if len(p) > 0 && cip.Service(p[0]) == cip.ServiceMultipleServicePacket {

@@ -28,6 +28,10 @@ type Request struct {
 	Remote net.Addr
 	// Connected is true for a request received on a Class 3 connection.
 	Connected bool
+	// Peer identifies the originator: its TCP connection's number, its
+	// address, its session handle and its TLS state (see [Peer] for how
+	// each is established).
+	Peer Peer
 	// MaxReply, for a request received on a Class 3 connection, is the
 	// largest reply data the connection carries (its T->O size less the
 	// sequence count and the reply header). An object that can split its
@@ -47,7 +51,14 @@ type Request struct {
 // handler that does not return normally is logged with its stack, at
 // Error level, and its request is answered with general status 0x10
 // (device state conflict); the session goes on, and within a Multiple
-// Service Packet so do the other services.
+// Service Packet so do the other services. A handler that calls
+// runtime.Goexit ends the handling of the packet in hand: it is not
+// answered (nor are the other services of its Multiple Service Packet),
+// and a new goroutine serves the connection from its next packet on; a
+// Class 3 request ended so is handled again when the originator repeats
+// it. Handlers run on the goroutine of their TCP connection; the context
+// they receive is canceled when the server closes or the connection ends
+// (Server.Disconnect), and [PeerOf] returns its originator.
 type Object interface {
 	// Class returns the class code.
 	Class() cip.Class

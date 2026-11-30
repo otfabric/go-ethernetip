@@ -59,6 +59,17 @@ var (
 	// ErrInvalidOption reports an option or argument value a client, scanner
 	// or server cannot be constructed or called with.
 	ErrInvalidOption = errors.New("ethernetip: invalid option")
+
+	// ErrRefused reports an operation an application-defined decision
+	// refused: a server's Authorizer (the reason of its security events)
+	// or a client's WithAllowedServices, which refuses before anything is
+	// sent.
+	ErrRefused = errors.New("ethernetip: refused")
+
+	// ErrCallbackExited reports application code that ended the library
+	// goroutine it was called on with runtime.Goexit: the library goes on
+	// without the work that goroutine had in hand.
+	ErrCallbackExited = errors.New("ethernetip: application code ended its goroutine")
 )
 
 // CIPError reports a CIP response whose general status is not success. It

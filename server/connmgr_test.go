@@ -213,14 +213,14 @@ func TestForwardOpenLimits(t *testing.T) {
 		t.Errorf("Forward_Open without an exchange: %s", r.Status)
 	}
 	// Without a session (an exchange from UDP, say) Class 3 is refused.
-	_, _, f := s.cm.openExplicit(&exchange{}, fwdOpen(3, cip.TriggerApplication, explicitPath),
-		openParts{class: cip.ClassMessageRouter, points: []uint32{1}}, nil)
+	_, _, f := s.cm.openExplicit(context.Background(), &exchange{}, &Request{}, fwdOpen(3, cip.TriggerApplication, explicitPath),
+		openParts{class: cip.ClassMessageRouter, points: []uint32{1}})
 	if f == nil || f.extended[0] != uint16(cip.ConnStatusMiscellaneous) {
 		t.Errorf("Class 3 without a session: %+v", f)
 	}
 	// An I/O connection needs the originator's IP address.
-	_, _, f = s.cm.openIO(&exchange{}, fwdOpen(1, cip.TriggerCyclic, ioPath(0, asmOut, asmIn)),
-		openParts{class: cip.ClassAssembly, points: []uint32{asmOut, asmIn}}, netAddr{})
+	_, _, f = s.cm.openIO(context.Background(), &exchange{}, &Request{Remote: netAddr{}}, fwdOpen(1, cip.TriggerCyclic, ioPath(0, asmOut, asmIn)),
+		openParts{class: cip.ClassAssembly, points: []uint32{asmOut, asmIn}})
 	if f == nil || f.extended[0] != uint16(cip.ConnStatusMiscellaneous) {
 		t.Errorf("I/O without an originator address: %+v", f)
 	}

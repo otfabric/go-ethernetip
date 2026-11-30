@@ -191,9 +191,13 @@ func (c *Client) Connect(ctx context.Context) error {
 	c.sess = s
 	c.lastErr = nil
 	c.mu.Unlock()
+	// The reader starts after the state is reported, so that a session
+	// lost at once is reported after it was connected; and also when the
+	// state handler ends this goroutine (runtime.Goexit), so that the
+	// session is never left without its reader.
+	defer func() { go c.readLoop(s) }()
 	c.setState(ethernetip.StateConnected, nil)
 	c.log.Info("session registered", "session", s.handle)
-	go c.readLoop(s)
 	return nil
 }
 
@@ -207,6 +211,14 @@ func (c *Client) dial(ctx context.Context) (*session, error) {
 	if conn == nil {
 		return nil, fmt.Errorf("%w: dialer returned no connection", ethernetip.ErrConnectFailed)
 	}
+	// The connection is closed on every failure, and when application code
+	// called here (Metrics) ends the goroutine with runtime.Goexit.
+	registered := false
+	defer func() {
+		if !registered {
+			_ = conn.Close()
+		}
+	}()
 	if c.opts.tls != nil {
 		cfg := c.opts.tls
 		if cfg.ServerName == "" && !cfg.InsecureSkipVerify {
@@ -274,6 +286,7 @@ func (c *Client) dial(ctx context.Context) (*session, error) {
 	}
 	s.handle = pkt.Session
 	_ = conn.SetDeadline(time.Time{})
+	registered = true
 	return s, nil
 }
 
@@ -343,7 +356,17 @@ func (c *Client) current(ctx context.Context) (*session, error) {
 	return c.sess, nil
 }
 
+// readLoop reads the session's packets. When application code it calls
+// (Metrics, the state handler) ends its goroutine with runtime.Goexit, the
+// packet in hand is not delivered and a new goroutine reads from the next
+// packet on; when that happens as the session ends, the new goroutine only
+// ends it.
 func (c *Client) readLoop(s *session) {
+	returned := false
+	defer callback.Resume(&returned, func() {
+		c.log.Warn("session reader ended by application code: reading continues")
+		go c.readLoop(s)
+	})
 	var buf []byte
 	var err error
 	for {
@@ -376,6 +399,17 @@ func (c *Client) readLoop(s *session) {
 	if s.closing.Load() {
 		err = ethernetip.ErrClosed
 	}
+	// Set first: the application's code endSession calls may end the
+	// goroutine, and the session is over in any case.
+	returned = true
+	c.endSession(s, err)
+}
+
+// endSession ends s after its reader stopped with err: the session closes,
+// its end is reported, and done is closed whatever the application's code
+// does meanwhile.
+func (c *Client) endSession(s *session, err error) {
+	defer close(s.done)
 	s.close(err)
 	if m := c.opts.metrics; m != nil {
 		var cause error
@@ -384,16 +418,17 @@ func (c *Client) readLoop(s *session) {
 		}
 		c.call("Metrics.OnDisconnect", func() { m.OnDisconnect(s.remote, cause) })
 	}
-	close(s.done)
 }
 
 // detach removes the lost session s from the client. The state changes with
-// the session, so that a client never reports Connected without one.
-func (c *Client) detach(s *session, err error) {
+// the session, so that a client never reports Connected without one. It
+// returns whether the state changed: the caller reports it (report) once it
+// released the session.
+func (c *Client) detach(s *session, err error) bool {
 	c.mu.Lock()
 	if c.sess != s {
 		c.mu.Unlock()
-		return
+		return false
 	}
 	c.sess = nil
 	c.lastErr = err
@@ -401,7 +436,12 @@ func (c *Client) detach(s *session, err error) {
 	c.state = ethernetip.StateDisconnected
 	c.mu.Unlock()
 	c.log.Warn("session lost", "error", err)
-	if f := c.opts.stateChange; changed && f != nil {
+	return changed
+}
+
+// reportLost reports the state change of a session lost with err.
+func (c *Client) reportLost(err error) {
+	if f := c.opts.stateChange; f != nil {
 		c.call("state handler", func() { f(ethernetip.StateDisconnected, err) })
 	}
 }
@@ -431,7 +471,11 @@ func (s *session) close(err error) {
 		// write it waited for included, fails with ErrClosed.
 		err = ethernetip.ErrClosed
 	}
-	s.c.detach(s, err)
+	// The state handler runs last: application code that ends the
+	// goroutine there (runtime.Goexit) leaves the session released.
+	if s.c.detach(s, err) {
+		defer s.c.reportLost(err)
+	}
 	s.mu.Lock()
 	if s.err != nil {
 		s.mu.Unlock()

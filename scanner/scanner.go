@@ -387,7 +387,6 @@ func (s *Scanner) Open(ctx context.Context, cfg IOConfig) (*IO, error) {
 		io.setState(ethernetip.StateDisconnected, err)
 		return nil, err
 	}
-	io.setState(ethernetip.StateConnected, nil)
 	s.mu.Lock()
 	if s.closed {
 		// Close ran while the connection was being opened: it did not
@@ -396,8 +395,12 @@ func (s *Scanner) Open(ctx context.Context, cfg IOConfig) (*IO, error) {
 		_ = io.Close(ctx)
 		return nil, ethernetip.ErrClosed
 	}
+	// Registered before the state is reported: when the state handler
+	// ends this goroutine (runtime.Goexit), Scanner.Close still closes the
+	// connection.
 	s.ios[io] = true
 	s.mu.Unlock()
+	io.setState(ethernetip.StateConnected, nil)
 	return io, nil
 }
 
@@ -415,19 +418,29 @@ func (io *IO) setState(st ethernetip.State, err error) {
 // setStateOpen is setState for the connection's own goroutines: once the
 // connection is closed it changes and reports nothing, and returns false.
 func (io *IO) setStateOpen(st ethernetip.State, err error) bool {
+	open, report := io.changeOpen(st, err)
+	report()
+	return open
+}
+
+// changeOpen is setStateOpen in two steps: it changes the state, and
+// returns whether the connection is open and the function that reports the
+// change.
+func (io *IO) changeOpen(st ethernetip.State, err error) (bool, func()) {
 	io.mu.Lock()
 	if io.closed {
 		io.mu.Unlock()
-		return false
+		return false, func() {}
 	}
 	changed := io.state != st
 	io.state, io.err = st, err
 	f := io.cfg.OnState
 	io.mu.Unlock()
-	if changed && f != nil {
-		callback.Do(io.s.log, "OnState", func() { f(st, err) })
+	return true, func() {
+		if changed && f != nil {
+			callback.Do(io.s.log, "OnState", func() { f(st, err) })
+		}
 	}
-	return true
 }
 
 // open sends the Forward_Open and starts the implicit connection; the
@@ -647,9 +660,18 @@ func (io *IO) input(data []byte, run bool) {
 func (io *IO) timedOut() {
 	err := fmt.Errorf("%w: no input for the connection timeout", ethernetip.ErrTimeout)
 	io.s.log.Warn("I/O connection timed out")
-	if !io.setStateOpen(ethernetip.StateTimedOut, err) {
+	open, report := io.changeOpen(ethernetip.StateTimedOut, err)
+	if !open {
 		return
 	}
+	// What follows the report runs when OnState ends this goroutine
+	// (runtime.Goexit) too: the connection is finished or reopened.
+	defer io.afterTimeout(err)
+	report()
+}
+
+// afterTimeout finishes the timed-out connection, or starts reopening it.
+func (io *IO) afterTimeout(err error) {
 	if io.cfg.Reconnect == nil {
 		io.finish(err)
 		return
@@ -669,11 +691,31 @@ func (io *IO) timedOut() {
 // reopen retries Forward_Open with backoff until it succeeds or the
 // connection is closed. It runs counted in io.wg, which Close waits for,
 // except while it reports a state (see report).
+//
+// When application code it calls (OnState, the client's Metrics) ends its
+// goroutine with runtime.Goexit, a new goroutine goes on reopening unless
+// the connection was reopened or closed.
 func (io *IO) reopen() {
+	counted, connected, returned := true, false, false
+	defer callback.Resume(&returned, func() {
+		io.mu.Lock()
+		defer io.mu.Unlock()
+		if connected || io.closed {
+			if counted {
+				io.wg.Done()
+			}
+			return
+		}
+		if !counted {
+			io.wg.Add(1)
+		}
+		go io.reopen()
+	})
 	b := newBackoff(*io.cfg.Reconnect, io.s.rnd)
 	for {
 		select {
 		case <-io.stopping:
+			counted, returned = false, true
 			io.wg.Done()
 			return
 		case <-io.s.after(b.next()):
@@ -685,20 +727,25 @@ func (io *IO) reopen() {
 		old := io.info
 		io.mu.Unlock()
 		_ = io.s.c.ForwardClose(ctx, cip.ForwardClose{Triad: cip.Triad{Serial: old.Serial, VendorID: old.VendorID, OriginatorSerial: old.OriginatorSerial}, Path: old.Path})
-		if !io.report(ethernetip.StateConnecting, nil) {
+		if !io.report(ethernetip.StateConnecting, nil, &counted) {
 			cancel()
+			returned = true
 			return
 		}
 		err := io.open(ctx)
 		cancel()
 		if err == nil {
-			if io.report(ethernetip.StateConnected, nil) {
+			connected = true
+			if io.report(ethernetip.StateConnected, nil, &counted) {
+				counted = false
 				io.wg.Done()
 			}
+			returned = true
 			return
 		}
 		io.s.log.Warn("I/O reconnect failed", "error", err)
-		if !io.report(ethernetip.StateTimedOut, err) {
+		if !io.report(ethernetip.StateTimedOut, err, &counted) {
+			returned = true
 			return
 		}
 	}
@@ -708,7 +755,8 @@ func (io *IO) reopen() {
 // an OnState handler may call Close, which waits for io.wg. It returns
 // true, counted again, while the connection is open, and false, not
 // counted, once it is closed.
-func (io *IO) report(st ethernetip.State, err error) bool {
+func (io *IO) report(st ethernetip.State, err error, counted *bool) bool {
+	*counted = false
 	io.wg.Done()
 	if !io.setStateOpen(st, err) {
 		return false
@@ -719,6 +767,7 @@ func (io *IO) report(st ethernetip.State, err error) bool {
 		return false
 	}
 	io.wg.Add(1)
+	*counted = true
 	return true
 }
 
@@ -851,7 +900,10 @@ func (io *IO) Close(ctx context.Context) error {
 	if c != nil {
 		c.Close()
 	}
-	io.setState(ethernetip.StateDisconnected, nil)
+	// Reported after the Forward_Close: when the state handler ends the
+	// goroutine (runtime.Goexit), the target's connection is closed
+	// anyway.
+	defer io.setState(ethernetip.StateDisconnected, nil)
 	// The target holds the connection when it was reported connected, or
 	// when a reopen attempt opened it just before Close.
 	if c == nil || (state != ethernetip.StateConnected && c.TimedOut()) {

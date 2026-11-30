@@ -13,6 +13,26 @@ The scanner package (originator) and the server package (target) build their I/O
 ## Constants
 
 ```go
+const (
+	// DropMalformed: the datagram, or its payload, does not decode.
+	DropMalformed = "malformed"
+	// DropUnknownConnection: no connection of the endpoint consumes its
+	// connection ID.
+	DropUnknownConnection = "unknown connection"
+	// DropWrongSource: it comes from another address than the
+	// connection's Source.
+	DropWrongSource = "wrong source"
+	// DropWrongSize: its data is not the connection's consumed size.
+	DropWrongSize = "wrong size"
+	// DropOldSequence: its encapsulation sequence number is not newer than
+	// the last one consumed (a repeat, or out of order).
+	DropOldSequence = "old encapsulation sequence"
+)
+```
+
+The reasons OnIODropped reports for an I/O datagram it drops.
+
+```go
 const RunBit uint32 = 1
 ```
 
@@ -225,6 +245,9 @@ type Endpoint struct {
 	// recvID is the identifier (internal/goid) of the receiving goroutine,
 	// set when it starts: Close called on it does not wait for it.
 
+	// malformed and unknown count the datagrams dropped before they reach
+	// a connection (EndpointStats).
+
 }
 ```
 
@@ -278,6 +301,14 @@ func (e *Endpoint) Open(cfg Config) (*Connection, error)
 
 Open opens a connection on the endpoint: it registers ConsumedID, joins Group, and starts producing every ProduceRPI.
 
+#### func (Endpoint) Stats
+
+```go
+func (e *Endpoint) Stats() EndpointStats
+```
+
+Stats returns the endpoint's counters. Reading them costs a few atomic loads; counting them costs the receiving goroutine one atomic add per dropped datagram.
+
 ### type EndpointOption
 
 ```go
@@ -309,6 +340,19 @@ func WithMulticastInterface(ifi *net.Interface) EndpointOption
 ```
 
 WithMulticastInterface sets the interface the endpoint sends multicast from and joins groups on, when a connection does not name one (Config.Interface). By default an endpoint bound to one address uses that address's interface, and one bound to the wildcard address leaves the choice to the system (the interface of the default route). Note that an endpoint bound to a unicast address does not receive multicast on most systems: a consuming endpoint binds the wildcard address.
+
+### type EndpointStats
+
+```go
+type EndpointStats struct {
+	// Malformed datagrams did not decode as a common packet format.
+	Malformed uint64
+	// UnknownConnection datagrams named no connection of the endpoint.
+	UnknownConnection uint64
+}
+```
+
+EndpointStats counts the datagrams an endpoint dropped before they reached a connection; a connection counts its own (Stats).
 
 ### type Format
 

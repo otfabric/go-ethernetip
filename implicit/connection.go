@@ -182,7 +182,7 @@ func (e *Endpoint) Open(cfg Config) (*Connection, error) {
 		}
 	}
 	c.wg.Add(1)
-	go c.run()
+	go c.run(false)
 	return c, nil
 }
 
@@ -260,21 +260,37 @@ func (c *Connection) Trigger() {
 	}
 }
 
-func (c *Connection) run() {
+// run produces and watches the connection. When application code it calls
+// (Produce, OnTimeout, IOMetrics) ends its goroutine with runtime.Goexit,
+// a new goroutine (resumed) takes over: it produces at the next RPI or
+// trigger and restarts the watchdog with the connection timeout. OnTimeout
+// ends the connection in any case.
+func (c *Connection) run(resumed bool) {
+	// Deferred first, run last: the goroutine that takes over is counted
+	// before this one is not.
 	defer c.wg.Done()
+	returned := false
+	defer callback.Resume(&returned, func() {
+		c.wg.Add(1)
+		go c.run(true)
+	})
 	c.runID.Store(goid.ID())
 	var tick <-chan time.Time
 	if c.cfg.ProducedID != 0 {
 		t := time.NewTicker(c.cfg.ProduceRPI)
 		defer t.Stop()
 		tick = t.C
-		c.produce()
+		// The first goroutine sends the first datagram at once; one that
+		// takes over sends the next one at the next RPI.
+		if !resumed {
+			c.produce()
+		}
 	}
 	var watchdog <-chan time.Time
 	var timer *time.Timer
 	if c.cfg.ConsumedID != 0 && c.cfg.Timeout > 0 {
 		first := c.cfg.Timeout
-		if c.cfg.FirstTimeout > 0 {
+		if c.cfg.FirstTimeout > 0 && !resumed {
 			first = c.cfg.FirstTimeout
 		}
 		timer = time.NewTimer(first)
@@ -284,6 +300,7 @@ func (c *Connection) run() {
 	for {
 		select {
 		case <-c.done:
+			returned = true
 			return
 		case <-tick:
 			c.produce()
@@ -302,6 +319,9 @@ func (c *Connection) run() {
 				timer.Reset(c.cfg.Timeout)
 			}
 		case <-watchdog:
+			// Set first: OnTimeout may end the goroutine, and the
+			// connection is over in any case.
+			returned = true
 			c.timeout()
 			return
 		}
@@ -378,17 +398,17 @@ func (c *Connection) produce() {
 // endpoint's receiving goroutine.
 func (c *Connection) consume(from netip.AddrPort, m Message) {
 	if c.cfg.Source.IsValid() && from.Addr().Unmap() != c.cfg.Source.Unmap() {
-		c.dropped(from, "wrong source")
+		c.dropped(from, DropWrongSource)
 		return
 	}
 	p, err := SplitPayload(m.Payload, c.cfg.Class, c.cfg.ConsumeFormat)
 	if err != nil {
-		c.dropped(from, "malformed")
+		c.dropped(from, DropMalformed)
 		return
 	}
 	hasData := c.cfg.ConsumeFormat != FormatHeartbeat && c.cfg.ConsumeFormat != FormatZeroLength
 	if hasData && (len(p.Data) > c.cfg.ConsumeSize || (!c.cfg.ConsumeVariable && len(p.Data) != c.cfg.ConsumeSize)) {
-		c.dropped(from, "wrong size")
+		c.dropped(from, DropWrongSize)
 		return
 	}
 	c.mu.Lock()
@@ -399,7 +419,7 @@ func (c *Connection) consume(from netip.AddrPort, m Message) {
 	if c.consumed && !SeqNewer(m.EncapSeq, c.lastEncap) {
 		c.stats.Dropped++
 		c.mu.Unlock()
-		c.dropped(from, "old encapsulation sequence")
+		c.dropped(from, DropOldSequence)
 		return
 	}
 	fresh := !c.consumed || c.cfg.Class == 0 || SeqNewer16(p.SeqCount, c.lastCount)
@@ -426,7 +446,7 @@ func (c *Connection) consume(from netip.AddrPort, m Message) {
 }
 
 func (c *Connection) dropped(from netip.AddrPort, reason string) {
-	if reason != "old encapsulation sequence" {
+	if reason != DropOldSequence {
 		c.mu.Lock()
 		c.stats.Dropped++
 		c.mu.Unlock()

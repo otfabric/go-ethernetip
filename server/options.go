@@ -49,6 +49,8 @@ type options struct {
 	runIdleOT         bool
 	runIdleTO         bool
 	onReset           func(resetType uint8) cip.GeneralStatus
+	authorizer        Authorizer
+	events            func(SecurityEvent)
 }
 
 // DefaultIdentity is the identity of a server built without WithIdentity:

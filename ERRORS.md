@@ -19,6 +19,8 @@ function.
 | `ErrBusy` | a limit was reached | reserved for limits reported locally |
 | `ErrUnsupported` | the peer does not support the service or attribute, or the platform lacks a feature | `*CIPError` with status 0x08 or 0x14; `*EncapError` invalid command; multicast on an unsupported OS |
 | `ErrInvalidOption` | an option or argument cannot be used | bad option values, paths that do not encode, values that do not fit (a `Reset` type above 255, more than 65535 attributes for `GetAttributeList`, an RPI below 1 µs) |
+| `ErrRefused` | an application-defined decision refused the operation | a client request with a service `client.WithAllowedServices` does not allow (nothing is sent); the reason in a server's security events |
+| `ErrCallbackExited` | application code ended the library goroutine it was called on with `runtime.Goexit` | the reason of a server security event, and of the closing of a connection whose Forward_Open's configuration `OnWrite` ended its goroutine |
 
 A cancelled context returns `context.Canceled` (not `ErrTimeout`); a
 deadline returns an error matching both `ErrTimeout` and
@@ -38,6 +40,7 @@ CIP status; the sentinels below reach code that calls the packages directly.
 | `eds.ErrSyntax` | text that is not an EDS file; every `*eds.SyntaxError` matches it and adds the position | `eds.Parse` on a file with a broken section or entry |
 | `logix.ErrTagName` | a tag name that does not parse | `logix.ParseTag` |
 | `logix.ErrType` | a value used with a type it does not have | `Value` accessors on another type, a template's data that does not fit the structure |
+| `server.ErrDecisionEnded` | an `Authorizer` allowed an operation after the server closed or the connection ended; it matches `ErrRefused` | a decision that blocked past `Close` or `Disconnect` |
 
 ## Typed errors
 
@@ -62,6 +65,12 @@ error. `ethernetip.StatusOf(err)` returns the general status.
 memory 0x02, incorrect data 0x03, invalid session handle 0x64, invalid
 length 0x65, unsupported protocol 0x69).
 
+**`*server.RefusalError`** — what an `Authorizer` returns to choose the
+answer of a refusal: `Status` and `Extended` (a CIP refusal, 0x0F by
+default), `Encap` (the encapsulation status of a refused RegisterSession or
+TCP discovery) and `Err`, the reason, which it unwraps to. Its text is not
+sent.
+
 ## Errors the server answers
 
 | Situation | Answer |
@@ -74,6 +83,10 @@ length 0x65, unsupported protocol 0x69).
 | output assembly owned by an I/O connection | 0x0C object state conflict |
 | a request handler that does not return normally (`ServeCIP`, a `SymbolHandler`, a `ServiceFunc`, an `Attribute` function, the reset handler, `Assembly.OnWrite` for Set_Attribute_Single, `logix.TagServer.OnWrite`); within a Multiple Service Packet, that service only | 0x10 device state conflict, logged at Error level with its stack |
 | a Forward_Open whose configuration data's `Assembly.OnWrite` does not return normally | 0x10 device state conflict; no connection is opened |
+| a request, Forward_Open or Forward_Close the `Authorizer` refused (a panic or a late allow too) | 0x0F privilege violation, with the triad for a Forward_Open or Forward_Close, or what a `*server.RefusalError` selects |
+| a RegisterSession / TCP discovery the `Authorizer` refused | status 0x0002 / 0x0001, or what a `*server.RefusalError` selects |
+| a TCP connection or UDP discovery the `Authorizer` refused | closed / not answered |
+| application code that calls `runtime.Goexit` on the server's goroutine (a handler, a decision, a metrics hook, an event observer) | the packet in hand is not answered; the connection goes on |
 | malformed path | 0x04 path segment error; a path that runs past the message 0x26 |
 | Forward_Open refusals | 0x01 with the extended status of [CATALOG.md](CATALOG.md) (0x0100 duplicate triad, 0x0106 ownership conflict, 0x0109/0x0127/0x0128 sizes, 0x0112 RPI, 0x0113 out of connections (`WithMaxConnections`, `WithMaxConnectionsPerOriginator`), Class 3 O->T below 4 or T->O below 6 octets 0x0127/0x0128 with the smallest size, 0x0114-0x0116 electronic key, 0x0117/0x012A/0x012B paths, 0x0119 listen-only without producer, 0x0311 port, 0x0315 segment, ...) |
 | Forward_Close of an unknown connection | 0x01 / 0x0107 |

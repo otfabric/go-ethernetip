@@ -34,6 +34,9 @@ type options struct {
 	vendorID    uint16
 	origSerial  uint32
 	stateChange func(ethernetip.State, error)
+	// allowed, when set, are the services the client may send
+	// (WithAllowedServices).
+	allowed *[256]bool
 }
 
 func defaultOptions() options {
@@ -118,6 +121,32 @@ func WithRoute(route cip.Path) Option {
 			}
 		}
 		o.route = route
+		return nil
+	}
+}
+
+// WithAllowedServices restricts the CIP services the client sends to
+// services: a request with another service is refused with an error that
+// matches ethernetip.ErrRefused, before anything is sent and without a
+// RequestMetrics report. Every service of a request is checked: the
+// services a Multiple Service Packet or an Unconnected_Send request carries
+// as well as the carrier itself; the Unconnected_Send the client adds for
+// WithRoute or DoRoute is not, the request it carries is. It covers
+// Client.Do, DoRoute, every helper built on them (Forward_Open and
+// Forward_Close included) and the requests of a Class 3 Conn; the
+// encapsulation commands (ListIdentity, ListServices, ListInterfaces,
+// RegisterSession) are not CIP services and are not covered. Without the
+// option every service may be sent; with an empty list none may.
+func WithAllowedServices(services ...cip.Service) Option {
+	return func(o *options) error {
+		var a [256]bool
+		for _, s := range services {
+			if s&cip.ReplyBit != 0 {
+				return invalidOption("allowed service 0x%02X has the reply bit", uint8(s))
+			}
+			a[s] = true
+		}
+		o.allowed = &a
 		return nil
 	}
 }

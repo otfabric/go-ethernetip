@@ -43,7 +43,8 @@ The library provides:
 - What production use needs: `context.Context` on every call, typed and
   sentinel errors with the peer's general and extended status, structured
   logging, metrics hooks, bounded allocations on every decoder, connection
-  and session limits
+  and session limits, an application-defined decision before every server
+  operation (`server.WithAuthorizer`) and typed security events
 - **Verified against thirteen independent implementations**: OpENer,
   EIPScanner, pycomm3, cpppo, libplctag, gologix, pylogix, etherip, eip-rs,
   node-ethernet-ip, EEIP.NET, loki-os's go-ethernet-ip and cB-Sigma's enip,
