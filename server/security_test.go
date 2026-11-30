@@ -115,7 +115,7 @@ type effects struct {
 func effectServer(t *testing.T, e *effects, opts ...Option) *Server {
 	t.Helper()
 	opts = append(opts, WithResetHandler(func(uint8) cip.GeneralStatus { e.resets.Add(1); return cip.StatusSuccess }))
-	s := startIOServer(t, opts...)
+	s := startUDPServerWith(t, func(s *Server) { addAssemblies(t, s) }, opts...)
 	o := NewObject(0x70, 1)
 	o.AddInstance(1).SetAttribute(1, Attribute{Get: func() []byte { e.served.Add(1); return []byte{1} },
 		Set: func([]byte) cip.GeneralStatus { e.served.Add(1); return cip.StatusSuccess }, InGetAll: true})
@@ -736,8 +736,9 @@ func TestAuthorizerConnectionFailures(t *testing.T) {
 		p.send(encap.CommandListIdentity, 0, nil)
 		p.expectClosed()
 		waitFor(t, "connection released", func() bool { return s.tcpConns() == 0 })
-		if !exit && len(ev.of(EventConnectionRefused)) != 1 {
-			t.Errorf("exit %v: refused events %+v", exit, ev.of(EventConnectionRefused))
+		if !exit {
+			// The connection is closed before the event is reported.
+			waitFor(t, "connection refused event", func() bool { return len(ev.of(EventConnectionRefused)) == 1 })
 		}
 	}
 }
@@ -856,7 +857,7 @@ func TestAuthorizerUDPDiscovery(t *testing.T) {
 		return nil
 	})
 	ev := &recEvents{}
-	s := startServer(t, WithAuthorizer(a.authorize), WithSecurityEvents(ev.add))
+	s := startUDPServer(t, WithAuthorizer(a.authorize), WithSecurityEvents(ev.add))
 	u, err := net.DialUDP("udp4", nil, s.UDPAddr().(*net.UDPAddr))
 	if err != nil {
 		t.Fatal(err)

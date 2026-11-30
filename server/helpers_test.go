@@ -42,12 +42,69 @@ func startServer(t testing.TB, opts ...Option) *Server {
 	return s
 }
 
+// startUDPServer is startServer for a test that sends datagrams to the
+// explicit UDP port. The server opens that socket on the number of its TCP
+// port and carries on without one when the number is taken: test packages
+// bind ephemeral UDP ports, and Windows hands out the same numbers for TCP
+// and UDP. A server without its UDP socket is replaced.
+func startUDPServer(t testing.TB, opts ...Option) *Server {
+	t.Helper()
+	return startUDPServerWith(t, nil, opts...)
+}
+
+// startUDPServerWith is startUDPServer with setup run on each server
+// before it listens.
+func startUDPServerWith(t testing.TB, setup func(*Server), opts ...Option) *Server {
+	t.Helper()
+	const attempts = 20
+	for range attempts {
+		s, err := New(append([]Option{WithIOAddress("127.0.0.1:0")}, opts...)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if setup != nil {
+			setup(s)
+		}
+		port, err := freeUDPPort()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Listen(net.JoinHostPort("127.0.0.1", port)); err != nil || s.UDPAddr() == nil {
+			t.Logf("port %s is taken: trying another (%v)", port, err)
+			_ = s.Close()
+			continue
+		}
+		run(t, s)
+		return s
+	}
+	t.Fatalf("no server with a UDP socket in %d attempts", attempts)
+	return nil
+}
+
+// freeUDPPort returns the number of a UDP port on loopback that was free
+// when it was asked for.
+func freeUDPPort() (string, error) {
+	c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = c.Close() }()
+	_, port, err := net.SplitHostPort(c.LocalAddr().String())
+	return port, err
+}
+
 // serve listens on addr and serves s until the end of the test.
 func serve(t testing.TB, s *Server, addr string) {
 	t.Helper()
 	if err := s.Listen(addr); err != nil {
 		t.Fatal(err)
 	}
+	run(t, s)
+}
+
+// run serves s, which listens, until the end of the test.
+func run(t testing.TB, s *Server) {
+	t.Helper()
 	done := make(chan error, 1)
 	go func() { done <- s.Serve() }()
 	t.Cleanup(func() {

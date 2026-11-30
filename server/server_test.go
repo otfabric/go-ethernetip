@@ -115,8 +115,17 @@ func TestLifecycle(t *testing.T) {
 	if err := s.UseListeners(nil, nil, ep); !errors.Is(err, ethernetip.ErrInvalidOption) {
 		t.Errorf("UseListeners(nil) = %v", err)
 	}
-	if s.IOAddr().Port() == 0 || s.UDPAddr() == nil {
-		t.Errorf("IOAddr %v UDPAddr %v", s.IOAddr(), s.UDPAddr())
+	if s.IOAddr().Port() == 0 {
+		t.Errorf("IOAddr %v", s.IOAddr())
+	}
+	if s.UDPAddr() == nil {
+		// Only when another socket holds the UDP number of the TCP port
+		// (Windows hands out the same numbers for both).
+		ua := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: s.Addr().(*net.TCPAddr).Port}
+		if u, err := net.ListenUDP("udp4", ua); err == nil {
+			_ = u.Close()
+			t.Errorf("no UDP socket, and %v is free", ua)
+		}
 	}
 
 	// Close while serving ends sessions and connections.

@@ -139,7 +139,9 @@ func TestIOMetricsExit(t *testing.T) {
 	if !mt.sent.Load() || !mt.received.Load() || !mt.dropped.Load() {
 		t.Error("a hook not called")
 	}
-	if st := c.Stats(); st.Sent != 2 || st.Received != 2 {
+	// A datagram is counted after it was sent: the peer can have it first.
+	waitFor(t, "two datagrams counted as sent", func() bool { return c.Stats().Sent == 2 })
+	if st := c.Stats(); st.Received != 2 {
 		t.Errorf("stats %+v", st)
 	}
 	if es := e.Stats(); es.UnknownConnection != 1 {
