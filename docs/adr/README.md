@@ -1,0 +1,11 @@
+# Architecture decision records
+
+One file per decision that is hard to reverse, numbered in order. A record
+is not edited after it is accepted, except to set its status or add a
+dated "Amended:" line; a later record supersedes it instead. Format:
+Status, Date, Context, Decision, Consequences, Alternatives
+(otfabric/engineering `standards/architecture.md`).
+
+| ADR | Title | Status |
+|---|---|---|
+| [0001](0001-dtls-adapter-module.md) | DTLS for CIP Security I/O: github.com/pion/dtls/v4 in an isolated adapter module | Proposed; accepted in principle 2026-11-30; implementation blocked on ODVA Volume 8 |

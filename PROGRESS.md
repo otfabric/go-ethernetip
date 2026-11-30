@@ -78,11 +78,12 @@ These wait for a decision of the project owner; nothing is in progress.
    - **ODVA Volume 8** (CIP Security), sold by subscription: buy it and use
      it as the source, or keep building only from public information. The
      objects' attributes, services and state machines are defined there.
-   - **A DTLS dependency** (for example `github.com/pion/dtls`, MIT): the
-     standard library has no DTLS, and the module has no dependencies
-     today. Accept one (in the module, or in a separate module such as
-     `go-ethernetip/cipsecurity` so the core stays dependency-free), or
-     leave DTLS out.
+   - **A DTLS dependency**: decided in principle (2026-11-30) —
+     `github.com/pion/dtls/v4` in an isolated adapter module, restricted
+     to the CIP Security profile, recorded in
+     [ADR 0001](docs/adr/0001-dtls-adapter-module.md) (proposed). The
+     implementation waits for Volume 8: how a Forward_Open selects DTLS
+     and how I/O is framed in it are not public.
    - Also open: no reference implementation among the interop stacks
      supports CIP Security, so a peer for interop tests would have to be
      found (a commercial device, or a stack added to ethernetip-interop).

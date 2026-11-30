@@ -19,6 +19,7 @@ This repository follows **otfabric/engineering policy 1.7**, profile **protocol-
 | Recorded traffic of real devices (sources, terms, devices, known differences) | testdata/captures/README.md, manifest.json, coverage.json |
 | Errors | ERRORS.md |
 | Release history | RELEASE.md (`## vX.Y.Z` … `---`) |
+| Decisions that are hard to reverse (dependencies, module layout) | docs/adr/ |
 
 ## Hard rules
 
