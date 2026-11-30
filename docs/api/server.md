@@ -556,7 +556,7 @@ WithSlot sets the backplane slot the server answers as: Unconnected\_Send routes
 func WithTLS(cfg *tls.Config) Option
 ```
 
-WithTLS serves EtherNet/IP over TLS, the CIP Security transport of explicit messages (port 2221). The configuration is used as given; require client certificates with ClientAuth.
+WithTLS serves EtherNet/IP over TLS, the CIP Security transport of explicit messages (port 2221). The configuration is used as given; require client certificates with ClientAuth, and the peer's verified certificate is in Peer.TLS ([Peer.Verified](#func-peer-verified)). Listen opens no UDP socket on the TLS port (its UDP side is EtherNet/IP over DTLS, not implemented); Class 0/1 I/O stays on the I/O endpoint, unprotected. A handshake that has not ended after 10 seconds fails.
 
 ### type Ownership
 
@@ -972,7 +972,7 @@ Identity returns the identity the server reports.
 func (s *Server) Listen(addr string) error
 ```
 
-Listen opens the server's sockets without serving them yet: the TCP listener on addr, a UDP socket on the same host and port (no error when it is taken, as by another server on the same host; ListIdentity is then served over TCP only), and the I/O endpoint.
+Listen opens the server's sockets without serving them yet: the TCP listener on addr, a UDP socket on the same host and port (no error when it is taken, as by another server on the same host; ListIdentity is then served over TCP only), and the I/O endpoint. With WithTLS there is no UDP socket: the UDP side of the TLS port is EtherNet/IP over DTLS, which the library does not implement, and ListIdentity is served over the TLS connection only (UseListeners takes a UDP socket of the application's, such as one on port 44818).
 
 #### func (Server) ListenAndServe
 
@@ -980,7 +980,7 @@ Listen opens the server's sockets without serving them yet: the TCP listener on 
 func (s *Server) ListenAndServe(addr string) error
 ```
 
-ListenAndServe listens on addr for TCP sessions, on the same host and port over UDP for ListIdentity and ListServices (44818 by default), and on the I/O address (WithIOAddress, default UDP port 2222 of the same host), and serves until Close. addr defaults to port 44818 (2221 with WithTLS) when it has no port. It returns ethernetip.ErrClosed after Close.
+ListenAndServe listens on addr for TCP sessions, on the same host and port over UDP for ListIdentity and ListServices (44818 by default; not with WithTLS), and on the I/O address (WithIOAddress, default UDP port 2222 of the same host), and serves until Close. addr defaults to port 44818 (2221 with WithTLS) when it has no port. It returns ethernetip.ErrClosed after Close.
 
 #### func (Server) Object
 

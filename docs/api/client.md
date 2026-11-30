@@ -312,6 +312,14 @@ func (c *Client) State() ethernetip.State
 
 State returns the state of the session.
 
+#### func (Client) TLS
+
+```go
+func (c *Client) TLS() *tls.ConnectionState
+```
+
+TLS returns the state of the session's TLS connection (WithTLS): nil without TLS or when not connected. The target's certificate was verified cryptographically against the configuration's roots and server name when VerifiedChains is not empty; with InsecureSkipVerify and no VerifyConnection or VerifyPeerCertificate of the application's, the PeerCertificates are claimed by the target, not verified. The client never sends a request on a connection whose handshake failed. The result is a copy: changing it changes nothing.
+
 ### type Conn
 
 ```go
@@ -697,7 +705,8 @@ type SecurityEvent struct {
 	// SendUnitData would have been sent on ([ethernetip.ConnectionInfo]);
 	// 0 otherwise.
 	ConnID uint32
-	// Err is the reason: for EventRefused, a *RefusedError.
+	// Err is the reason: for EventRefused, a *RefusedError; for
+	// EventHandshakeFailed, the handshake's error.
 	Err error
 }
 ```
@@ -720,6 +729,16 @@ const (
 	// next, except for UnRegisterSession, which Close leaves out and
 	// reports after the session ended.
 	EventRefused SecurityEventKind = iota + 1
+	// EventHandshakeFailed: the TLS handshake of a connection the client
+	// dialed (WithTLS) failed, and the connection was closed before
+	// anything else was sent on it. Err is the handshake's error: it
+	// matches *tls.CertificateVerificationError when the client did not
+	// verify the target's certificate, tls.AlertError when the target
+	// refused the handshake, and the context's error when it timed out or
+	// was canceled. It is reported for Connect, Dial and every
+	// reconnection, before the caller gets an error that matches
+	// ErrConnectFailed and wraps the same error; Session and ConnID are 0.
+	EventHandshakeFailed
 )
 ```
 
@@ -731,4 +750,4 @@ The kinds of a client's security events.
 func (k SecurityEventKind) String() string
 ```
 
-String returns "refused".
+String returns the kind's name: "refused" or "handshake-failed".

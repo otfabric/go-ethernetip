@@ -68,7 +68,7 @@ kind per fact, each at the stage its kind documents:
 | Kind | Stage |
 |---|---|
 | `EventConnectionRefused` | an accepted TCP connection closed before it was served (`Limit` or the Authorizer's `Err`) |
-| `EventHandshakeFailed` | a TLS handshake failed |
+| `EventHandshakeFailed` | a TLS handshake failed (`Peer` has `Conn` and `Remote`, no `TLS`) |
 | `EventConnectionOpened` / `EventConnectionClosed` | the server starts serving a connection / its stream, session and Class 3 connections are closed (`Err` nil for the peer, `Close` or `Disconnect`) |
 | `EventSessionRegistered` / `EventSessionRefused` | the session is in the table (the reply is written next) / refused with `EncapStatus` |
 | `EventDecision` | the Authorizer decided (`Op`, the request's `Service`, `Class`, `Instance`; `Err` nil allows) |
@@ -91,7 +91,14 @@ path.
 ### Client
 
 `client.WithSecurityEvents(f)` reports `client.SecurityEvent` values of
-one kind, `EventRefused`: an allow-list (`WithAllowedCommands`,
+two kinds. `EventHandshakeFailed`: the TLS handshake of a connection the
+client dialed (`WithTLS`) failed, at `Connect`, `Dial` or a reconnection,
+and the connection was closed with nothing else sent; `Err` is the
+handshake's error (`*tls.CertificateVerificationError` when the client did
+not verify the target's certificate, `tls.AlertError` when the target
+refused the handshake, the context's error at a timeout), which the caller
+also gets wrapped in `ErrConnectFailed`; `Session` and `ConnID` are 0.
+`EventRefused`: an allow-list (`WithAllowedCommands`,
 `WithAllowedServices`, `WithAllowedConnections`) refused something before
 it was sent. `Err` is the `*client.RefusedError` the caller also gets (the
 list, the command, the service, a Forward_Open's connection path); the

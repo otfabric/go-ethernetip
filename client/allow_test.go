@@ -508,7 +508,7 @@ func TestRefusalNames(t *testing.T) {
 			t.Errorf("%d: %s", uint8(l), l)
 		}
 	}
-	if EventRefused.String() != "refused" || SecurityEventKind(9).String() != "SecurityEventKind(9)" {
+	if EventRefused.String() != "refused" || EventHandshakeFailed.String() != "handshake-failed" || SecurityEventKind(9).String() != "SecurityEventKind(9)" {
 		t.Error(EventRefused, SecurityEventKind(9))
 	}
 	cause := errors.New("cause")

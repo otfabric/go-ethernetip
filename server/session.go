@@ -129,7 +129,7 @@ func (s *Server) serveConn(c net.Conn) {
 			s.log.Warn("TLS handshake failed", "remote", ss.remote.String(), "error", err)
 			// The connection's slot is released with it.
 			ss.close()
-			s.observe(SecurityEvent{Kind: EventHandshakeFailed, Peer: Peer{Remote: ss.remote}, Err: err})
+			s.observe(SecurityEvent{Kind: EventHandshakeFailed, Peer: Peer{Conn: ss.id, Remote: ss.remote}, Err: err})
 			if m := s.opts.metrics; m != nil {
 				s.call("Metrics.OnDisconnect", func() { m.OnDisconnect(ss.remote, err) })
 			}

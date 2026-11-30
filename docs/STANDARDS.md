@@ -51,9 +51,28 @@ explicit messaging, DTLS on UDP 2221 for I/O, and the objects CIP Security
 Authority (0x60), Password Authenticator (0x61), Certificate Authenticator
 (0x62) and Ingress Egress (0x63) in later phases.
 
+The IANA registry names both: `ethernet-ip-s`, 2221/tcp "EtherNet/IP over
+TLS" and 2221/udp "EtherNet/IP over DTLS" (ODVA, registered 2015-05-28).
+Wireshark (4.6.10) dissects the same way: TCP 2221 as TLS and TLS on 2221
+as EtherNet/IP (`tls.port 2221 enip`), UDP 2221 as DTLS and DTLS on 2221
+as EtherNet/IP (`dtls.port 2221 enip`); EtherNet/IP over TLS is therefore
+the encapsulation protocol unchanged inside a TLS stream, which is what the
+library sends and what `interop/tlspeers` checks against the dissector.
+
 Implemented: the TLS transport (`client.WithTLS`, `server.WithTLS`), with
-the security of `crypto/tls`. Not implemented: DTLS (the Go standard
-library has none and the module has no dependencies), the security objects
-and their configuration model (Volume 8 not available; no reference peer in
-the interop suite). The class codes are in the catalog so that the objects
-can be added as `server.Object`s later without changes elsewhere.
+the security of `crypto/tls`; with it the server serves nothing on UDP
+2221, whose registration is DTLS. Not implemented:
+
+- DTLS for Class 0/1 I/O: the Go standard library has none and the module
+  has no dependencies; how a Forward_Open over TLS selects DTLS, and how
+  the I/O datagrams are carried in it, is Volume 8's and not public.
+- The security objects and their configuration model (Begin_Config,
+  End_Config, Kick_Timer, the pull model, certificate signing requests):
+  Volume 8 is not available. The attribute lists of OpENer's unmerged
+  `CIPSecurity_develop` branch (2023, marked with TODOs) and of Wireshark's
+  dissector are the only public descriptions found; they give attribute
+  numbers and types, not the behaviour a configuration tool expects, and
+  no peer exists to test against.
+
+The class codes are in the catalog so that the objects can be added as
+`server.Object`s later without changes elsewhere.

@@ -37,7 +37,7 @@ sources in [CATALOG.md](CATALOG.md).
 | Encapsulation status codes | ✅ (`*EncapError`) | ✅ | Implemented |
 | Common packet format: null, connected and sequenced address, connected and unconnected data, identity, services, Sockaddr Info O->T and T->O | ✅ | ✅ | Interop verified |
 | Encapsulation inactivity timeout (TCP/IP attribute 13) | — | ✅ | Implemented |
-| EtherNet/IP over TLS (CIP Security transport, TCP 2221) | ✅ | ✅ | Implemented (no interop peer) |
+| EtherNet/IP over TLS (CIP Security transport, TCP 2221) | ✅ | ✅ | Implemented: TLS 1.2 and 1.3 against OpenSSL in both roles, the stream decoded by Wireshark ([below](#ethernetip-over-tls)); no EtherNet/IP peer that implements it |
 | IndicateStatus, Cancel | — | answered "invalid command" | Not implemented: legacy commands |
 
 ### CIP
@@ -440,6 +440,29 @@ Images:
 - loki-os go-ethernet-ip: `{"adapter":"lokieip","adapterVersion":"v0.8.2","contract":"1.0","upstream":"go-ethernet-ip","upstreamRevision":"535f79752f63a4122c37c7f0f9b95ece01a8f7b4","upstreamVersion":"0.0.0-20221229063210-535f797"}`
 - cB-Sigma enip: `{"adapter":"cbsigma","adapterVersion":"v0.8.2","contract":"1.0","upstream":"cB-Sigma/enip","upstreamRevision":"49d9fb246a82c8d3cd2d54e31a93b9b12ed642ef","upstreamVersion":"0.2.1"}`
 <!-- interop-matrix:end -->
+
+## EtherNet/IP over TLS
+
+None of the references implements EtherNet/IP over TLS: OpENer's CIP
+Security work is on unmerged branches (`CIPSecurity`,
+`CIPSecurity_develop`, last commit 2023-12-12) that add the objects and no
+TLS transport, and the others have no TLS at all. `interop/tlspeers`
+(build tag `interop`, run by the interop workflow with
+`ETHERNETIP_REQUIRE_TLS_PEERS=1`) tests what it combines instead, each
+against an independent implementation, for TLS 1.2 and TLS 1.3, with
+certificates on both sides:
+
+| Test | Independent implementation | What it shows |
+|---|---|---|
+| `TestOpenSSLClient` | OpenSSL `s_client` (TLS client, with a client certificate) | the library's server completes the handshake with OpenSSL, sees the client's certificate as verified (`Peer.Verified`), and answers RegisterSession, ListIdentity, SendRRData (Get_Attribute_Single) and UnRegisterSession built independently of the client |
+| `TestOpenSSLServer` | OpenSSL `s_server` (TLS server requiring a client certificate) | the library's client completes the handshake with OpenSSL, sees its certificate as verified (`Client.TLS`), registers a session, reads an attribute and unregisters through it; an OpenSSL server it does not trust fails the handshake with `client.EventHandshakeFailed` |
+| `TestWiresharkDissects` | Wireshark's dissector (tshark), which takes TCP 2221 as TLS and TLS on 2221 as EtherNet/IP | given the session keys, it decrypts a session of the library's client with its server and decodes every packet as EtherNet/IP and CIP, none malformed: RegisterSession, ListIdentity, SendRRData, a Class 3 Forward_Open, SendUnitData, Forward_Close, UnRegisterSession; without the keys it decodes none |
+
+Measured with OpenSSL 4.1.0 and tshark 4.6.10 (macOS arm64); CI uses the
+OpenSSL and tshark of Ubuntu 24.04. This is evidence of the TLS layer and
+of the framing a CIP Security dissector expects, not of interoperation with
+a CIP Security device: no such device or stack is available to the
+project.
 
 ## Known deviations of the references
 

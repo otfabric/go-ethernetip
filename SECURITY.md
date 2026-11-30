@@ -34,7 +34,10 @@ replace output data; anyone on the path can read and alter the traffic.
   never expose 44818 or 2222 to the Internet.
 - **Use EtherNet/IP over TLS** for explicit messaging across untrusted
   networks (`client.WithTLS`, `server.WithTLS`, port 2221), or a VPN.
-  I/O (UDP) has no protection in this library: DTLS is not implemented.
+  I/O (UDP) has no protection in this library: DTLS is not implemented,
+  and the I/O connections a Forward_Open over TLS opens still run on UDP
+  2222 in the clear (refuse them with `server.WithAuthorizer` where that
+  matters).
 - The server checks the source **address** of O->T datagrams (not the
   port: originators send from any port). That stops other hosts, not
   spoofing on the same network.
@@ -47,6 +50,32 @@ tls.RequireAndVerifyClientCert` with `ClientCAs` on the server and
 `Certificates` on the client. This is the TLS transport of CIP Security;
 the CIP Security objects (0x5D, 0x5E, 0x5F) and their configuration are not
 implemented, and the library makes no CIP Security conformance claim.
+
+Certificate verification is `crypto/tls`'s, as configured: the library
+adds none and skips none. What each side learns of the other, and how:
+
+| Side | Where | Verified cryptographically | Claimed |
+|---|---|---|---|
+| server | `server.Peer.TLS` in every decision, request handler and security event after the handshake; `Peer.Verified()` | the client's certificate, when `VerifiedChains` is not empty (`ClientAuth: tls.RequireAndVerifyClientCert`, or `VerifyClientCertIfGiven` with a certificate) | `PeerCertificates` without `VerifiedChains` (`RequireAnyClientCert`) |
+| client | `Client.TLS()` while connected | the target's certificate against `RootCAs` and `ServerName` (the host dialed when it is empty), unless `InsecureSkipVerify` | `PeerCertificates` with `InsecureSkipVerify` and no verification of the application's |
+
+A handshake that fails is a typed fact on both sides
+(`server.EventHandshakeFailed`, keyed by `Peer.Conn` and the address;
+`client.EventHandshakeFailed`, keyed by the target), and nothing of
+EtherNet/IP is read or sent on that connection. The server ends a handshake
+that has not completed after 10 seconds, and its connection's place is
+freed at once. With `WithTLS` the server opens no UDP socket on the TLS
+port: IANA registers UDP 2221 for EtherNet/IP over DTLS, which is not
+implemented, so plain ListIdentity is served over the TLS connection only
+(`server.UseListeners` takes a UDP socket of the application's, for
+example on 44818, where plain discovery is wanted).
+
+Evidence: the end-to-end suite runs mutual TLS 1.2 and 1.3 between the
+library's ends; `interop/tlspeers` runs the library's server against
+OpenSSL's TLS client, its client against OpenSSL's TLS server, and has
+Wireshark's dissector decrypt and decode a session on 2221 as EtherNet/IP
+([INTEROPERABILITY.md](INTEROPERABILITY.md)). No EtherNet/IP stack that
+implements CIP Security is among the references.
 
 ### Application-defined enforcement
 

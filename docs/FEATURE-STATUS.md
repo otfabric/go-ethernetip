@@ -22,7 +22,7 @@ Status words, as in INTEROPERABILITY.md:
 | Area | Status | Notes |
 |---|---|---|
 | Encapsulation: sessions, ListIdentity, ListServices, SendRRData, SendUnitData, common packet format | Interop verified | NOP, ListInterfaces, status codes and the inactivity timeout: implemented |
-| EtherNet/IP over TLS (TCP 2221) | Implemented | no interop peer; no DTLS and no CIP Security objects |
+| EtherNet/IP over TLS (TCP 2221) | Implemented | TLS against OpenSSL in both roles and the stream decoded by Wireshark; no EtherNet/IP peer that implements it; no DTLS and no CIP Security objects |
 | CIP data types, EPATH, Message Router, Multiple Service Packet | Interop verified | |
 | Server objects: Identity, Message Router, Assembly, Connection Manager | Interop verified | |
 | Server objects: Port, TCP/IP Interface, Ethernet Link, user objects | Implemented | |

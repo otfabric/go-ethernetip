@@ -2,7 +2,7 @@
 
 | Area | Limitation | Why |
 |---|---|---|
-| CIP Security | TLS transport only; no DTLS, no security objects | no DTLS in the standard library; Volume 8 not available; no reference peer |
+| CIP Security | TLS transport of explicit messages only: no DTLS (so the I/O connections a Forward_Open over TLS opens run on UDP 2222 in the clear, and nothing is served on UDP 2221), no CIP Security objects (0x5D, 0x5E, 0x5F) or their configuration, no pre-shared keys or cipher suites without encryption (crypto/tls has neither); with `WithTLS` the server serves no ListIdentity over UDP unless the application passes a UDP socket to `UseListeners` | no DTLS in the standard library and no dependencies outside it; Volume 8 not available, and the object layouts and state machines are not published; no EtherNet/IP peer that implements CIP Security (the TLS layer is tested against OpenSSL, see [INTEROPERABILITY.md](../INTEROPERABILITY.md#ethernetip-over-tls)) |
 | Routing | the server answers only routes to its own slot (port 1, `WithSlot`); no bridging | a gateway is out of scope |
 | Connections | no Class 2, no redundant owner, scheduled priority not enforced, application-triggered I/O not produced on demand (change of state is) | no reference exercises them |
 | Connection Manager | no Get_Connection_Data, Search_Connection_Data, Get_Connection_Owner | diagnostic services, not needed by originators |

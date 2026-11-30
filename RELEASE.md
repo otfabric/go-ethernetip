@@ -1,5 +1,70 @@
 # go-ethernetip Releases
 
+## v0.12.0
+
+**Date:** 2026-11-30
+**Previous release:** v0.11.0
+
+## Summary
+
+A minor release on v0.11.0 for EtherNet/IP over TLS (TCP 2221, the
+transport of CIP Security): the client now reports a failed TLS handshake
+as a typed fact and exposes the target's verified certificate, the server
+keys its handshake failures by connection and no longer serves plain
+encapsulation on UDP 2221 (registered for DTLS), and the TLS transport is
+tested against OpenSSL in both roles and against Wireshark's dissector.
+DTLS and the CIP Security objects are still not implemented
+(docs/STANDARDS.md says why).
+
+## Changes
+
+### Additions
+
+- **client**: `EventHandshakeFailed`, a `SecurityEventKind` of
+  `WithSecurityEvents`: the TLS handshake of a connection the client
+  dialed failed (`Connect`, `Dial`, a reconnection); `Err` is the
+  handshake's error, which the caller also gets wrapped in
+  `ErrConnectFailed`, and nothing else was sent on the connection.
+- **client**: `Client.TLS()` returns a copy of the session's
+  `tls.ConnectionState` (nil without TLS or a session): the target's
+  certificate is verified when `VerifiedChains` is not empty, claimed with
+  `InsecureSkipVerify`.
+
+### Behaviour changes
+
+- **server**: with `WithTLS`, `Listen` and `ListenAndServe` open no UDP
+  socket on the TLS port. IANA registers UDP 2221 for EtherNet/IP over
+  DTLS, and Wireshark dissects it as DTLS; the server answered plain
+  ListIdentity and ListServices datagrams there. ListIdentity is served
+  over the TLS connection; an application that wants plain discovery over
+  UDP passes its own socket (for example on 44818) to `UseListeners`.
+  `Server.UDPAddr` is nil with `WithTLS` after `Listen`.
+- **server**: `EventHandshakeFailed` carries `Peer.Conn`, the number of
+  the connection whose handshake failed, besides its address.
+
+### Tests
+
+- `e2e`: mutual TLS 1.2 and 1.3, the decisions admitting by the client's
+  verified certificate, the client's view of the server's certificate,
+  and handshake failures as facts on both sides.
+- `interop/tlspeers` (build tag `interop`): the server against OpenSSL's
+  `s_client` with a client certificate, the client against OpenSSL's
+  `s_server` requiring one, and a session decrypted and decoded as
+  EtherNet/IP and CIP by tshark on TCP 2221, for TLS 1.2 and 1.3. The
+  interop workflow installs tshark and requires the tools
+  (`ETHERNETIP_REQUIRE_TLS_PEERS`).
+
+### Documentation
+
+- SECURITY.md: what each side learns of the other over TLS and how
+  (verified or claimed), handshake failures, the UDP side of 2221;
+  docs/STANDARDS.md: the IANA and Wireshark registrations of 2221 and what
+  is public about the CIP Security objects; docs/LIMITATIONS.md,
+  INTEROPERABILITY.md, docs/FEATURE-STATUS.md, OBSERVABILITY.md, API.md,
+  TESTING.md.
+
+---
+
 ## v0.11.0
 
 **Date:** 2026-11-30

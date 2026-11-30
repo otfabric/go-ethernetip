@@ -58,6 +58,8 @@ type session struct {
 	conn   net.Conn
 	handle uint32
 	remote net.Addr
+	// tls is the state of the TLS connection (WithTLS), nil without TLS.
+	tls *tls.ConnectionState
 
 	wmu sync.Mutex // serialises writes
 
@@ -146,6 +148,24 @@ func (c *Client) Session() uint32 {
 	return c.sess.handle
 }
 
+// TLS returns the state of the session's TLS connection (WithTLS): nil
+// without TLS or when not connected. The target's certificate was verified
+// cryptographically against the configuration's roots and server name
+// when VerifiedChains is not empty; with InsecureSkipVerify and no
+// VerifyConnection or VerifyPeerCertificate of the application's, the
+// PeerCertificates are claimed by the target, not verified. The client
+// never sends a request on a connection whose handshake failed. The
+// result is a copy: changing it changes nothing.
+func (c *Client) TLS() *tls.ConnectionState {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.sess == nil || c.sess.tls == nil {
+		return nil
+	}
+	st := *c.sess.tls
+	return &st
+}
+
 func (c *Client) setState(s ethernetip.State, err error) {
 	c.mu.Lock()
 	changed := c.state != s
@@ -223,6 +243,7 @@ func (c *Client) dial(ctx context.Context) (*session, error) {
 			_ = conn.Close()
 		}
 	}()
+	var tlsState *tls.ConnectionState
 	if c.opts.tls != nil {
 		cfg := c.opts.tls
 		if cfg.ServerName == "" && !cfg.InsecureSkipVerify {
@@ -234,8 +255,11 @@ func (c *Client) dial(ctx context.Context) (*session, error) {
 		tc := tls.Client(conn, cfg)
 		if err := tc.HandshakeContext(ctx); err != nil {
 			_ = conn.Close()
+			c.observe(SecurityEvent{Kind: EventHandshakeFailed, Err: err})
 			return nil, fmt.Errorf("%w: TLS handshake: %w", ethernetip.ErrConnectFailed, err)
 		}
+		st := tc.ConnectionState()
+		tlsState = &st
 		conn = tc
 	}
 	if m := c.opts.metrics; m != nil {
@@ -245,6 +269,7 @@ func (c *Client) dial(ctx context.Context) (*session, error) {
 		c:       c,
 		conn:    conn,
 		remote:  conn.RemoteAddr(),
+		tls:     tlsState,
 		pending: make(map[uint64]chan reply),
 		conns:   make(map[uint32]*Conn),
 		done:    make(chan struct{}),

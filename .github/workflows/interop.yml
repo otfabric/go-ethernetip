@@ -5,7 +5,8 @@ run-name: "Interop (${{ github.event_name }}) on ${{ github.ref_name }} by @${{ 
 
 # Runs go-ethernetip against the reference implementations published by
 # otfabric/ethernetip-interop (OpENer, cpppo, EIPScanner, pycomm3), in both
-# roles, on the Docker network of a native runner of each architecture.
+# roles, on the Docker network of a native runner of each architecture; and
+# EtherNet/IP over TLS against OpenSSL and tshark (interop/tlspeers).
 
 on:
   schedule:
@@ -40,11 +41,20 @@ jobs:
     env:
       ETHERNETIP_INTEROP_VERSION: ${{ inputs.version }}
       ETHERNETIP_INTEROP_WRITE_MATRIX: "1"
+      # interop/tlspeers: EtherNet/IP over TLS against OpenSSL and
+      # Wireshark's dissector; a missing tool is a failure here.
+      ETHERNETIP_REQUIRE_TLS_PEERS: "1"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      - name: Install tshark (OpenSSL is on the runner)
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tshark
+          openssl version
+          tshark --version | head -1
       - run: make test-interop
       - name: Upload the matrix
         if: always()

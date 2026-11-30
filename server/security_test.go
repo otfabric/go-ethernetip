@@ -1048,6 +1048,11 @@ func TestSecurityEventsTLS(t *testing.T) {
 	plain.write(make([]byte, 64))
 	plain.expectClosed()
 	waitFor(t, "handshake failure", func() bool { return len(ev.of(EventHandshakeFailed)) == 1 })
+	// The failure is keyed by the connection the server numbered, and
+	// carries the address and no TLS state.
+	if hf := ev.of(EventHandshakeFailed)[0]; hf.Peer.Conn == 0 || hf.Peer.Remote == nil || hf.Peer.TLS != nil || hf.Err == nil {
+		t.Errorf("handshake failure %+v", hf)
+	}
 	c, err := tls.Dial("tcp4", s.Addr().String(), &tls.Config{RootCAs: pool, ServerName: "127.0.0.1"})
 	if err != nil {
 		t.Fatal(err)

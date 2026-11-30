@@ -281,6 +281,43 @@ func TestListenDefaultPort(t *testing.T) {
 	}
 }
 
+// TestTLSNoUDP: with TLS the server serves no plain encapsulation over
+// UDP on the TLS port (its UDP side is EtherNet/IP over DTLS).
+func TestTLSNoUDP(t *testing.T) {
+	s, err := New(WithIOAddress("127.0.0.1:0"), WithTLS(&tls.Config{Certificates: []tls.Certificate{selfSigned(t)}, MinVersion: tls.VersionTLS12}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Listen("127.0.0.1:0"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.Serve() }()
+	defer func() {
+		_ = s.Close()
+		if err := <-done; !errors.Is(err, ethernetip.ErrClosed) {
+			t.Errorf("Serve: %v", err)
+		}
+	}()
+	if a := s.UDPAddr(); a != nil {
+		t.Fatalf("UDP socket %v with TLS", a)
+	}
+	// A ListIdentity datagram to the TLS port is not answered.
+	u, err := net.DialUDP("udp4", nil, net.UDPAddrFromAddrPort(s.Addr().(*net.TCPAddr).AddrPort()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = u.Close() }()
+	req, _ := encap.Packet{Header: encap.Header{Command: encap.CommandListIdentity}}.Encode()
+	if _, err := u.Write(req); err != nil {
+		t.Fatal(err)
+	}
+	_ = u.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+	if n, err := u.Read(make([]byte, 600)); err == nil {
+		t.Fatalf("answered %d octets over UDP on the TLS port", n)
+	}
+}
+
 // flakyListener fails Accept with a timeout a few times, then with a
 // permanent error once closed.
 type flakyListener struct {

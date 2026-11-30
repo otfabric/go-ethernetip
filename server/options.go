@@ -113,7 +113,11 @@ func WithMetrics(m ethernetip.Metrics) Option {
 
 // WithTLS serves EtherNet/IP over TLS, the CIP Security transport of
 // explicit messages (port 2221). The configuration is used as given;
-// require client certificates with ClientAuth.
+// require client certificates with ClientAuth, and the peer's verified
+// certificate is in Peer.TLS ([Peer.Verified]). Listen opens no UDP socket
+// on the TLS port (its UDP side is EtherNet/IP over DTLS, not
+// implemented); Class 0/1 I/O stays on the I/O endpoint, unprotected. A
+// handshake that has not ended after 10 seconds fails.
 func WithTLS(cfg *tls.Config) Option {
 	return func(o *options) error {
 		if cfg == nil {

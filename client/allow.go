@@ -203,14 +203,28 @@ const (
 	// next, except for UnRegisterSession, which Close leaves out and
 	// reports after the session ended.
 	EventRefused SecurityEventKind = iota + 1
+	// EventHandshakeFailed: the TLS handshake of a connection the client
+	// dialed (WithTLS) failed, and the connection was closed before
+	// anything else was sent on it. Err is the handshake's error: it
+	// matches *tls.CertificateVerificationError when the client did not
+	// verify the target's certificate, tls.AlertError when the target
+	// refused the handshake, and the context's error when it timed out or
+	// was canceled. It is reported for Connect, Dial and every
+	// reconnection, before the caller gets an error that matches
+	// ErrConnectFailed and wraps the same error; Session and ConnID are 0.
+	EventHandshakeFailed
 )
 
-// String returns "refused".
+// String returns the kind's name: "refused" or "handshake-failed".
 func (k SecurityEventKind) String() string {
-	if k == EventRefused {
+	switch k {
+	case EventRefused:
 		return "refused"
+	case EventHandshakeFailed:
+		return "handshake-failed"
+	default:
+		return fmt.Sprintf("SecurityEventKind(%d)", uint8(k))
 	}
-	return fmt.Sprintf("SecurityEventKind(%d)", uint8(k))
 }
 
 // SecurityEvent is a security-relevant fact of a client.
@@ -228,7 +242,8 @@ type SecurityEvent struct {
 	// SendUnitData would have been sent on ([ethernetip.ConnectionInfo]);
 	// 0 otherwise.
 	ConnID uint32
-	// Err is the reason: for EventRefused, a *RefusedError.
+	// Err is the reason: for EventRefused, a *RefusedError; for
+	// EventHandshakeFailed, the handshake's error.
 	Err error
 }
 
@@ -248,12 +263,17 @@ func WithSecurityEvents(f func(SecurityEvent)) Option {
 	}
 }
 
-// refuse reports e to WithSecurityEvents and returns it.
-func (c *Client) refuse(e *RefusedError, session, connID uint32) error {
+// observe reports ev to WithSecurityEvents.
+func (c *Client) observe(ev SecurityEvent) {
 	if f := c.opts.events; f != nil {
-		ev := SecurityEvent{Kind: EventRefused, Target: c.addr, Session: session, ConnID: connID, Err: e}
+		ev.Target = c.addr
 		c.call("SecurityEvents", func() { f(ev) })
 	}
+}
+
+// refuse reports e to WithSecurityEvents and returns it.
+func (c *Client) refuse(e *RefusedError, session, connID uint32) error {
+	c.observe(SecurityEvent{Kind: EventRefused, Session: session, ConnID: connID, Err: e})
 	return e
 }
 

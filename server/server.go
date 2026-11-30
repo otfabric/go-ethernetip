@@ -158,10 +158,11 @@ func (s *Server) Identity() cip.Identity { return s.identity.get() }
 func (s *Server) SetIdentityStatus(st cip.IdentityStatus) { s.identity.setStatus(st) }
 
 // ListenAndServe listens on addr for TCP sessions, on the same host and
-// port over UDP for ListIdentity and ListServices (44818 by default), and on the I/O address
-// (WithIOAddress, default UDP port 2222 of the same host), and serves
-// until Close. addr defaults to port 44818 (2221 with WithTLS) when it has
-// no port. It returns ethernetip.ErrClosed after Close.
+// port over UDP for ListIdentity and ListServices (44818 by default; not
+// with WithTLS), and on the I/O address (WithIOAddress, default UDP port
+// 2222 of the same host), and serves until Close. addr defaults to port
+// 44818 (2221 with WithTLS) when it has no port. It returns
+// ethernetip.ErrClosed after Close.
 func (s *Server) ListenAndServe(addr string) error {
 	if err := s.Listen(addr); err != nil {
 		return err
@@ -172,7 +173,11 @@ func (s *Server) ListenAndServe(addr string) error {
 // Listen opens the server's sockets without serving them yet: the TCP
 // listener on addr, a UDP socket on the same host and port (no error when
 // it is taken, as by another server on the same host; ListIdentity is then
-// served over TCP only), and the I/O endpoint.
+// served over TCP only), and the I/O endpoint. With WithTLS there is no
+// UDP socket: the UDP side of the TLS port is EtherNet/IP over DTLS, which
+// the library does not implement, and ListIdentity is served over the TLS
+// connection only (UseListeners takes a UDP socket of the application's,
+// such as one on port 44818).
 func (s *Server) Listen(addr string) error {
 	if _, _, err := net.SplitHostPort(addr); err != nil {
 		port := encap.TCPPort
@@ -195,7 +200,12 @@ func (s *Server) Listen(addr string) error {
 	// and ListIdentity over UDP would be off for no visible reason.
 	_, tcpPort, _ := net.SplitHostPort(l.Addr().String())
 	var udp *net.UDPConn
-	if ua, err := net.ResolveUDPAddr("udp4", net.JoinHostPort(host, tcpPort)); err == nil {
+	// With TLS the port is EtherNet/IP over TLS, and its UDP side is
+	// EtherNet/IP over DTLS (IANA, ethernet-ip-s): no plain encapsulation
+	// is served there.
+	if s.opts.tls != nil {
+		s.log.Debug("TLS: ListIdentity over UDP not served on the TLS port")
+	} else if ua, err := net.ResolveUDPAddr("udp4", net.JoinHostPort(host, tcpPort)); err == nil {
 		if udp, err = net.ListenUDP("udp4", ua); err != nil {
 			s.log.Warn("UDP explicit port not available: ListIdentity over UDP disabled", "error", err)
 			udp = nil
