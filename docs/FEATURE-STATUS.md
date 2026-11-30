@@ -22,11 +22,13 @@ Status words, as in INTEROPERABILITY.md:
 | Area | Status | Notes |
 |---|---|---|
 | Encapsulation: sessions, ListIdentity, ListServices, SendRRData, SendUnitData, common packet format | Interop verified | NOP, ListInterfaces, status codes and the inactivity timeout: implemented |
-| EtherNet/IP over TLS (TCP 2221) | Implemented | TLS against OpenSSL in both roles and the stream decoded by Wireshark; no EtherNet/IP peer that implements it; no DTLS and no CIP Security objects |
+| EtherNet/IP over TLS (TCP 2221): TLS support | Implemented | explicit messaging only; TLS against OpenSSL in both roles and the stream decoded by Wireshark; no EtherNet/IP peer that implements it. Enabling it does not turn off 44818 or cleartext I/O on 2222 ([SECURITY.md](../SECURITY.md#tls-support-is-not-cip-security)) |
+| Secure-only operation, mixed operation | Application's choice | no switch: secure-only is a TLS-only server that refuses Class 0/1 Forward_Opens and a client restricted to the Message Router path; mixed is two servers, one with TLS ([SECURITY.md](../SECURITY.md#secure-only-operation)); pinned by `TestTLSDeploymentModes` |
+| CIP Security profile: DTLS (UDP 2221), CIP Security objects (0x5D, 0x5E, 0x5F), profile restrictions on versions, cipher suites and authentication | Not implemented | ODVA Volume 8 not available; no conformance claim |
 | CIP data types, EPATH, Message Router, Multiple Service Packet | Interop verified | |
 | Server objects: Identity, Message Router, Assembly, Connection Manager | Interop verified | |
 | Server objects: Port, TCP/IP Interface, Ethernet Link, user objects | Implemented | |
-| Server objects: Parameter, File, QoS, DLR, CIP Security | Not implemented | |
+| Server objects: Parameter, File, QoS, DLR, CIP Security objects | Not implemented | |
 | Class 3 connected messaging | Interop verified | |
 | Class 1 cyclic I/O, exclusive owner, input only, listen only, T->O multicast | Interop verified | |
 | Class 0 I/O, run/idle, timeouts and recovery, electronic key check, Sockaddr Info | Implemented | |

@@ -556,7 +556,7 @@ WithSlot sets the backplane slot the server answers as: Unconnected\_Send routes
 func WithTLS(cfg *tls.Config) Option
 ```
 
-WithTLS serves EtherNet/IP over TLS, the CIP Security transport of explicit messages (port 2221). The configuration is used as given; require client certificates with ClientAuth, and the peer's verified certificate is in Peer.TLS ([Peer.Verified](#func-peer-verified)). Listen opens no UDP socket on the TLS port (its UDP side is EtherNet/IP over DTLS, not implemented); Class 0/1 I/O stays on the I/O endpoint, unprotected. A handshake that has not ended after 10 seconds fails.
+WithTLS serves explicit messages over TLS: EtherNet/IP over TLS, the encapsulation protocol inside a TLS stream (port 2221). This is TLS support, not CIP Security, and it turns nothing else off: Listen still opens the I/O endpoint, the Class 0/1 connections a Forward\_Open over TLS opens run on it unprotected (refuse them with [WithAuthorizer](#func-withauthorizer) for secure-only operation), and another server of the application's may serve plain EtherNet/IP. The configuration is used as given; require client certificates with ClientAuth, and the peer's verified certificate is in Peer.TLS ([Peer.Verified](#func-peer-verified)). Listen opens no UDP socket on the TLS port (its UDP side is EtherNet/IP over DTLS, not implemented). A handshake that has not ended after 10 seconds fails.
 
 ### type Ownership
 

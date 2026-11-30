@@ -627,7 +627,7 @@ WithStateHandler sets a function called when the session's state changes, with t
 func WithTLS(cfg *tls.Config) Option
 ```
 
-WithTLS runs the session over TLS: EtherNet/IP over TLS as CIP Security defines the transport (port 2221 by default). The certificate is verified against ServerName or, when it is empty, the host dialed (as tls.Dial does), with RootCAs or the system's roots.
+WithTLS runs the session over TLS: EtherNet/IP over TLS, the encapsulation protocol inside a TLS stream (port 2221 by default). This is TLS support, not CIP Security: the I/O connections of a scanner on this client still run on UDP in the clear, and the configuration is not checked against CIP Security's versions or cipher suites. The certificate is verified against ServerName or, when it is empty, the host dialed (as tls.Dial does), with RootCAs or the system's roots.
 
 #### func WithTimeout
 

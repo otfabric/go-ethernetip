@@ -12,9 +12,11 @@ No work in progress: every branch is merged.
 - ODVA specifications are not available to this project (sold by
   subscription); codes come from public implementations, recorded per entry
   in `cip/catalog.json` and CATALOG.md.
-- CIP Security: EtherNet/IP over TLS (TCP 2221) implemented with
-  `crypto/tls`; DTLS (UDP 2221) and the security objects (0x5D, 0x5E, 0x5F)
-  are not (no DTLS in the standard library, no reference peer).
+- CIP Security is not supported: EtherNet/IP over TLS (TCP 2221) is
+  implemented with `crypto/tls` (TLS support only); DTLS (UDP 2221), the
+  security objects (0x5D, 0x5E, 0x5F) and the CIP Security profile are not
+  (no DTLS in the standard library, Volume 8 not available, no reference
+  peer). Secure-only and mixed operation: SECURITY.md.
 - Server tolerance: accepts 8/16/32-bit logical segments (and pycomm3's
   format-3 32-bit), any source port for O->T datagrams, replies to
   SendUnitData with the T->O ID.
