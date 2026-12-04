@@ -23,18 +23,20 @@ type Dialer interface {
 }
 
 type options struct {
-	logger      ethernetip.Logger
-	metrics     ethernetip.Metrics
-	dialer      Dialer
-	tls         *tls.Config
-	timeout     time.Duration
-	route       cip.Path
-	maxPending  int
-	maxPacket   int
-	reconnect   bool
-	vendorID    uint16
-	origSerial  uint32
-	stateChange func(ethernetip.State, error)
+	logger  ethernetip.Logger
+	metrics ethernetip.Metrics
+	dialer  Dialer
+	tls     *tls.Config
+	timeout time.Duration
+	// closeTimeout bounds Close (WithCloseTimeout).
+	closeTimeout time.Duration
+	route        cip.Path
+	maxPending   int
+	maxPacket    int
+	reconnect    bool
+	vendorID     uint16
+	origSerial   uint32
+	stateChange  func(ethernetip.State, error)
 	// allowed, when set, are the services the client may send
 	// (WithAllowedServices); allowedCmds the encapsulation commands
 	// (WithAllowedCommands); allowedConns the application paths of the
@@ -48,11 +50,12 @@ type options struct {
 
 func defaultOptions() options {
 	return options{
-		dialer:     &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second},
-		timeout:    5 * time.Second,
-		maxPending: 1,
-		maxPacket:  65535,
-		vendorID:   DefaultVendorID,
+		dialer:       &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second},
+		timeout:      5 * time.Second,
+		closeTimeout: DefaultCloseTimeout,
+		maxPending:   1,
+		maxPacket:    65535,
+		vendorID:     DefaultVendorID,
 	}
 }
 
@@ -61,6 +64,24 @@ func defaultOptions() options {
 // ID is assigned to this library: 0xFFFF marks the originator as
 // unregistered. Products should use their own vendor ID.
 const DefaultVendorID uint16 = 0xFFFF
+
+// DefaultCloseTimeout is how long Close waits for the application code the
+// client's goroutines run without WithCloseTimeout.
+const DefaultCloseTimeout = 5 * time.Second
+
+// WithCloseTimeout sets how long Client.Close waits for the application
+// code the client's goroutines run (the state handler, metrics hooks,
+// security events, the logger) before it abandons it: see
+// Client.Shutdown. d must be positive; the default is DefaultCloseTimeout.
+func WithCloseTimeout(d time.Duration) Option {
+	return func(o *options) error {
+		if d <= 0 {
+			return invalidOption("close timeout %v", d)
+		}
+		o.closeTimeout = d
+		return nil
+	}
+}
 
 func invalidOption(format string, a ...any) error {
 	return fmt.Errorf("%w: %s", ethernetip.ErrInvalidOption, fmt.Sprintf(format, a...))
@@ -209,9 +230,12 @@ func WithOriginator(vendorID uint16, serial uint32) Option {
 }
 
 // WithStateHandler sets a function called when the session's state
-// changes, with the error that caused a disconnection. It is called from
-// the client's goroutines, one state change at a time and in the order the
-// changes happened, with no lock of the client held; it must not block.
+// changes, with the error that caused a disconnection. It is called one
+// state change at a time and in the order the changes happened, with no
+// lock of the client held: on the goroutine that connects, or that saw a
+// request fail with the loss of the session, and otherwise on a goroutine
+// of the client's, never on the session's reader. Close and Shutdown wait
+// for the latter within their bound (see Client.Shutdown).
 // It may call the client: Connect returns at once when connected, and a
 // request sent from it at StateConnected is answered, as the session's
 // reader already runs. When it does not return normally, the failure is

@@ -26,6 +26,10 @@ type DropStats struct {
 	// ReportsCoalesced counts the drops not reported on their own because
 	// one report covered them with others of the same reason.
 	ReportsCoalesced uint64
+	// ReportsDropped counts the packets read that were not reported to
+	// Metrics.OnPacketReceived: because 1024 waited for the hook, or
+	// because the client closed first.
+	ReportsDropped uint64
 }
 
 // Reasons of a dropped packet, in the order of the counters of dropReports.
@@ -123,6 +127,7 @@ func (r *dropReports) stats() DropStats {
 		UnknownConnection: r.total[dropUnknownConnection],
 		Unmatched:         r.total[dropUnmatched],
 		ReportsCoalesced:  r.coalesced,
+		ReportsDropped:    r.c.packets.droppedReports(),
 	}
 }
 
