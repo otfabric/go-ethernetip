@@ -133,3 +133,57 @@ func TestTimeoutReportsOverflow(t *testing.T) {
 	}
 	testenv.NoGoroutine(t, "server.")
 }
+
+// TestOrphanReportsBounded (C1, C5): when the owner of a multicast
+// production times out, its listen-only connections end with it; their
+// reports go to the report lane too, so that owners timing out one after
+// another hold one goroutine in a consumer that does not return.
+func TestOrphanReportsBounded(t *testing.T) {
+	k := &stalledClosed{release: make(chan struct{})}
+	s := startIOServer(t, WithMaxConnections(2), WithSecurityEvents(k.observe), WithCloseTimeout(50*time.Millisecond))
+	p := dialPeer(t, s)
+	p.register()
+	sock := newIOSocket(t)
+	const n = 10
+	timeoutAgain(t, s, n, func(int) {
+		owner := fwdOpen(1, cip.TriggerCyclic, ioPath(0, asmOut, asmIn))
+		owner.OTParams.Size, owner.TOParams.Type = asmSize+2+4, cip.ConnectionMulticast
+		owner.OTRPI, owner.TORPI, owner.TimeoutMultiplier = 2000, 2000, 0 // 8 ms
+		reply, _ := p.mustOpen(owner, sock.sockaddrTO())
+		lo := fwdOpen(1, cip.TriggerCyclic, ioPath(0, asmListenOnly, asmIn))
+		lo.OTParams.Size, lo.TOParams.Type = 2, cip.ConnectionMulticast
+		lo.OTRPI, lo.TORPI = 2000, 2000
+		lo.TimeoutMultiplier = 7 // the listener outlives its owner
+		p.mustOpen(lo)
+		sock.sendIO(s, reply.OTConnID, 1, implicit.AppendPayload(nil, 1, implicit.FormatHeader32,
+			implicit.Payload{SeqCount: 1, Header: implicit.RunBit, Data: make([]byte, asmSize)}))
+	})
+	waitFor(t, "the first report", func() bool { return k.all.Load() >= 1 })
+	if m := k.most.Load(); m != 1 {
+		t.Fatalf("%d reports of ended connections in the consumer at once, want 1", m)
+	}
+	close(k.release)
+	waitFor(t, "every report", func() bool { return k.all.Load() == 2*n })
+}
+
+// stalledClosed is stalledReports for every EventCIPConnectionClosed.
+type stalledClosed struct {
+	release        chan struct{}
+	now, most, all atomic.Int32
+}
+
+func (k *stalledClosed) observe(e SecurityEvent) {
+	if e.Kind != EventCIPConnectionClosed {
+		return
+	}
+	n := k.now.Add(1)
+	for {
+		m := k.most.Load()
+		if n <= m || k.most.CompareAndSwap(m, n) {
+			break
+		}
+	}
+	k.all.Add(1)
+	<-k.release
+	k.now.Add(-1)
+}
