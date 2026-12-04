@@ -260,7 +260,7 @@ func (cm *connectionManager) openIO(ctx context.Context, ex *exchange, r *Reques
 				out.writeIO(data, run)
 			}
 		},
-		OnTimeout: func() { cm.remove(c, ethernetip.ErrTimeout) },
+		OnTimeout: func() { cm.removeLater(c, ethernetip.ErrTimeout) },
 	}
 	if !multicast {
 		cfgIO.ProducedID = toID

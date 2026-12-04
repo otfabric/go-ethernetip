@@ -49,10 +49,6 @@ type connectionManager struct {
 	counters    [numCounters]uint16
 	nextGroup   uint32
 	closed      bool // closeAll ran: no connection is added
-	// timeouts counts the Class 3 inactivity timers reporting a timeout:
-	// none starts once closeAll ran, and Server.Close does not wait for
-	// one in progress, which is counted here until it returns.
-	timeouts atomic.Int32
 	// replaced is set once the application set its own handler of a
 	// service the Connection Manager decides itself (HandleService).
 	replaced [3]atomic.Bool
@@ -226,14 +222,34 @@ func (cm *connectionManager) removeAll(cs []conn, err error) {
 	}
 }
 
-// remove closes c and removes it from the registry, once.
+// remove closes c and removes it from the registry, once, and reports it
+// on the calling goroutine.
 func (cm *connectionManager) remove(c conn, err error) {
+	if r, ok := cm.detach(c, err); ok {
+		cm.reportClosed(r)
+	}
+}
+
+// removeLater is remove for the server's own goroutines that detect a
+// timeout (a Class 3 inactivity timer, an I/O connection's watchdog): the
+// report goes to the report lane, so that no application code runs on
+// them and a consumer that blocks holds one goroutine of the lane, not one
+// per connection that ends.
+func (cm *connectionManager) removeLater(c conn, err error) {
+	if r, ok := cm.detach(c, err); ok {
+		cm.s.reports.push(r)
+	}
+}
+
+// detach closes c and removes it from the registry, once; it returns the
+// report to make, and false when c was not registered.
+func (cm *connectionManager) detach(c conn, err error) (closedReport, bool) {
 	info := c.connInfo()
 	triad := cip.Triad{Serial: info.Serial, VendorID: info.VendorID, OriginatorSerial: info.OriginatorSerial}
 	cm.mu.Lock()
 	if cm.conns[triad] != c {
 		cm.mu.Unlock()
-		return
+		return closedReport{}, false
 	}
 	delete(cm.conns, triad)
 	if ec, ok := c.(*explicitConn); ok {
@@ -245,14 +261,21 @@ func (cm *connectionManager) remove(c conn, err error) {
 	if errors.Is(err, ethernetip.ErrTimeout) {
 		cm.count(cntTimeouts)
 	}
-	cm.s.log.Info("connection closed", "ot", info.OTConnID, "to", info.TOConnID, "class", info.Class, "error", err)
-	cm.s.observe(SecurityEvent{Kind: EventCIPConnectionClosed, Peer: c.opener(), Connection: info, Err: err})
+	var remote net.Addr
+	if a := c.originator(); a.IsValid() {
+		remote = &net.IPAddr{IP: a.AsSlice()}
+	}
+	return closedReport{peer: c.opener(), remote: remote, info: info, err: err}, true
+}
+
+// reportClosed reports the connection that ended: log, security event,
+// ServerMetrics.OnConnectionClosed.
+func (cm *connectionManager) reportClosed(r closedReport) {
+	info := r.info
+	cm.s.log.Info("connection closed", "ot", info.OTConnID, "to", info.TOConnID, "class", info.Class, "error", r.err)
+	cm.s.observe(SecurityEvent{Kind: EventCIPConnectionClosed, Peer: r.peer, Connection: info, Err: r.err})
 	if m := cm.s.sm; m != nil {
-		var remote net.Addr
-		if a := c.originator(); a.IsValid() {
-			remote = &net.IPAddr{IP: a.AsSlice()}
-		}
-		cm.s.call("ServerMetrics.OnConnectionClosed", func() { m.OnConnectionClosed(remote, info, err) })
+		cm.s.call("ServerMetrics.OnConnectionClosed", func() { m.OnConnectionClosed(r.remote, info, r.err) })
 	}
 }
 
@@ -673,19 +696,16 @@ func (cm *connectionManager) openExplicit(ctx context.Context, ex *exchange, r *
 }
 
 // timedOut removes ec, whose inactivity timer fired, unless the server is
-// closing: closeAll then removes it, and no timeout is reported after
-// Server.Close returned. A report in progress when the server closes is
-// not waited for; it is counted (cm.timeouts) until it returns.
+// closing: closeAll then removes it. The timer's goroutine runs no
+// application code: the timeout is reported by the report lane.
 func (cm *connectionManager) timedOut(ec *explicitConn) {
 	cm.mu.Lock()
-	if cm.closed {
-		cm.mu.Unlock()
+	closed := cm.closed
+	cm.mu.Unlock()
+	if closed {
 		return
 	}
-	cm.timeouts.Add(1)
-	cm.mu.Unlock()
-	defer cm.timeouts.Add(-1)
-	cm.remove(ec, ethernetip.ErrTimeout)
+	cm.removeLater(ec, ethernetip.ErrTimeout)
 }
 
 func (cm *connectionManager) opened(p Peer, info ethernetip.ConnectionInfo) {
