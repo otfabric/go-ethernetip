@@ -61,6 +61,9 @@ type Endpoint struct {
 	// drops reports dropped datagrams to IOMetrics.OnIODropped off the
 	// receiving goroutine; nil without IOMetrics.
 	drops *dropReports
+	// io reports the datagrams sent and received to IOMetrics.OnIOSent and
+	// OnIOReceived off the cyclic goroutines; nil without IOMetrics.
+	io *ioReports
 }
 
 // The reasons OnIODropped reports for an I/O datagram it drops.
@@ -91,6 +94,11 @@ type EndpointStats struct {
 	// connections, that IOMetrics.OnIODropped was not called for on their
 	// own: one call reported them with others of the same reason.
 	DropReportsCoalesced uint64
+	// IOReportsDropped are datagrams sent or received that
+	// IOMetrics.OnIOSent or OnIOReceived was not called for, because 1024
+	// waited for the calls before them, or because the endpoint closed
+	// first. The connections' counters (Connection.Stats) count them.
+	IOReportsDropped uint64
 }
 
 // Stats returns the endpoint's counters. Reading them costs a few atomic
@@ -100,6 +108,9 @@ func (e *Endpoint) Stats() EndpointStats {
 	st := EndpointStats{Malformed: e.malformed.Load(), UnknownConnection: e.unknown.Load()}
 	if e.drops != nil {
 		st.DropReportsCoalesced = e.drops.coalescedDrops()
+	}
+	if e.io != nil {
+		st.IOReportsDropped = e.io.droppedReports()
 	}
 	return st
 }
@@ -170,6 +181,7 @@ func NewEndpoint(c *net.UDPConn, opts ...EndpointOption) *Endpoint {
 	}
 	if e.metrics != nil {
 		e.drops = newDropReports(e)
+		e.io = newIOReports(e)
 	}
 	// An endpoint bound to one address sends and joins multicast on that
 	// address's interface rather than the one of the default route.
@@ -215,8 +227,8 @@ func (e *Endpoint) Close() error {
 // sent), and no application code starts on them once Shutdown returned.
 // It then returns an error that matches ethernetip.ErrClosed and ctx's
 // error, with the number abandoned; otherwise the error of closing the
-// socket. An OnIODropped call in progress is not waited for (see
-// IOMetrics). Shutdown and Close are idempotent.
+// socket. An IOMetrics call in progress is not waited for (see
+// ethernetip.IOMetrics). Shutdown and Close are idempotent.
 func (e *Endpoint) Shutdown(ctx context.Context) error {
 	n, err := e.shutdown(ctx)
 	if n > 0 {
@@ -258,6 +270,7 @@ func (e *Endpoint) shutdown(ctx context.Context) (uint64, error) {
 		// After the receiving goroutine: nothing is dropped any more. An
 		// OnIODropped call in progress is not waited for.
 		e.drops.lane.Close()
+		e.io.close()
 	}
 	return n, err
 }

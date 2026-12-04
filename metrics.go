@@ -28,9 +28,8 @@ import (
 //
 // A plain send on a buffered channel is not enough: once the channel is
 // full it blocks, and so does the library's goroutine that called the
-// method, with the traffic it serves (for [IOMetrics], the cyclic I/O of
-// every connection of the endpoint). Where a method is called off the
-// protocol path, its documentation says so.
+// method, with the traffic it serves. Where a method is called off the
+// protocol path ([IOMetrics]), its documentation says so.
 //
 // Embed [NopMetrics] to implement only the callbacks you need and to stay
 // compatible when methods are added.
@@ -125,17 +124,27 @@ type ServerMetrics interface {
 // IOMetrics is an optional extension of [Metrics] for implicit (Class 0/1)
 // traffic, for a scanner or a server.
 //
-// OnIOSent and OnIOReceived are called on the I/O endpoint's cyclic
-// goroutines: one that blocks delays the I/O of every connection of the
-// endpoint, and their timeouts (see [Metrics] for a pattern that does not
-// block). OnIODropped is not: a dropped datagram is counted and reported
-// off those goroutines.
+// No method is called on the I/O endpoint's cyclic goroutines (the one
+// that receives the datagrams of every connection of the endpoint, and
+// each connection's production goroutine, which a multicast production
+// shares among its listeners): a method that blocks delays only the
+// calls of IOMetrics after it, never the I/O of a connection or its
+// timeout.
 type IOMetrics interface {
-	// OnIOSent is called after an I/O datagram was sent.
+	// OnIOSent is called after an I/O datagram was sent. The cyclic
+	// goroutines put each datagram sent or received in a queue of the
+	// endpoint's, without blocking or allocating; a goroutine of the
+	// endpoint's own calls OnIOSent and OnIOReceived, one call at a time,
+	// one call per datagram, in the order the datagrams were put. At most
+	// 1024 datagrams wait for their call: those beyond are not reported,
+	// and are counted (implicit.EndpointStats.IOReportsDropped), as are
+	// those still waiting when the endpoint closes. The connections'
+	// counters (implicit.Connection.Stats) count every datagram. Close
+	// does not wait for a call in progress.
 	OnIOSent(connID uint32, size int)
 
 	// OnIOReceived is called for every I/O datagram accepted for a
-	// connection.
+	// connection, off the cyclic goroutines as OnIOSent is.
 	OnIOReceived(connID uint32, size int)
 
 	// OnIODropped reports I/O datagrams that were dropped (the reasons of

@@ -124,9 +124,9 @@ func TestIOMetricsExit(t *testing.T) {
 	p.send(0x99, 1, []byte{1, 0, 7})
 	p.send(0x54, 1, []byte{1, 0, 7})
 	p.send(0x54, 2, []byte{2, 0, 9})
-	// The first datagram's OnData is not called: OnIOReceived ended the
-	// goroutine before it.
-	for _, want := range []byte{9} {
+	// OnIOReceived runs off the receiving goroutine: the goroutine it ends
+	// is not the one that calls OnData, which is called for both.
+	for _, want := range []byte{7, 9} {
 		select {
 		case b := <-got:
 			if b != want {

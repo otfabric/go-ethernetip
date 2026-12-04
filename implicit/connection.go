@@ -239,7 +239,7 @@ func (c *Connection) unconsume() {
 // out, it waits likewise for an OnTimeout call in progress, unless it is
 // called from it. The wait is bounded by the endpoint's WithCloseTimeout
 // (5 s by default): past it Close still waits for the library's own work,
-// but no longer for Produce, OnIOSent or OnTimeout, which are counted
+// but no longer for Produce or OnTimeout, which are counted
 // (Endpoint.Abandoned); what Produce returns then is not sent, and no
 // application code starts on the connection's goroutine.
 func (c *Connection) Close() {
@@ -452,8 +452,8 @@ func (c *Connection) produce() {
 	c.stats.Sent++
 	c.stats.LastSent = time.Now()
 	c.mu.Unlock()
-	if m := c.e.metrics; m != nil {
-		c.app("IOMetrics.OnIOSent", func() { m.OnIOSent(c.cfg.ProducedID, len(b)) })
+	if r := c.e.io; r != nil {
+		r.add(c.cfg.ProducedID, len(b), true)
 	}
 }
 
@@ -499,8 +499,8 @@ func (c *Connection) consume(from netip.AddrPort, m Message) {
 	case c.kick <- struct{}{}:
 	default:
 	}
-	if mt := c.e.metrics; mt != nil {
-		c.e.app("IOMetrics.OnIOReceived", func() { mt.OnIOReceived(m.ConnID, len(m.Payload)) })
+	if r := c.e.io; r != nil {
+		r.add(m.ConnID, len(m.Payload), false)
 	}
 	if f := c.cfg.OnData; fresh && f != nil {
 		run := p.Run(c.cfg.ConsumeFormat)
