@@ -156,7 +156,7 @@ docs/upgrading.md).
   the two "waits for" tests, `TestCloseWaitsForHandler` and
   `TestCloseWaitsForCallback`, are C11 tests within the bound
   (`WithCloseTimeout`), and nothing is abandoned there.
-- internal/workers: the accounting of goroutines and application code
+- **internal/workers**: the accounting of goroutines and application code
   (100 % coverage).
 - **client**: `TestConnectWaitersBounded` (C1, C3: a `Dialer` that ignores
   its context holds only its own attempt), `TestConnectWaiterGetsFailure`,
@@ -166,15 +166,14 @@ docs/upgrading.md).
   (C4) and `TestCloseAbandonsDropReport` (C11); `TestConnDroppedReplies`,
   `TestDecodeErrorHookExits` and `TestMetricsDoNotReturnNormally` wait for
   the report off the reader.
-
-- internal/logx: `TestLoggerPanics` (C10: every entry path, the
+- **internal/logx**: `TestLoggerPanics` (C10: every entry path, the
   structured, formatted and context-aware ones and `DebugEnabled`).
-- server: `TestLoggerPanicsServer` (C10: with a logger that panics, the
+- **server**: `TestLoggerPanicsServer` (C10: with a logger that panics, the
   server answers, survives a handler that panics, and closes),
   `TestListenerCallsServer` (C2); `TestClass3LateReply` and
   `TestClass3OpenAfterDisconnect` (C7), `TestClass3TimeoutReportAtClose`
   (C11). The first four fail on v0.13.0.
-- implicit: `TestCloseWaitsForOnTimeout` (C11; fails on v0.13.0),
+- **implicit**: `TestCloseWaitsForOnTimeout` (C11; fails on v0.13.0),
   `TestOnTimeoutCallsClose` (C4).
 
 ### Documentation
@@ -187,7 +186,6 @@ docs/upgrading.md).
 - `Metrics.OnPacketReceived` says that it runs on the client's session
   reader and shows a hook that does not block; `Metrics.OnDecodeError`
   says when it is called off the reader. TESTING.md rows L10 to L12.
-
 - `ethernetip.Logger`, `server.UseListeners`, OBSERVABILITY.md and
   `implicit.Connection.Close`, `server.Server.Close`; TESTING.md (rows L7,
   L9 and L10, failure semantics).
