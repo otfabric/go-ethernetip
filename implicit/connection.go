@@ -195,6 +195,20 @@ func (c *Connection) unregister() {
 	c.e.mu.Lock()
 	defer c.e.mu.Unlock()
 	delete(c.e.all, c)
+	c.unconsume()
+}
+
+// leaveEndpoint removes c from the connections Endpoint.Close closes and
+// waits for.
+func (c *Connection) leaveEndpoint() {
+	c.e.mu.Lock()
+	defer c.e.mu.Unlock()
+	delete(c.e.all, c)
+}
+
+// unconsume removes c from the consumers of its connection ID; c.e.mu is
+// held.
+func (c *Connection) unconsume() {
 	if c.cfg.ConsumedID == 0 {
 		return
 	}
@@ -216,7 +230,9 @@ func (c *Connection) unregister() {
 // no longer accepted. OnTimeout is not called. Close is idempotent. It
 // waits for the connection's goroutine, a Produce call in progress
 // included, unless it is called on that goroutine (from Produce): the
-// goroutine then ends when Produce returns.
+// goroutine then ends when Produce returns. On a connection that timed
+// out, it waits likewise for an OnTimeout call in progress, unless it is
+// called from it.
 func (c *Connection) Close() { c.close(goid.ID()) }
 
 // close is Close called on the goroutine whose identifier is caller.
@@ -224,7 +240,12 @@ func (c *Connection) close(caller uint64) {
 	onRun := caller != 0 && caller == c.runID.Load()
 	c.mu.Lock()
 	if c.closed {
+		timedOut := c.timedOut
 		c.mu.Unlock()
+		if timedOut && !onRun {
+			// OnTimeout may be in progress on the connection's goroutine.
+			c.wg.Wait()
+		}
 		return
 	}
 	c.closed, c.closedOnRun = true, onRun
@@ -341,7 +362,12 @@ func (c *Connection) timeout() {
 	}
 	c.closed, c.timedOut = true, true
 	c.mu.Unlock()
-	c.unregister()
+	// No datagram is consumed any more, but the connection stays among
+	// those Endpoint.Close waits for until OnTimeout returned.
+	c.e.mu.Lock()
+	c.unconsume()
+	c.e.mu.Unlock()
+	defer c.leaveEndpoint()
 	close(c.done)
 	if c.cfg.Group.IsValid() {
 		c.e.leave(c.member)

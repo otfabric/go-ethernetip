@@ -198,7 +198,7 @@ Connection is one open I/O connection on an [Endpoint](#type-endpoint).
 func (c *Connection) Close()
 ```
 
-Close stops the connection: production ends and consumed datagrams are no longer accepted. OnTimeout is not called. Close is idempotent. It waits for the connection's goroutine, a Produce call in progress included, unless it is called on that goroutine (from Produce): the goroutine then ends when Produce returns.
+Close stops the connection: production ends and consumed datagrams are no longer accepted. OnTimeout is not called. Close is idempotent. It waits for the connection's goroutine, a Produce call in progress included, unless it is called on that goroutine (from Produce): the goroutine then ends when Produce returns. On a connection that timed out, it waits likewise for an OnTimeout call in progress, unless it is called from it.
 
 #### func (Connection) Done
 

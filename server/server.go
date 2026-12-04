@@ -357,9 +357,11 @@ func (s *Server) IOAddr() netip.AddrPort {
 // handlers in progress included, except the session goroutine it is
 // called on: a handler may call Close, which then returns while the
 // handler's session goroutine ends when the handler returns. It does not
-// wait for the Authorizer's decisions on UDP discovery requests nor for
-// the security events of the UDP socket in progress: they are counted
-// until they return, and what they decide is not answered. Close is
+// wait for the Authorizer's decisions on UDP discovery requests, for the
+// security events of the UDP socket, nor for the report of a Class 3
+// connection's timeout (security events, ServerMetrics, logging) in
+// progress: they are counted until they return, what they decide is not
+// answered, and no such report starts once Close returned. Close is
 // idempotent.
 func (s *Server) Close() error {
 	caller := goid.ID()

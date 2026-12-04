@@ -11,12 +11,16 @@ A patch release on v0.13.0 with a fix of engineering policy 1.8 (CONC-R01,
 application code outside internal locks; failure semantics), from the gap
 assessment in otfabric/engineering `audit/reviews/policy-1.8/go-ethernetip.md`.
 
-- Closed: ENIP-11 (late results on Class 3 connections) and ENIP-12 (the
-  application's logger was not isolated, and an application listener was
-  called under the server's lock).
+- Closed: ENIP-10 (callbacks ran after `Close` returned, on goroutines no
+  `Close` accounted for), ENIP-11 (late results on Class 3 connections)
+  and ENIP-12 (the application's logger was not isolated, and an
+  application listener was called under the server's lock).
 - Mitigated, not closed: `IOMetrics.OnIOSent` and `OnIOReceived` run on the
   cyclic goroutines (documented, as in v0.13.0).
-- Open: ENIP-3, the rest of ENIP-6, ENIP-9, ENIP-10 and ENIP-13.
+- Mitigated, not closed: the scanner's `OnState` on a connection's own
+  goroutines is not waited for by `Close` (documented since v0.8.0); once
+  the connection is closed, those goroutines report nothing more.
+- Open: ENIP-3, the rest of ENIP-6, ENIP-9 and ENIP-13.
   The repository stays on policy 1.7: this release claims no policy 1.8
   compliance.
 
@@ -43,6 +47,16 @@ No exported identifier is added, removed or changed.
   event's `Err` matches `ethernetip.ErrConnectionLost`). Before, the
   reply was sent, and the connection stayed until its inactivity timer.
   Closes ENIP-11.
+- **implicit**: `Endpoint.Close` and `Connection.Close`, called while
+  `OnTimeout` of a connection that timed out runs, wait for it to return,
+  as they wait for `Produce`; called from `OnTimeout` they return. Before,
+  they returned at once and `OnTimeout` could run after them, on a
+  goroutine neither accounted for. Closes ENIP-10 with the next item.
+- **server**: the report of a Class 3 connection's timeout (security
+  events, `ServerMetrics.OnConnectionClosed`, logging) no longer starts
+  once `Server.Close` began closing the connections; one in progress is
+  not waited for, as documented for `Close`, and is counted until it
+  returns.
 
 ### Tests
 
@@ -51,12 +65,16 @@ No exported identifier is added, removed or changed.
 - server: `TestLoggerPanicsServer` (C10: with a logger that panics, the
   server answers, survives a handler that panics, and closes),
   `TestListenerCallsServer` (C2); `TestClass3LateReply` and
-  `TestClass3OpenAfterDisconnect` (C7). All four fail on v0.13.0.
+  `TestClass3OpenAfterDisconnect` (C7), `TestClass3TimeoutReportAtClose`
+  (C11). The first four fail on v0.13.0.
+- implicit: `TestCloseWaitsForOnTimeout` (C11; fails on v0.13.0),
+  `TestOnTimeoutCallsClose` (C4).
 
 ### Documentation
 
 - `ethernetip.Logger`, `server.UseListeners`, OBSERVABILITY.md and
-  TESTING.md (rows L7 and L9, failure semantics).
+  `implicit.Connection.Close`, `server.Server.Close`; TESTING.md (rows L7,
+  L9 and L10, failure semantics).
 
 ---
 

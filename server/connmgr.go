@@ -49,6 +49,10 @@ type connectionManager struct {
 	counters    [numCounters]uint16
 	nextGroup   uint32
 	closed      bool // closeAll ran: no connection is added
+	// timeouts counts the Class 3 inactivity timers reporting a timeout:
+	// none starts once closeAll ran, and Server.Close does not wait for
+	// one in progress, which is counted here until it returns.
+	timeouts atomic.Int32
 	// replaced is set once the application set its own handler of a
 	// service the Connection Manager decides itself (HandleService).
 	replaced [3]atomic.Bool
@@ -657,7 +661,7 @@ func (cm *connectionManager) openExplicit(ctx context.Context, ex *exchange, r *
 	// The inactivity timer exists before the connection is published: a
 	// shutdown (Forward_Close, the session or the server closing) always
 	// finds it to stop.
-	ec.timer = time.AfterFunc(ec.timeout, func() { cm.remove(ec, ethernetip.ErrTimeout) })
+	ec.timer = time.AfterFunc(ec.timeout, func() { cm.timedOut(ec) })
 	cm.conns[fo.Triad] = ec
 	cm.explicit[ot] = ec
 	cm.mu.Unlock()
@@ -666,6 +670,22 @@ func (cm *connectionManager) openExplicit(ctx context.Context, ex *exchange, r *
 		OTConnID: ot, TOConnID: fo.TOConnID, Triad: fo.Triad,
 		OTAPI: fo.OTRPI, TOAPI: fo.TORPI,
 	}, nil, nil
+}
+
+// timedOut removes ec, whose inactivity timer fired, unless the server is
+// closing: closeAll then removes it, and no timeout is reported after
+// Server.Close returned. A report in progress when the server closes is
+// not waited for; it is counted (cm.timeouts) until it returns.
+func (cm *connectionManager) timedOut(ec *explicitConn) {
+	cm.mu.Lock()
+	if cm.closed {
+		cm.mu.Unlock()
+		return
+	}
+	cm.timeouts.Add(1)
+	cm.mu.Unlock()
+	defer cm.timeouts.Add(-1)
+	cm.remove(ec, ethernetip.ErrTimeout)
 }
 
 func (cm *connectionManager) opened(p Peer, info ethernetip.ConnectionInfo) {

@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -97,5 +98,58 @@ func TestClass3OpenAfterDisconnect(t *testing.T) {
 	}
 	if c := s.Connections(); len(c) != 0 {
 		t.Fatalf("connections of an ended session: %+v", c)
+	}
+}
+
+// timeoutSink blocks the first report of a Class 3 timeout until release
+// is closed.
+type timeoutSink struct {
+	entered, release chan struct{}
+	first            sync.Once
+}
+
+func (k *timeoutSink) observe(e SecurityEvent) {
+	if e.Kind == EventCIPConnectionClosed && errors.Is(e.Err, ethernetip.ErrTimeout) {
+		k.first.Do(func() {
+			close(k.entered)
+			<-k.release
+		})
+	}
+}
+
+// TestClass3TimeoutReportAtClose (C11): Server.Close returns while the
+// report of a Class 3 timeout blocks; that report is counted until it
+// returns, its goroutine is the only one left, and then none is.
+func TestClass3TimeoutReportAtClose(t *testing.T) {
+	k := &timeoutSink{entered: make(chan struct{}), release: make(chan struct{})}
+	s := startServer(t, WithSecurityEvents(k.observe))
+	p := dialPeer(t, s)
+	p.register()
+	fo := fwdOpen(3, cip.TriggerApplication, explicitPath)
+	fo.OTRPI, fo.TimeoutMultiplier = 1000, 0 // 4 ms
+	p.mustOpen(fo)
+	select {
+	case <-k.entered:
+	case <-time.After(testenv.LeakWait):
+		t.Fatal("the timeout was not reported")
+	}
+	closed := make(chan error, 1)
+	go func() { closed <- s.Close() }()
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(testenv.LeakWait):
+		t.Fatal("Close waits for the report of a timeout")
+	}
+	if n := s.cm.timeouts.Load(); n != 1 {
+		t.Fatalf("%d timeout reports counted, want 1", n)
+	}
+	testenv.Abandoned(t, "server.(*timeoutSink).observe")
+	close(k.release)
+	testenv.NoGoroutine(t, "server.")
+	if n := s.cm.timeouts.Load(); n != 0 {
+		t.Fatalf("%d timeout reports counted after they returned", n)
 	}
 }
