@@ -17,21 +17,22 @@ import (
 // runtime.Goexit: the endpoint and the connection go on without the work
 // that goroutine had in hand.
 
-// TestOnDataExits: the endpoint receives the next datagram on a new
-// goroutine.
+// TestOnDataExits: a new goroutine delivers the next data, and the endpoint
+// receives on.
 func TestOnDataExits(t *testing.T) {
 	e := listen(t)
 	p := newPeer(t, e.LocalAddr())
 	got := make(chan byte, 1)
 	var calls atomic.Int32
 	c := open(t, e, Config{Class: 1, ConsumedID: 0x51, ConsumeFormat: FormatModeless, ConsumeSize: 1, Timeout: time.Hour,
-		OnData: func(b []byte, _ bool) {
+		OnData: func(b []byte, _ bool, _ uint64) {
 			if calls.Add(1) == 1 {
 				runtime.Goexit()
 			}
 			got <- b[0]
 		}})
 	p.send(0x51, 1, []byte{1, 0, 7})
+	waitFor(t, "the first OnData call", func() bool { return calls.Load() == 1 })
 	p.send(0x51, 2, []byte{2, 0, 8})
 	select {
 	case b := <-got:
@@ -39,39 +40,11 @@ func TestOnDataExits(t *testing.T) {
 			t.Errorf("OnData got %d, want the second datagram's 8", b)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("no datagram received after OnData ended its goroutine")
+		t.Fatal("no data delivered after OnData ended its goroutine")
 	}
 	if st := c.Stats(); st.Received != 2 {
 		t.Errorf("Received = %d, want 2", st.Received)
 	}
-}
-
-// TestProduceExits: the connection produces on, and its watchdog runs.
-func TestProduceExits(t *testing.T) {
-	e := listen(t)
-	p := newPeer(t, e.LocalAddr())
-	var calls atomic.Int32
-	c := open(t, e, Config{Class: 1, ProducedID: 0x50, Destination: p.addr(), ProduceRPI: time.Hour, ProduceSize: 1,
-		ConsumedID: 0x55, ConsumeFormat: FormatModeless, ConsumeSize: 1, Timeout: 300 * time.Millisecond,
-		Produce: func() ([]byte, bool) {
-			if calls.Add(1) == 1 {
-				runtime.Goexit()
-			}
-			return []byte{2}, true
-		}})
-	c.Trigger()
-	if m := p.recv(); m.ConnID != 0x50 || m.Payload[len(m.Payload)-1] != 2 {
-		t.Fatalf("datagram %+v", m)
-	}
-	select {
-	case <-c.Done():
-	case <-time.After(5 * time.Second):
-		t.Fatal("the watchdog stopped with the goroutine Produce ended")
-	}
-	if !c.TimedOut() {
-		t.Error("TimedOut = false")
-	}
-	testenv.NoGoroutine(t, "implicit.(*Connection).run")
 }
 
 // TestOnTimeoutExits: the connection is closed as after any timeout.
@@ -115,7 +88,7 @@ func TestIOMetricsExit(t *testing.T) {
 	got := make(chan byte, 4)
 	c := open(t, e, Config{Class: 1, ProducedID: 0x53, Destination: p.addr(), ProduceRPI: time.Hour, ProduceSize: 1,
 		ConsumedID: 0x54, ConsumeFormat: FormatModeless, ConsumeSize: 1, Timeout: time.Hour,
-		OnData: func(b []byte, _ bool) { got <- b[0] }})
+		consume: func(b []byte, _ bool) { got <- b[0] }})
 	p.recv()
 	c.Trigger()
 	if m := p.recv(); m.EncapSeq != 2 {
@@ -137,10 +110,10 @@ func TestIOMetricsExit(t *testing.T) {
 		}
 	}
 	// OnIODropped is called off the receiving goroutine.
+	// The hooks are called off the cyclic goroutines.
 	waitFor(t, "OnIODropped", mt.dropped.Load)
-	if !mt.sent.Load() || !mt.received.Load() {
-		t.Error("a hook not called")
-	}
+	waitFor(t, "OnIOSent", mt.sent.Load)
+	waitFor(t, "OnIOReceived", mt.received.Load)
 	// A datagram is counted after it was sent: the peer can have it first.
 	waitFor(t, "two datagrams counted as sent", func() bool { return c.Stats().Sent == 2 })
 	if st := c.Stats(); st.Received != 2 {
@@ -158,7 +131,7 @@ func TestEndpointStats(t *testing.T) {
 	p := newPeer(t, e.LocalAddr())
 	got := make(chan struct{}, 1)
 	open(t, e, Config{Class: 1, ConsumedID: 0x56, ConsumeFormat: FormatModeless, ConsumeSize: 1, Timeout: time.Hour,
-		OnData: func([]byte, bool) { got <- struct{}{} }})
+		consume: func([]byte, bool) { got <- struct{}{} }})
 	p.raw([]byte{1, 2, 3})
 	p.send(0x98, 1, []byte{1, 0, 7})
 	p.send(0x56, 1, []byte{1, 0, 7})
@@ -181,11 +154,21 @@ func TestEndpointStats(t *testing.T) {
 const consumeAllocs = 1
 
 // TestUnsetImplicitPathAllocations pins what the implicit receive path
-// allocates with no metrics configured.
+// allocates with no metrics configured, for the library's own consumer
+// (internal/iohook) and for OnData (the mailbox).
 func TestUnsetImplicitPathAllocations(t *testing.T) {
+	t.Run("consumer", func(t *testing.T) {
+		receiveAllocations(t, Config{consume: func([]byte, bool) {}})
+	})
+	t.Run("OnData", func(t *testing.T) {
+		receiveAllocations(t, Config{OnData: func([]byte, bool, uint64) {}})
+	})
+}
+
+func receiveAllocations(t *testing.T, cfg Config) {
 	e := listen(t)
-	c := open(t, e, Config{Class: 1, ConsumedID: 0x57, ConsumeFormat: FormatModeless, ConsumeSize: 1, Timeout: time.Hour,
-		OnData: func([]byte, bool) {}})
+	cfg.Class, cfg.ConsumedID, cfg.ConsumeFormat, cfg.ConsumeSize, cfg.Timeout = 1, 0x57, FormatModeless, 1, time.Hour
+	c := open(t, e, cfg)
 	from := netip.MustParseAddrPort("127.0.0.1:2222")
 	const runs = 200
 	msgs := make([][]byte, runs+1)

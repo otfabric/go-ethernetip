@@ -2,9 +2,10 @@
 
 // Package goid returns the identifier of the calling goroutine.
 //
-// An I/O connection, an I/O endpoint and a server session run application
-// code (Produce, OnData, a request handler) on a goroutine of their own
-// and wait for that goroutine in Close. A Close called from such a
+// An I/O connection (OnTimeout), a server session (a request handler), a
+// scanner connection's reopening goroutine (OnState) and a client's
+// reporting goroutines (the state handler) run application code on a
+// goroutine of their own and wait for that goroutine in Close. A Close called from such a
 // callback would wait for itself; with the identifier Close can tell that
 // it runs on a goroutine it would wait for. It is used once per Close and
 // once when the goroutine starts, never on a hot path.

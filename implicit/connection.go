@@ -15,8 +15,15 @@ import (
 	ethernetip "github.com/otfabric/go-ethernetip"
 	"github.com/otfabric/go-ethernetip/internal/callback"
 	"github.com/otfabric/go-ethernetip/internal/goid"
+	"github.com/otfabric/go-ethernetip/internal/iohook"
+	"github.com/otfabric/go-ethernetip/internal/latest"
 	"github.com/otfabric/go-ethernetip/internal/workers"
 )
+
+func init() {
+	iohook.SetProducer = func(cfg any, f func() ([]byte, bool)) { cfg.(*Config).produce = f }
+	iohook.SetConsumer = func(cfg any, f func([]byte, bool)) { cfg.(*Config).consume = f }
+}
 
 // Config describes one I/O connection as seen from one end. "Produce" is
 // the direction this end sends, "consume" the one it receives: for an
@@ -36,19 +43,14 @@ type Config struct {
 	ProduceRPI time.Duration
 	// ProduceFormat and ProduceSize are the real-time format and the size
 	// of the application data produced (without sequence count and
-	// header).
+	// header). Each production sends the data last given to
+	// Connection.SetProduced, ProduceSize zero octets with run before the
+	// first: no application code runs on the connection's goroutine.
 	ProduceFormat Format
 	ProduceSize   int
-	// Produce returns the data to send and whether to send run (true) or
-	// idle; it is called at every production, on the connection's
-	// goroutine. The slice is copied. A nil Produce sends ProduceSize zero
-	// octets, run. Produce may call Close of the connection or of the
-	// endpoint: Close then returns without waiting for the goroutine it
-	// is called on, which ends when Produce returns, and what that call
-	// returns is not sent. A Close on another goroutine waits for a
-	// Produce call in progress. When Produce does not return normally, the
-	// failure is logged with its stack and that production sends nothing.
-	Produce func() (data []byte, run bool)
+	// produce, set by the library's own packages (internal/iohook),
+	// replaces the data of SetProduced.
+	produce func() (data []byte, run bool)
 
 	// ConsumedID is the connection ID of the datagrams this end receives;
 	// zero when it receives none.
@@ -73,27 +75,30 @@ type Config struct {
 	// on interface Interface (nil for the system's choice).
 	Group     netip.Addr
 	Interface *net.Interface
-	// OnData is called with the data of each consumed datagram that
-	// carries new data (a newer Class 1 sequence count; every datagram for
-	// Class 0), and whether it says run. It runs on the endpoint's
-	// receiving goroutine, which every connection of the endpoint shares,
-	// once per datagram: it is part of the cyclic engine, not an
-	// application callback. It must copy data into state it owns and
-	// return, never block, wait or call out; the server and the scanner
-	// store the data and deliver it to the application on goroutines of
-	// their own (Assembly.OnWrite, IOConfig.OnInput). data is only valid
-	// during the call. OnData may call Close of the connection or of the
-	// endpoint: Endpoint.Close then returns without waiting for the
-	// receiving goroutine, which ends when OnData returns. An
-	// Endpoint.Close on another goroutine waits for an OnData call in
-	// progress. When OnData does not return normally, the failure is
-	// logged with its stack and the endpoint goes on with the next
-	// datagram.
-	OnData func(data []byte, run bool)
+	// OnData is called with the latest consumed data that is new (a newer
+	// Class 1 sequence count; every datagram for Class 0), and whether it
+	// says run. It is never called on the endpoint's receiving goroutine:
+	// the receiving goroutine stores the data in the connection's mailbox
+	// and a goroutine of the connection's calls OnData, one call at a time,
+	// so that a slow OnData delays neither the reception, nor the
+	// connection's timeout, nor another connection. Data that a newer
+	// datagram replaced before it was delivered is not delivered: missed
+	// is the number of such datagrams since the previous call, and
+	// Stats.Overwritten counts them all. data is only valid during the
+	// call. OnData may call Close of the connection or of the endpoint;
+	// neither waits for an OnData call in progress, and nothing is
+	// delivered after it. When OnData does not return normally, the
+	// failure is logged with its stack, and delivery goes on.
+	OnData func(data []byte, run bool, missed uint64)
+	// consume, set by the library's own packages (internal/iohook), is
+	// called on the receiving goroutine instead of OnData.
+	consume func(data []byte, run bool)
 	// OnTimeout is called once when consumption times out, on the
-	// connection's goroutine; the connection stops producing and is
-	// closed. When it does not return normally, the failure is logged with
-	// its stack.
+	// connection's goroutine, after the connection stopped producing and
+	// was closed: that goroutine has nothing else to do. Endpoint.Close and
+	// Connection.Close wait for an OnTimeout call in progress within their
+	// bound (WithCloseTimeout). When it does not return normally, the
+	// failure is logged with its stack.
 	OnTimeout func()
 }
 
@@ -105,6 +110,15 @@ type Stats struct {
 	Duplicates   uint64
 	LastReceived time.Time
 	LastSent     time.Time
+	// Overwritten counts the new data consumed that OnData was not called
+	// with, because newer data replaced it first.
+	Overwritten uint64
+	// Repeated counts the productions that sent data not given since the
+	// previous production (Connection.SetProduced was not called in
+	// between): an application that gives data every ProduceRPI keeps it
+	// at zero, and its growth shows late or absent updates. To tell the
+	// consumer that the data is stale, give it with run false (idle).
+	Repeated uint64
 }
 
 // Connection is one open I/O connection on an [Endpoint].
@@ -123,9 +137,11 @@ type Connection struct {
 	wg   workers.Group
 	runW atomic.Pointer[workers.Worker]
 	// runID is the identifier (internal/goid) of the connection's
-	// goroutine, set when it starts: Close called on it does not wait for
-	// it.
+	// goroutine, set when it starts: Close called on it, from OnTimeout,
+	// does not wait for it.
 	runID atomic.Uint64
+	// lane delivers consumed data to OnData (deliver); nil without OnData.
+	lane *latest.Lane
 
 	mu        sync.Mutex
 	stats     Stats
@@ -138,9 +154,19 @@ type Connection struct {
 	consumed  bool   // a datagram was consumed
 	closed    bool
 	timedOut  bool
-	// closedOnRun is set when Close was called on the connection's
-	// goroutine, from Produce: what that call returns is not sent.
-	closedOnRun bool
+	// out and outRun are the data and run/idle of the next production
+	// (SetProduced); outSet reports SetProduced since the previous one.
+	out    []byte
+	outRun bool
+	outSet bool
+	// in and inRun are the latest new data consumed for OnData; inWaiting
+	// is set while it waits for delivery, and missed counts the data it
+	// replaced meanwhile. delivered is the lane's copy.
+	in        []byte
+	inRun     bool
+	inWaiting bool
+	missed    uint64
+	delivered []byte
 }
 
 // Open opens a connection on the endpoint: it registers ConsumedID,
@@ -162,6 +188,11 @@ func (e *Endpoint) Open(cfg Config) (*Connection, error) {
 		kick:    make(chan struct{}, 1),
 		trigger: make(chan struct{}, 1),
 		done:    make(chan struct{}),
+		out:     make([]byte, cfg.ProduceSize),
+		outRun:  true,
+	}
+	if cfg.OnData != nil && cfg.consume == nil {
+		c.lane = latest.New(c.deliver)
 	}
 	// The sequence count of the first datagram is 1: a consumer that keeps
 	// 0 as its starting point (OpENer) takes 0 for an old one.
@@ -192,8 +223,30 @@ func (e *Endpoint) Open(cfg Config) (*Connection, error) {
 		}
 	}
 	w := c.wg.Add()
-	go c.run(false, w)
+	go c.run(w)
 	return c, nil
+}
+
+// SetProduced sets the data each production sends from the next one on,
+// and whether it sends run (true) or idle; data is copied, and must be
+// ProduceSize octets. It fails with ErrInvalidOption on a connection that
+// produces nothing or with another size, and with ErrClosed once the
+// connection is closed. See Stats.Repeated for updates that come late.
+func (c *Connection) SetProduced(data []byte, run bool) error {
+	if c.cfg.ProducedID == 0 || c.cfg.produce != nil {
+		return fmt.Errorf("%w: the connection produces no data of the application's", ethernetip.ErrInvalidOption)
+	}
+	if len(data) != c.cfg.ProduceSize {
+		return fmt.Errorf("%w: %d octets of produced data, the connection has %d", ethernetip.ErrInvalidOption, len(data), c.cfg.ProduceSize)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return ethernetip.ErrClosed
+	}
+	copy(c.out, data)
+	c.outRun, c.outSet = run, true
+	return nil
 }
 
 func (c *Connection) unregister() {
@@ -233,15 +286,11 @@ func (c *Connection) unconsume() {
 
 // Close stops the connection: production ends and consumed datagrams are
 // no longer accepted. OnTimeout is not called. Close is idempotent. It
-// waits for the connection's goroutine, a Produce call in progress
-// included, unless it is called on that goroutine (from Produce): the
-// goroutine then ends when Produce returns. On a connection that timed
-// out, it waits likewise for an OnTimeout call in progress, unless it is
-// called from it. The wait is bounded by the endpoint's WithCloseTimeout
-// (5 s by default): past it Close still waits for the library's own work,
-// but no longer for Produce or OnTimeout, which are counted
-// (Endpoint.Abandoned); what Produce returns then is not sent, and no
-// application code starts on the connection's goroutine.
+// waits for the connection's goroutine, which runs no application code. On
+// a connection that timed out, it waits for an OnTimeout call in progress,
+// unless it is called from it, within the endpoint's WithCloseTimeout (5 s
+// by default): past it, OnTimeout is counted (Endpoint.Abandoned). It does
+// not wait for an OnData call in progress; nothing is delivered after it.
 func (c *Connection) Close() {
 	ctx, cancel := context.WithTimeout(context.Background(), c.e.closeTimeout)
 	defer cancel()
@@ -252,10 +301,8 @@ func (c *Connection) Close() {
 // the bound ctx; it returns the number of goroutines it abandoned, which
 // it also counts in the endpoint.
 func (c *Connection) close(caller uint64, ctx context.Context) uint64 {
-	onRun := caller != 0 && caller == c.runID.Load()
-	if onRun {
-		// Called from Produce or OnTimeout: the goroutine ends when it
-		// returns.
+	if caller != 0 && caller == c.runID.Load() {
+		// Called from OnTimeout: the goroutine ends when it returns.
 		c.wg.Done(c.runW.Load())
 	}
 	c.mu.Lock()
@@ -265,10 +312,11 @@ func (c *Connection) close(caller uint64, ctx context.Context) uint64 {
 		// is counted until it returns.
 		return c.wait(ctx)
 	}
-	c.closed, c.closedOnRun = true, onRun
+	c.closed = true
 	c.mu.Unlock()
 	c.unregister()
 	close(c.done)
+	c.closeLane()
 	n := c.wait(ctx)
 	if c.cfg.Group.IsValid() {
 		c.e.leave(c.member)
@@ -318,19 +366,10 @@ func (c *Connection) Trigger() {
 	}
 }
 
-// run produces and watches the connection. When application code it calls
-// (Produce, OnTimeout, IOMetrics) ends its goroutine with runtime.Goexit,
-// a new goroutine (resumed) takes over: it produces at the next RPI or
-// trigger and restarts the watchdog with the connection timeout. OnTimeout
-// ends the connection in any case.
-func (c *Connection) run(resumed bool, w *workers.Worker) {
-	// Deferred first, run last: the goroutine that takes over is counted
-	// before this one is not.
+// run produces and watches the connection. It runs no application code but
+// OnTimeout, after which it ends.
+func (c *Connection) run(w *workers.Worker) {
 	defer c.wg.Done(w)
-	returned := false
-	defer callback.Resume(&returned, func() {
-		go c.run(true, c.wg.Add())
-	})
 	c.runW.Store(w)
 	c.runID.Store(goid.ID())
 	var tick <-chan time.Time
@@ -338,17 +377,13 @@ func (c *Connection) run(resumed bool, w *workers.Worker) {
 		t := time.NewTicker(c.cfg.ProduceRPI)
 		defer t.Stop()
 		tick = t.C
-		// The first goroutine sends the first datagram at once; one that
-		// takes over sends the next one at the next RPI.
-		if !resumed {
-			c.produce()
-		}
+		c.produce()
 	}
 	var watchdog <-chan time.Time
 	var timer *time.Timer
 	if c.cfg.ConsumedID != 0 && c.cfg.Timeout > 0 {
 		first := c.cfg.Timeout
-		if c.cfg.FirstTimeout > 0 && !resumed {
+		if c.cfg.FirstTimeout > 0 {
 			first = c.cfg.FirstTimeout
 		}
 		timer = time.NewTimer(first)
@@ -358,7 +393,6 @@ func (c *Connection) run(resumed bool, w *workers.Worker) {
 	for {
 		select {
 		case <-c.done:
-			returned = true
 			return
 		case <-tick:
 			c.produce()
@@ -377,9 +411,6 @@ func (c *Connection) run(resumed bool, w *workers.Worker) {
 				timer.Reset(c.cfg.Timeout)
 			}
 		case <-watchdog:
-			// Set first: OnTimeout may end the goroutine, and the
-			// connection is over in any case.
-			returned = true
 			c.timeout()
 			return
 		}
@@ -401,6 +432,7 @@ func (c *Connection) timeout() {
 	c.e.mu.Unlock()
 	defer c.leaveEndpoint()
 	close(c.done)
+	c.closeLane()
 	if c.cfg.Group.IsValid() {
 		c.e.leave(c.member)
 	}
@@ -412,17 +444,16 @@ func (c *Connection) timeout() {
 func (c *Connection) produce() {
 	var data []byte
 	run := true
-	if f := c.cfg.Produce; f != nil {
-		if !c.app("Produce", func() { data, run = f() }) {
-			return
-		}
-	} else {
-		data = make([]byte, c.cfg.ProduceSize)
+	f := c.cfg.produce
+	if f != nil {
+		data, run = f()
 	}
 	c.mu.Lock()
-	if c.closedOnRun {
-		c.mu.Unlock()
-		return
+	if f == nil {
+		if !c.outSet {
+			c.stats.Repeated++
+		}
+		data, run, c.outSet = c.out, c.outRun, false
 	}
 	c.encapSeq++
 	// The sequence count follows new data (and a change of run/idle): a
@@ -440,12 +471,11 @@ func (c *Connection) produce() {
 		Payload: AppendPayload(nil, c.cfg.Class, c.cfg.ProduceFormat, Payload{SeqCount: c.seqCount, Header: header, Data: data})}
 	c.mu.Unlock()
 	b, err := m.Encode()
-	if err != nil {
-		c.e.log.Warn("I/O datagram not encoded", "connection", c.cfg.ProducedID, "error", err)
-		return
+	if err == nil {
+		err = c.e.send(c.cfg.Destination, b)
 	}
-	if err := c.e.send(c.cfg.Destination, b); err != nil {
-		c.e.log.Debug("I/O send failed", "connection", c.cfg.ProducedID, "error", err)
+	if err != nil {
+		c.e.errs.add(faultSend, err)
 		return
 	}
 	c.mu.Lock()
@@ -454,6 +484,26 @@ func (c *Connection) produce() {
 	c.mu.Unlock()
 	if r := c.e.io; r != nil {
 		r.add(c.cfg.ProducedID, len(b), true)
+	}
+}
+
+// deliver calls OnData with the latest data consumed; on the lane's
+// goroutine.
+func (c *Connection) deliver() {
+	c.mu.Lock()
+	c.delivered = append(c.delivered[:0], c.in...)
+	data, run, missed := c.delivered, c.inRun, c.missed
+	c.inWaiting, c.missed = false, 0
+	c.mu.Unlock()
+	f := c.cfg.OnData
+	callback.Do(c.e.log, "OnData", func() { f(data, run, missed) })
+}
+
+// closeLane stops the delivery to OnData, without waiting for a call in
+// progress.
+func (c *Connection) closeLane() {
+	if c.lane != nil {
+		c.lane.Close()
 	}
 }
 
@@ -494,6 +544,16 @@ func (c *Connection) consume(from netip.AddrPort, m Message) {
 	if !fresh {
 		c.stats.Duplicates++
 	}
+	signal := fresh && c.lane != nil
+	if signal {
+		// The mailbox: the latest data replaces what waits for OnData.
+		if c.inWaiting {
+			c.missed++
+			c.stats.Overwritten++
+		}
+		c.in = append(c.in[:0], p.Data...)
+		c.inRun, c.inWaiting = p.Run(c.cfg.ConsumeFormat), true
+	}
 	c.mu.Unlock()
 	select {
 	case c.kick <- struct{}{}:
@@ -502,9 +562,11 @@ func (c *Connection) consume(from netip.AddrPort, m Message) {
 	if r := c.e.io; r != nil {
 		r.add(m.ConnID, len(m.Payload), false)
 	}
-	if f := c.cfg.OnData; fresh && f != nil {
-		run := p.Run(c.cfg.ConsumeFormat)
-		c.e.app("OnData", func() { f(p.Data, run) })
+	if signal {
+		c.lane.Signal()
+	}
+	if f := c.cfg.consume; fresh && f != nil {
+		f(p.Data, p.Run(c.cfg.ConsumeFormat))
 	}
 }
 

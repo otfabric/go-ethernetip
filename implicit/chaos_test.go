@@ -92,7 +92,7 @@ func TestChaosExchange(t *testing.T) {
 	var timeouts atomic.Int32
 	cb, err := b.Open(Config{Class: 1, ConsumedID: 1, ConsumeSize: 4, Timeout: 500 * time.Millisecond,
 		ProducedID: 2, Destination: a.LocalAddr(), ProduceRPI: 2 * time.Millisecond, ProduceSize: 4,
-		OnData: func(d []byte, _ bool) {
+		consume: func(d []byte, _ bool) {
 			gotMu.Lock()
 			got = append(got, binary.BigEndian.Uint32(d))
 			gotMu.Unlock()
@@ -104,7 +104,7 @@ func TestChaosExchange(t *testing.T) {
 	defer cb.Close()
 	ca, err := a.Open(Config{Class: 1, ConsumedID: 2, ConsumeSize: 4, Timeout: 500 * time.Millisecond,
 		ProducedID: 1, Destination: b.LocalAddr(), ProduceRPI: 2 * time.Millisecond, ProduceSize: 4,
-		Produce: produce, OnTimeout: func() { timeouts.Add(1) }})
+		produce: produce, OnTimeout: func() { timeouts.Add(1) }})
 	if err != nil {
 		t.Fatal(err)
 	}

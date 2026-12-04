@@ -52,11 +52,16 @@ safe for concurrent use across sessions. Class 3 connections have an
 inactivity timer (`time.AfterFunc`).
 
 **I/O.** An `implicit.Endpoint` has one goroutine per socket that receives
-datagrams and calls the consuming connection synchronously (`OnData` must
-not block). Each `implicit.Connection` has one goroutine that produces at
-its RPI, on `Trigger` (change of state) and runs the watchdog, which the
-receive path resets through a channel: the timer is owned by that
-goroutine alone.
+datagrams and hands each to the consuming connection. Each
+`implicit.Connection` has one goroutine that produces at its RPI, on
+`Trigger` (change of state) and runs the watchdog, which the receive path
+resets through a channel: the timer is owned by that goroutine alone.
+Neither runs application code but a connection's `OnTimeout`, after which
+its goroutine ends: production sends the data of `SetProduced`, a
+connection's `OnData` is called from its mailbox on a delivery goroutine
+of its own, and socket errors, `IOMetrics` and drops are reported off
+them. The server's and the scanner's own code (`internal/iohook`) copies
+the data on these goroutines and signals their delivery goroutines.
 
 **Scanner.** One `implicit.Connection` per I/O connection; a reconnect
 goroutine only while reopening after a timeout.
@@ -65,16 +70,16 @@ Every goroutine is tied to a `Close`: `Client.Close`, `Server.Close`,
 `Scanner.Close`, `IO.Close`, `Endpoint.Close`. The e2e suite checks after
 all its tests that no goroutine or file descriptor is left. A goroutine
 that runs application callbacks which may call `Close` (an I/O
-connection's for `Produce`, an endpoint's receiving one for `OnData`, a
-server session's for its request handlers) records its
+connection's for `OnTimeout`, a server session's for its request
+handlers, a scanner connection's reopening goroutine for `OnState`, a
+client's reporting goroutines for the state handler) records its
 identifier when it starts (`internal/goid`). `Close` compares the
 identifier of the goroutine it is called on with them: it does not wait
 for its own goroutine, which ends when the callback returns, and waits
-for every other one, the callbacks in progress included. The reopening
-goroutine of a scanner's connection instead leaves the count `Close`
-waits for while it reports a state to `OnState`. The application's data
-callbacks of the cyclic path, an output assembly's `OnWrite` for I/O data
-and a scanner connection's `OnInput`, run on a delivery goroutine of the
+for every other one, the callbacks in progress included, within its
+bound. The application's data callbacks of the cyclic path, an output
+assembly's `OnWrite` for I/O data, a scanner connection's `OnInput` and
+an I/O connection's `OnData`, run on a delivery goroutine of the
 assembly or connection (`internal/latest`): the receiving goroutine
 stores the data and signals, the delivery goroutine calls the
 application with the latest data, and data that arrives meanwhile
@@ -88,7 +93,11 @@ return normally at the library's boundary and logs it.
 
 **Session (client).** dial → RegisterSession (answered before the reader
 starts) → connected → on error disconnected; `WithAutoReconnect` reconnects
-on the next request.
+on the next request. The session's reader runs no application code: the
+packets it reads are reported to `OnPacketReceived` from a ring of 1024,
+and the end of a session (log entry, state handler, `OnDisconnect`) on a
+goroutine of the client's that `Close` and `Shutdown` wait for within
+their bound.
 
 **Forward_Open (server).** decode → triad unique → connection limit →
 route prefix is this slot → path: electronic key (vendor, device type,

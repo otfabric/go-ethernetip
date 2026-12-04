@@ -77,7 +77,7 @@ func TestIOReceivedHookBlocks(t *testing.T) {
 	open(t, e, Config{Class: 1, ConsumedID: 0x53, ConsumeFormat: FormatModeless, ConsumeSize: 1, Timeout: time.Hour})
 	got := make(chan byte, 64)
 	c := open(t, e, Config{Class: 1, ConsumedID: 0x54, ConsumeFormat: FormatModeless, ConsumeSize: 1, Timeout: timeout,
-		OnData: func(b []byte, _ bool) { got <- b[0] }})
+		consume: func(b []byte, _ bool) { got <- b[0] }})
 	p.send(0x53, 1, []byte{1, 0, 0})
 	entered(t, m.entered, "OnIOReceived")
 	const rounds = 10

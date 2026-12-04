@@ -13,6 +13,7 @@ import (
 	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/encap"
 	"github.com/otfabric/go-ethernetip/implicit"
+	"github.com/otfabric/go-ethernetip/internal/iohook"
 )
 
 // ioConn is a Class 0 or 1 connection the server is the target of: it
@@ -255,20 +256,22 @@ func (cm *connectionManager) openIO(ctx context.Context, ex *exchange, r *Reques
 		ConsumeFormat: otFmt,
 		ConsumeSize:   out.size,
 		Source:        orig,
-		OnData: func(data []byte, run bool) {
-			if out.kind == AssemblyOutput {
-				out.writeIO(data, run)
-			}
-		},
-		OnTimeout: func() { cm.removeLater(c, ethernetip.ErrTimeout) },
+		OnTimeout:     func() { cm.removeLater(c, ethernetip.ErrTimeout) },
 	}
+	// The server's own code on the cyclic goroutines: it copies the data
+	// and signals the assembly's delivery lane (OnWrite).
+	iohook.SetConsumer(&cfgIO, func(data []byte, run bool) {
+		if out.kind == AssemblyOutput {
+			out.writeIO(data, run)
+		}
+	})
 	if !multicast {
 		cfgIO.ProducedID = toID
 		cfgIO.Destination = netip.AddrPortFrom(orig, toPort)
 		cfgIO.ProduceRPI = c.info.TORPI
 		cfgIO.ProduceFormat = toFmt
 		cfgIO.ProduceSize = in.size
-		cfgIO.Produce = func() ([]byte, bool) { return in.Data(), true }
+		iohook.SetProducer(&cfgIO, func() ([]byte, bool) { return in.Data(), true })
 	}
 	consumer, err := ep.Open(cfgIO)
 	if err == nil && multicast {
@@ -360,15 +363,16 @@ func (cm *connectionManager) startProduction(prod *production, in *Assembly, f i
 	if running {
 		return nil
 	}
-	pc, err := cm.s.io.Open(implicit.Config{
+	cfgIO := implicit.Config{
 		Class:         1,
 		ProducedID:    prod.toID,
 		Destination:   netip.AddrPortFrom(prod.group, prod.port),
 		ProduceRPI:    time.Duration(prod.rpi) * time.Microsecond,
 		ProduceFormat: f,
 		ProduceSize:   in.size,
-		Produce:       func() ([]byte, bool) { return in.Data(), true },
-	})
+	}
+	iohook.SetProducer(&cfgIO, func() ([]byte, bool) { return in.Data(), true })
+	pc, err := cm.s.io.Open(cfgIO)
 	if err != nil {
 		return err
 	}

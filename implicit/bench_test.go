@@ -64,7 +64,7 @@ func consumer(tb testing.TB) (*Endpoint, *Connection, *int) {
 	}
 	tb.Cleanup(func() { _ = e.Close() })
 	calls := new(int)
-	c, err := e.Open(Config{Class: 1, ConsumedID: 9, ConsumeSize: 32, ConsumeFormat: FormatModeless, OnData: func([]byte, bool) { *calls++ }})
+	c, err := e.Open(Config{Class: 1, ConsumedID: 9, ConsumeSize: 32, ConsumeFormat: FormatModeless, consume: func([]byte, bool) { *calls++ }})
 	if err != nil {
 		tb.Fatal(err)
 	}

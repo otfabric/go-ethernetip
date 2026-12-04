@@ -40,6 +40,7 @@ import (
 	"github.com/otfabric/go-ethernetip/implicit"
 	"github.com/otfabric/go-ethernetip/internal/callback"
 	"github.com/otfabric/go-ethernetip/internal/goid"
+	"github.com/otfabric/go-ethernetip/internal/iohook"
 	"github.com/otfabric/go-ethernetip/internal/latest"
 	"github.com/otfabric/go-ethernetip/internal/logx"
 	"github.com/otfabric/go-ethernetip/internal/workers"
@@ -652,14 +653,13 @@ func (io *IO) open(ctx context.Context) error {
 		return perr
 	}
 	timeout := cip.ConnectionTimeout(time.Duration(reply.TOAPI)*time.Microsecond, cfg.TimeoutMultiplier)
-	conn, err := ep.Open(implicit.Config{
+	cfgIO := implicit.Config{
 		Class:         class,
 		ProducedID:    reply.OTConnID,
 		Destination:   dst,
 		ProduceRPI:    time.Duration(reply.OTAPI) * time.Microsecond,
 		ProduceFormat: otFmt,
 		ProduceSize:   cfg.OutputSize,
-		Produce:       io.output,
 		ConsumedID:    reply.TOConnID,
 		Timeout:       timeout,
 		ConsumeFormat: toFmt,
@@ -667,9 +667,13 @@ func (io *IO) open(ctx context.Context) error {
 		Source:        target,
 		Group:         group,
 		Interface:     cfg.MulticastInterface,
-		OnData:        io.input,
 		OnTimeout:     io.timedOut,
-	})
+	}
+	// The scanner's own code on the cyclic goroutines: it copies the data
+	// under the IO's lock, and signals the delivery lane (OnInput).
+	iohook.SetProducer(&cfgIO, io.output)
+	iohook.SetConsumer(&cfgIO, io.input)
+	conn, err := ep.Open(cfgIO)
 	if err != nil {
 		_ = c.ForwardClose(ctx, cip.ForwardClose{Triad: fo.Triad, Path: path})
 		return err
