@@ -54,3 +54,15 @@ the latest data.
   configuration data is unchanged: synchronous, on the request's session.
 - `implicit.Config.OnData`, for direct users of `implicit`, still runs on
   the receiving goroutine and must only copy the data into state it owns.
+
+### Reports of the TCP connection limit carry a count
+
+Before v0.13.0 each TCP connection refused at `LimitTCPConnections` was
+reported on its own, as one `EventLimit` and one `EventConnectionRefused`.
+From v0.13.0 at most one report is in flight; the connections refused
+while it runs are reported together by the next one, whose
+`SecurityEvent.Count` gives their number and whose `Peer.Remote` is the
+address of the latest. An application that counts refused connections
+adds `Count` instead of counting events. The connection is closed before
+it is reported, and `Server.Close` does not wait for a report in
+progress.

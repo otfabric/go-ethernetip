@@ -111,10 +111,7 @@ func (s *Server) serveConn(c net.Conn) {
 		closed := s.closed
 		s.mu.Unlock()
 		if !closed {
-			s.log.Warn("too many TCP connections: connection closed", "remote", ss.remote.String(), "limit", s.maxTCPConns())
-			p := Peer{Remote: ss.remote}
-			s.observe(SecurityEvent{Kind: EventLimit, Peer: p, Limit: LimitTCPConnections, Err: ethernetip.ErrBusy})
-			s.observe(SecurityEvent{Kind: EventConnectionRefused, Peer: p, Limit: LimitTCPConnections, Err: ethernetip.ErrBusy})
+			s.refuseOverLimit(ss)
 		}
 		return
 	}
@@ -151,6 +148,50 @@ func (s *Server) serveConn(c net.Conn) {
 	s.log.Debug("connection accepted", "remote", ss.remote.String())
 	served = true
 	ss.run()
+}
+
+// refuseOverLimit refuses ss, a TCP connection over LimitTCPConnections,
+// and reports the connections refused so far (s.limitRefused). At most
+// one goroutine reports at a time; those refused meanwhile only raise the
+// count, which its next report carries. The goroutine is no longer in s.wg (Close does
+// not wait for it) but holds s.limitReporting until it returns. Nothing is
+// reported once the server is closing.
+func (s *Server) refuseOverLimit(ss *session) {
+	// Counted, closed and out of s.wg before it is reported: what reports
+	// it is bounded on its own.
+	s.limitRemote.Store(&ss.remote)
+	s.limitRefused.Add(1)
+	ss.close()
+	ss.counted = false
+	s.wg.Done()
+	for s.limitReporting.CompareAndSwap(false, true) {
+		s.reportLimit()
+		if s.limitRefused.Load() == 0 || s.ctx.Err() != nil {
+			return
+		}
+	}
+}
+
+// reportLimit reports the refusals counted so far, as one log line and one
+// EventLimit and EventConnectionRefused carrying their number, and
+// releases s.limitReporting, also when application code ends the goroutine
+// (runtime.Goexit).
+func (s *Server) reportLimit() {
+	defer s.limitReporting.Store(false)
+	if n := s.limitRefused.Swap(0); n > 0 && s.ctx.Err() == nil {
+		s.observeLimit(n)
+	}
+}
+
+// observeLimit reports n refusals at LimitTCPConnections.
+func (s *Server) observeLimit(n uint64) {
+	p := Peer{Remote: *s.limitRemote.Load()}
+	s.log.Warn("too many TCP connections: connections closed", "remote", p.Remote.String(), "count", n, "limit", s.maxTCPConns())
+	for _, kind := range []SecurityEventKind{EventLimit, EventConnectionRefused} {
+		if s.ctx.Err() == nil {
+			s.observe(SecurityEvent{Kind: kind, Peer: p, Limit: LimitTCPConnections, Count: n, Err: ethernetip.ErrBusy})
+		}
+	}
 }
 
 // run serves the session on the calling goroutine, which counts in s.wg

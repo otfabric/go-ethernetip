@@ -69,6 +69,13 @@ type Server struct {
 
 	// pendingDiscovery counts the delayed UDP replies waiting in timers.
 	pendingDiscovery atomic.Int32
+	// limitRefused counts the TCP connections refused at
+	// LimitTCPConnections and not reported yet; limitReporting is held by
+	// the one goroutine reporting them (refuseOverLimit), and limitRemote
+	// is the address of the latest.
+	limitRefused   atomic.Uint64
+	limitReporting atomic.Bool
+	limitRemote    atomic.Pointer[net.Addr]
 	// delayed are the timers of the delayed UDP replies, by a sequence
 	// number; under mu. Close stops them.
 	delayed    map[uint64]*time.Timer

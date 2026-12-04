@@ -568,7 +568,9 @@ type Limit uint8
 // The limits.
 const (
 	// LimitTCPConnections: the TCP connections WithMaxSessions bounds
-	// (2n+16); the new connection is closed.
+	// (2n+16); the new connection is closed before it is reported. At most
+	// one report is in flight: connections refused while it runs are
+	// counted and reported together by the next one (SecurityEvent.Count).
 	LimitTCPConnections Limit = iota + 1
 	// LimitSessions: WithMaxSessions; RegisterSession answers 0x0002.
 	LimitSessions
@@ -647,6 +649,11 @@ type SecurityEvent struct {
 	EncapStatus encap.Status
 	// Limit is the limit of an EventLimit.
 	Limit Limit
+	// Count is the number of TCP connections an EventLimit or
+	// EventConnectionRefused of LimitTCPConnections reports: those refused
+	// since the previous report of that limit, at least 1. Peer.Remote is
+	// then the address of the latest. 0 for other events.
+	Count uint64
 	// Err is the reason of a refusal or failure, nil otherwise.
 	Err error
 }
@@ -655,8 +662,11 @@ type SecurityEvent struct {
 // [SecurityEventKind] to f. f is called synchronously on the goroutine
 // that detected the event: the TCP connection's for most (while it runs,
 // that connection waits), the UDP goroutine's for discovery over UDP (all
-// UDP requests wait), a timer's or an I/O connection's for a timeout, and
-// the caller's for Close, Disconnect and CloseConnection. It must return
+// UDP requests wait), the goroutine of a connection refused at
+// LimitTCPConnections, after that connection closed and without Close
+// waiting for it (one report at a time, see SecurityEvent.Count), a
+// timer's or an I/O connection's for a timeout, and the caller's for
+// Close, Disconnect and CloseConnection. It must return
 // at once; an application that forwards the events owns the queue, its
 // bound and the count of what it drops. A panic in f is logged and changes
 // nothing the server does; a call of runtime.Goexit ends the handling of
