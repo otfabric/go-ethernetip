@@ -11,11 +11,12 @@ A minor release on v0.12.0 with the first fixes of engineering policy 1.8
 (CONC-R01, application code outside internal locks), from the gap
 assessment in otfabric/engineering `audit/reviews/policy-1.8/go-ethernetip.md`.
 It closes ENIP-5 (a client metrics hook ran under the session's write
-lock) and ENIP-4 (`logix.TagServer.CheckRead` ran under the tag
+lock), ENIP-6 (a) (`Client.Close` from code the session's reader runs
+waited for that reader) and ENIP-4 (`logix.TagServer.CheckRead` ran under the tag
 database's read lock). No exported identifier is added, removed or
 changed; `CheckRead` runs without the lock, which changes its documented
 contract (Breaking, docs/upgrading.md). The other findings of the
-assessment (ENIP-1 to ENIP-3, ENIP-6 to ENIP-13) stay open, and the
+assessment (ENIP-1 to ENIP-3, the rest of ENIP-6, ENIP-7 to ENIP-13) stay open, and the
 repository stays on policy 1.7: this release claims no policy 1.8
 compliance.
 
@@ -50,11 +51,18 @@ No change is needed in lockstep.
   writers of the session and `Close` go on. The documented contract
   ("called after an encapsulation packet was written") is unchanged.
   Closes ENIP-5.
+- **client**: `Client.Close` called from application code the session's
+  reader runs (a metrics hook such as `OnPacketReceived`, the logger) no
+  longer waits for that reader, which ends once that code returns. The
+  reader records its goroutine identifier at each start
+  (`internal/goid`), as `Server.Close` already does for session
+  goroutines. This is transitional: the target design accounts hook
+  executions instead of identifying goroutines. Closes ENIP-6 (a).
 
 ### Tests
 
 - client: `TestOnPacketSentCallsClose` (C4), `TestOnPacketSentSendsRequest`
-  (C2), `TestOnPacketSentBlocks` (C1).
+  (C2), `TestOnPacketSentBlocks` (C1), `TestReaderHookCallsClose` (C4).
 - logix: `TestTagServerCheckReadBlocks` (C1),
   `TestTagServerCheckReadCallsTagServer` (C2, C3),
   `TestTagServerCheckReadLateAllow` (C7); `TestTagServerHooksFail` (C10)

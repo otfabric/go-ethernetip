@@ -130,7 +130,7 @@ Addr returns the address of the target.
 func (c *Client) Close() error
 ```
 
-Close unregisters the session and closes the connection. Pending requests fail with ErrClosed. Close first waits for a write in progress, which ends within the client's timeout (WithTimeout). Close is idempotent. When WithAllowedCommands does not allow UnRegisterSession, Close only closes the connection and reports the refusal to WithSecurityEvents after the session ended.
+Close unregisters the session and closes the connection. Pending requests fail with ErrClosed. Close first waits for a write in progress, which ends within the client's timeout (WithTimeout), and then for the session's reader, except when it is called on the reader, from application code the reader runs (a metrics hook, the logger): the reader then ends when that code returns. Close is idempotent. When WithAllowedCommands does not allow UnRegisterSession, Close only closes the connection and reports the refusal to WithSecurityEvents after the session ended.
 
 #### func (Client) Connect
 

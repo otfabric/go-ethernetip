@@ -19,6 +19,7 @@ import (
 	ethernetip "github.com/otfabric/go-ethernetip"
 	"github.com/otfabric/go-ethernetip/encap"
 	"github.com/otfabric/go-ethernetip/internal/callback"
+	"github.com/otfabric/go-ethernetip/internal/goid"
 	"github.com/otfabric/go-ethernetip/internal/logx"
 )
 
@@ -72,6 +73,10 @@ type session struct {
 	// closing is set by Client.Close before UnRegisterSession: the target
 	// then closes the connection, which is not a lost connection.
 	closing atomic.Bool
+	// reader is the identifier (internal/goid) of the goroutine reading
+	// the session, set at each start of readLoop: Close called on it, from
+	// application code the reader runs, does not wait for it.
+	reader atomic.Uint64
 }
 
 type reply struct {
@@ -335,8 +340,10 @@ func (c *Client) onReceived(remote net.Addr, pkt encap.Packet) {
 
 // Close unregisters the session and closes the connection. Pending
 // requests fail with ErrClosed. Close first waits for a write in
-// progress, which ends within the client's timeout (WithTimeout). Close is
-// idempotent. When WithAllowedCommands does not allow UnRegisterSession,
+// progress, which ends within the client's timeout (WithTimeout), and then
+// for the session's reader, except when it is called on the reader, from
+// application code the reader runs (a metrics hook, the logger): the
+// reader then ends when that code returns. Close is idempotent. When WithAllowedCommands does not allow UnRegisterSession,
 // Close only closes the connection and reports the refusal to
 // WithSecurityEvents after the session ended.
 func (c *Client) Close() error {
@@ -356,7 +363,9 @@ func (c *Client) Close() error {
 			_, _ = s.writeBy(encap.Packet{Header: encap.Header{Command: encap.CommandUnRegisterSession, Session: s.handle}}, time.Now().Add(time.Second))
 		}
 		s.close(ethernetip.ErrClosed)
-		<-s.done
+		if id := goid.ID(); id == 0 || s.reader.Load() != id {
+			<-s.done
+		}
 	}
 	c.setState(ethernetip.StateDisconnected, nil)
 	if refused != nil {
@@ -401,6 +410,7 @@ func (c *Client) current(ctx context.Context) (*session, error) {
 // packet on; when that happens as the session ends, the new goroutine only
 // ends it.
 func (c *Client) readLoop(s *session) {
+	s.reader.Store(goid.ID())
 	returned := false
 	defer callback.Resume(&returned, func() {
 		c.log.Warn("session reader ended by application code: reading continues")
