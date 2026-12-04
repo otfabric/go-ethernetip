@@ -277,10 +277,13 @@ var errDecisionFailed = fmt.Errorf("%w: the Authorizer did not return normally",
 // on, as the request handlers are: while it runs, that connection's next
 // packets wait, its place among WithMaxSessions (and the TCP connections
 // they bound) stays taken, and the other connections go on. A discovery
-// request over UDP is asked on the server's UDP goroutine: every UDP
-// request waits. ctx is canceled when the server closes or the connection
-// ends (Server.Disconnect); it has no deadline. A decision that blocks
-// grants nothing and holds what this paragraph names until it returns.
+// request over UDP is asked on a goroutine of its own, at most 32 at a
+// time (LimitDiscoveryDecisions): other UDP requests go on, a request that
+// finds 32 decisions in progress is not answered, and Close does not wait
+// for a decision in progress. ctx is canceled when the server closes or
+// the connection ends (Server.Disconnect); it has no deadline. A decision
+// that blocks grants nothing and holds what this paragraph names until it
+// returns.
 //
 // What does not let the operation start: an error; a panic (logged as
 // application code that did not return normally); a call of
@@ -524,7 +527,7 @@ const (
 	// goroutines ended it with runtime.Goexit (Err matches
 	// ethernetip.ErrCallbackExited). The packet in hand is not answered;
 	// the connection goes on, served by a new goroutine. Reported for the
-	// connection's goroutine and the UDP goroutine.
+	// connection's goroutine and for a UDP discovery decision's goroutine.
 	EventCallbackExited
 )
 
@@ -589,6 +592,9 @@ const (
 	// LimitEmbeddedServices: the services of one Multiple Service Packet
 	// (1000); it answers 0x02.
 	LimitEmbeddedServices
+	// LimitDiscoveryDecisions: the Authorizer's decisions on UDP discovery
+	// requests in progress (32); the request is not answered.
+	LimitDiscoveryDecisions
 )
 
 // String returns the limit's name, for example "sessions".
@@ -608,6 +614,8 @@ func (l Limit) String() string {
 		return "pending-discovery"
 	case LimitEmbeddedServices:
 		return "embedded-services"
+	case LimitDiscoveryDecisions:
+		return "discovery-decisions"
 	default:
 		return fmt.Sprintf("Limit(%d)", uint8(l))
 	}
@@ -661,12 +669,15 @@ type SecurityEvent struct {
 // WithSecurityEvents makes the server report the security events of
 // [SecurityEventKind] to f. f is called synchronously on the goroutine
 // that detected the event: the TCP connection's for most (while it runs,
-// that connection waits), the UDP goroutine's for discovery over UDP (all
-// UDP requests wait), the goroutine of a connection refused at
-// LimitTCPConnections, after that connection closed and without Close
-// waiting for it (one report at a time, see SecurityEvent.Count), a
-// timer's or an I/O connection's for a timeout, and the caller's for
-// Close, Disconnect and CloseConnection. It must return
+// that connection waits), a goroutine of its own for the events of the
+// UDP socket (malformed datagrams, discovery limits; at most 64 wait, and
+// those beyond are dropped and counted, Server.DroppedEvents; Close does
+// not wait for a call in progress), the decision's goroutine for the
+// EventDecision of a UDP discovery request, the goroutine of a connection
+// refused at LimitTCPConnections, after that connection closed and
+// without Close waiting for it (one report at a time, see
+// SecurityEvent.Count), a timer's or an I/O connection's for a timeout,
+// and the caller's for Close, Disconnect and CloseConnection. It must return
 // at once; an application that forwards the events owns the queue, its
 // bound and the count of what it drops. A panic in f is logged and changes
 // nothing the server does; a call of runtime.Goexit ends the handling of

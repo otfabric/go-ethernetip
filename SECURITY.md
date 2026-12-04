@@ -198,9 +198,12 @@ server behaves as before.
 
 A `*server.RefusalError` selects another answer (a CIP status and extended
 status, or an encapsulation status). Every decision runs on the goroutine of
-the TCP connection the operation arrived on, as the request handlers do (a
-UDP discovery on the UDP goroutine): while it runs, that connection's next
-packets wait and the others go on. Its context is canceled when the server
+the TCP connection the operation arrived on, as the request handlers do:
+while it runs, that connection's next packets wait and the others go on. A
+UDP discovery request is decided on a goroutine of its own, at most 32 at a
+time (`server.LimitDiscoveryDecisions`: a request beyond them is not
+answered); other UDP requests go on, and `Server.Close` does not wait for
+a decision in progress. Its context is canceled when the server
 closes or the connection ends (`Server.Disconnect`); an allow returned after
 that refuses (`server.ErrDecisionEnded`), and so do a panic and
 `runtime.Goexit` (the packet in hand is then not answered). Not asked: NOP,

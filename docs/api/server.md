@@ -282,6 +282,9 @@ const (
 	// LimitEmbeddedServices: the services of one Multiple Service Packet
 	// (1000); it answers 0x02.
 	LimitEmbeddedServices
+	// LimitDiscoveryDecisions: the Authorizer's decisions on UDP discovery
+	// requests in progress (32); the request is not answered.
+	LimitDiscoveryDecisions
 )
 ```
 
@@ -424,7 +427,7 @@ func WithAuthorizer(f Authorizer) Option
 
 WithAuthorizer makes the server ask f before it carries out each operation of [OperationKind](#type-operationkind): a TCP connection, a session, a discovery request, every explicit CIP request whatever carries it, every Forward\_Open and Forward\_Close. It is a supplemental decision point: it is asked after the checks of the encapsulation protocol and of the CIP Connection Manager and the server's limits that come before it, which still apply after an allow; it can only refuse what they allow. A nil f leaves the server without one.
 
-f is called on the goroutine of the TCP connection the operation arrived on, as the request handlers are: while it runs, that connection's next packets wait, its place among WithMaxSessions (and the TCP connections they bound) stays taken, and the other connections go on. A discovery request over UDP is asked on the server's UDP goroutine: every UDP request waits. ctx is canceled when the server closes or the connection ends (Server.Disconnect); it has no deadline. A decision that blocks grants nothing and holds what this paragraph names until it returns.
+f is called on the goroutine of the TCP connection the operation arrived on, as the request handlers are: while it runs, that connection's next packets wait, its place among WithMaxSessions (and the TCP connections they bound) stays taken, and the other connections go on. A discovery request over UDP is asked on a goroutine of its own, at most 32 at a time (LimitDiscoveryDecisions): other UDP requests go on, a request that finds 32 decisions in progress is not answered, and Close does not wait for a decision in progress. ctx is canceled when the server closes or the connection ends (Server.Disconnect); it has no deadline. A decision that blocks grants nothing and holds what this paragraph names until it returns.
 
 What does not let the operation start: an error; a panic (logged as application code that did not return normally); a call of runtime.Goexit, which ends the handling of the packet in hand (it is not answered, and the connection goes on, served by a new goroutine); and a nil error returned after Close was called or the connection ended (ErrDecisionEnded). f must not call Server.Close itself (go srv.Close() is fine): Close waits for the connection's goroutine.
 
@@ -558,7 +561,7 @@ WithRunIdleHeader sets the real-time formats of I/O connections: whether consume
 func WithSecurityEvents(f func(SecurityEvent)) Option
 ```
 
-WithSecurityEvents makes the server report the security events of [SecurityEventKind](#type-securityeventkind) to f. f is called synchronously on the goroutine that detected the event: the TCP connection's for most (while it runs, that connection waits), the UDP goroutine's for discovery over UDP (all UDP requests wait), the goroutine of a connection refused at LimitTCPConnections, after that connection closed and without Close waiting for it (one report at a time, see SecurityEvent.Count), a timer's or an I/O connection's for a timeout, and the caller's for Close, Disconnect and CloseConnection. It must return at once; an application that forwards the events owns the queue, its bound and the count of what it drops. A panic in f is logged and changes nothing the server does; a call of runtime.Goexit ends the handling of the packet in hand, as in any callback. The event is a copy.
+WithSecurityEvents makes the server report the security events of [SecurityEventKind](#type-securityeventkind) to f. f is called synchronously on the goroutine that detected the event: the TCP connection's for most (while it runs, that connection waits), a goroutine of its own for the events of the UDP socket (malformed datagrams, discovery limits; at most 64 wait, and those beyond are dropped and counted, Server.DroppedEvents; Close does not wait for a call in progress), the decision's goroutine for the EventDecision of a UDP discovery request, the goroutine of a connection refused at LimitTCPConnections, after that connection closed and without Close waiting for it (one report at a time, see SecurityEvent.Count), a timer's or an I/O connection's for a timeout, and the caller's for Close, Disconnect and CloseConnection. It must return at once; an application that forwards the events owns the queue, its bound and the count of what it drops. A panic in f is logged and changes nothing the server does; a call of runtime.Goexit ends the handling of the packet in hand, as in any callback. The event is a copy.
 
 #### func WithSlot
 
@@ -848,7 +851,7 @@ const (
 	// goroutines ended it with runtime.Goexit (Err matches
 	// ethernetip.ErrCallbackExited). The packet in hand is not answered;
 	// the connection goes on, served by a new goroutine. Reported for the
-	// connection's goroutine and the UDP goroutine.
+	// connection's goroutine and for a UDP discovery decision's goroutine.
 	EventCallbackExited
 )
 ```
@@ -879,6 +882,11 @@ type Server struct {
 	// LimitTCPConnections and not reported yet; limitReporting is held by
 	// the one goroutine reporting them (refuseOverLimit), and limitRemote
 	// is the address of the latest.
+
+	// udpDecisions counts the Authorizer's decisions on UDP discovery
+	// requests in progress, each on a goroutine of its own, at most
+	// maxUDPDecisions; udpEvents reports the security events of the UDP
+	// socket off its goroutine.
 
 	// delayed are the timers of the delayed UDP replies, by a sequence
 	// number; under mu. Close stops them.
@@ -936,7 +944,7 @@ Classes returns the class codes of the registered objects, sorted.
 func (s *Server) Close() error
 ```
 
-Close stops the server: listeners close, sessions end, every connection is closed. It waits for the server's goroutines to end, the request handlers in progress included, except the session goroutine it is called on: a handler may call Close, which then returns while the handler's session goroutine ends when the handler returns. Close is idempotent.
+Close stops the server: listeners close, sessions end, every connection is closed. It waits for the server's goroutines to end, the request handlers in progress included, except the session goroutine it is called on: a handler may call Close, which then returns while the handler's session goroutine ends when the handler returns. It does not wait for the Authorizer's decisions on UDP discovery requests nor for the security events of the UDP socket in progress: they are counted until they return, and what they decide is not answered. Close is idempotent.
 
 #### func (Server) CloseConnection
 
@@ -961,6 +969,14 @@ func (s *Server) Disconnect(conn uint64) bool
 ```
 
 Disconnect ends the TCP connection numbered conn (Peer.Conn): its session is unregistered, its Class 3 connections close, the TCP connection closes. It ends what the Authorizer granted with OpConnection and OpRegisterSession. A request being handled on it is not answered; its handler's context is canceled. It reports whether the connection was open.
+
+#### func (Server) DroppedEvents
+
+```go
+func (s *Server) DroppedEvents() uint64
+```
+
+DroppedEvents returns the number of security events of the UDP socket (malformed datagrams, discovery limits, discovery decisions that did not return normally) that were not reported, because WithSecurityEvents had not yet taken the 64 before them.
 
 #### func (Server) HandleSymbols
 

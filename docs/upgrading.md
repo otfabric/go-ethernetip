@@ -66,3 +66,24 @@ address of the latest. An application that counts refused connections
 adds `Count` instead of counting events. The connection is closed before
 it is reported, and `Server.Close` does not wait for a report in
 progress.
+
+### The server's UDP callbacks run off the UDP goroutine
+
+Before v0.13.0 the Authorizer's decision on a UDP discovery request
+(`OpDiscovery`) and the security events of the UDP socket were called on
+the server's one UDP goroutine. From v0.13.0:
+
+- Each UDP discovery decision runs on a goroutine of its own, at most 32
+  at a time; several may run at once, as decisions for TCP connections
+  already do. A request that finds 32 in progress is not answered and is
+  reported as an `EventLimit` of `LimitDiscoveryDecisions`.
+- The security events of the UDP socket (malformed datagrams, the
+  discovery limits) are reported on a goroutine of their own, in order,
+  at most 64 waiting; `Server.DroppedEvents` counts those dropped beyond.
+  The `EventDecision` of a UDP discovery request is reported on the
+  decision's goroutine.
+- `Server.Close` does not wait for a decision or an event call in
+  progress. A decision that returns after Close answers nothing.
+
+An Authorizer that is already safe for concurrent calls, as decisions for
+TCP connections require, needs no change.

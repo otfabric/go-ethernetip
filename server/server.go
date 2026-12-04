@@ -76,6 +76,12 @@ type Server struct {
 	limitRefused   atomic.Uint64
 	limitReporting atomic.Bool
 	limitRemote    atomic.Pointer[net.Addr]
+	// udpDecisions counts the Authorizer's decisions on UDP discovery
+	// requests in progress, each on a goroutine of its own, at most
+	// maxUDPDecisions; udpEvents reports the security events of the UDP
+	// socket off its goroutine.
+	udpDecisions atomic.Int32
+	udpEvents    *eventLane
 	// delayed are the timers of the delayed UDP replies, by a sequence
 	// number; under mu. Close stops them.
 	delayed    map[uint64]*time.Timer
@@ -107,6 +113,7 @@ func New(opts ...Option) (*Server, error) {
 		inactivity: o.inactivity,
 	}
 	s.sm, _ = o.metrics.(ethernetip.ServerMetrics)
+	s.udpEvents = &eventLane{s: s, wake: make(chan struct{}, 1)}
 	s.identity = newIdentityObject(s)
 	s.assemblies = newAssemblyObject(s)
 	s.cm = newConnectionManager(s)
@@ -342,7 +349,10 @@ func (s *Server) IOAddr() netip.AddrPort {
 // is closed. It waits for the server's goroutines to end, the request
 // handlers in progress included, except the session goroutine it is
 // called on: a handler may call Close, which then returns while the
-// handler's session goroutine ends when the handler returns. Close is
+// handler's session goroutine ends when the handler returns. It does not
+// wait for the Authorizer's decisions on UDP discovery requests nor for
+// the security events of the UDP socket in progress: they are counted
+// until they return, and what they decide is not answered. Close is
 // idempotent.
 func (s *Server) Close() error {
 	caller := goid.ID()
@@ -397,6 +407,9 @@ func (s *Server) Close() error {
 		own.counted = false
 		s.wg.Done()
 	}
+	// No UDP datagram is read any more: the security events of the UDP
+	// socket stop, without waiting for one in progress.
+	s.udpEvents.close()
 	s.wg.Wait()
 	return nil
 }
