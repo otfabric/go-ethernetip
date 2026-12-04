@@ -196,31 +196,29 @@ func (c *Client) TLS() *tls.ConnectionState {
 
 func (c *Client) setState(s ethernetip.State, err error) {
 	c.mu.Lock()
-	changed := c.state != s
+	announce := c.state != s && c.queueLocked(stateReport{s, err})
 	c.state = s
 	c.mu.Unlock()
-	if changed {
-		c.report(stateReport{s, err})
+	if announce {
+		c.announce()
 	}
 }
 
-// report queues state changes for the state handler, in order, and reports
-// the queue unless another goroutine is reporting it: that goroutine then
-// reports these changes too, after the ones queued before them. No lock is
-// held while the handler runs.
-func (c *Client) report(rs ...stateReport) {
+// queueLocked queues state changes for the state handler; c.mu is held,
+// by the code that makes these changes: the reports are queued in the
+// order of the changes. It reports whether the caller is to report the
+// queue (announce), with no lock held: otherwise the goroutine reporting
+// it reports these changes too, after the ones queued before them.
+func (c *Client) queueLocked(rs ...stateReport) bool {
 	if c.opts.stateChange == nil {
-		return
+		return false
 	}
-	c.mu.Lock()
 	c.queued = append(c.queued, rs...)
 	if c.announcing {
-		c.mu.Unlock()
-		return
+		return false
 	}
 	c.announcing = true
-	c.mu.Unlock()
-	c.announce()
+	return true
 }
 
 // announce reports the queued state changes until the queue is empty. When
@@ -328,12 +326,17 @@ func (c *Client) connect(ctx context.Context, a *connectAttempt) error {
 		c.state = ethernetip.StateConnected
 		reports = append(reports, stateReport{ethernetip.StateConnected, nil})
 	}
+	// Queued with the change, before the reader starts: a loss it sees at
+	// once is reported after them.
+	announce := c.queueLocked(reports...)
 	a.err = err
 	close(a.done)
 	c.mu.Unlock()
-	// Reported last, also when application code called meanwhile ends the
-	// goroutine (runtime.Goexit).
-	defer c.report(reports...)
+	if announce {
+		// Reported last, also when application code called meanwhile ends
+		// the goroutine (runtime.Goexit).
+		defer c.announce()
+	}
 	if err != nil {
 		if s != nil {
 			s.close(ethernetip.ErrClosed)
@@ -594,9 +597,9 @@ func (c *Client) endSession(s *session, err error) {
 }
 
 // detach removes the lost session s from the client. The state changes with
-// the session, so that a client never reports Connected without one. It
-// returns whether the state changed: the caller reports it (report) once it
-// released the session.
+// the session, so that a client never reports Connected without one, and
+// its report is queued with the change. It returns whether the caller is
+// to report the queue (announce) once it released the session.
 func (c *Client) detach(s *session, err error) bool {
 	c.mu.Lock()
 	if c.sess != s {
@@ -605,16 +608,11 @@ func (c *Client) detach(s *session, err error) bool {
 	}
 	c.sess = nil
 	c.lastErr = err
-	changed := c.state != ethernetip.StateDisconnected
+	announce := c.state != ethernetip.StateDisconnected && c.queueLocked(stateReport{ethernetip.StateDisconnected, err})
 	c.state = ethernetip.StateDisconnected
 	c.mu.Unlock()
 	c.log.Warn("session lost", "error", err)
-	return changed
-}
-
-// reportLost reports the state change of a session lost with err.
-func (c *Client) reportLost(err error) {
-	c.report(stateReport{ethernetip.StateDisconnected, err})
+	return announce
 }
 
 // dispatch delivers a reply to the request with its sender context.
@@ -645,7 +643,7 @@ func (s *session) close(err error) {
 	// The state handler runs last: application code that ends the
 	// goroutine there (runtime.Goexit) leaves the session released.
 	if s.c.detach(s, err) {
-		defer s.c.reportLost(err)
+		defer s.c.announce()
 	}
 	s.mu.Lock()
 	if s.err != nil {
