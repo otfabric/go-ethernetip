@@ -3,6 +3,7 @@
 package testenv
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -28,5 +29,28 @@ func TestMulticastFailsWhenRequired(t *testing.T) {
 	Multicast(&r, "no route")
 	if r.fatal == "" || r.skip != "" {
 		t.Fatalf("%+v", r)
+	}
+}
+
+// TestExplicitPort: the attempts alternate an ephemeral TCP port, a free
+// UDP number and a random number in [20000, 60000).
+func TestExplicitPort(t *testing.T) {
+	for i := 0; i < 6; i++ {
+		p, err := ExplicitPort(i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, err := strconv.Atoi(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case i%3 == 0 && n != 0:
+			t.Errorf("attempt %d: %d, want 0", i, n)
+		case i%3 == 1 && (n <= 0 || n > 65535):
+			t.Errorf("attempt %d: %d, want a UDP port", i, n)
+		case i%3 == 2 && (n < 20000 || n >= 60000):
+			t.Errorf("attempt %d: %d, want [20000, 60000)", i, n)
+		}
 	}
 }

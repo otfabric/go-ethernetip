@@ -166,6 +166,10 @@ docs/upgrading.md).
   (C4) and `TestCloseAbandonsDropReport` (C11); `TestConnDroppedReplies`,
   `TestDecodeErrorHookExits` and `TestMetricsDoNotReturnNormally` wait for
   the report off the reader.
+- **server**, **e2e**: a test server with a UDP socket tries an ephemeral
+  TCP port, a free UDP number and a random number in turn
+  (`testenv.ExplicitPort`), not consecutive numbers that Windows may
+  exclude.
 - **internal/logx**: `TestLoggerPanics` (C10: every entry path, the
   structured, formatted and context-aware ones and `DebugEnabled`).
 - **server**: `TestLoggerPanicsServer` (C10: with a logger that panics, the

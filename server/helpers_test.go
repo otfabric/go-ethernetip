@@ -17,6 +17,7 @@ import (
 	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/encap"
 	"github.com/otfabric/go-ethernetip/implicit"
+	"github.com/otfabric/go-ethernetip/internal/testenv"
 )
 
 // Assemblies of the test server.
@@ -46,7 +47,8 @@ func startServer(t testing.TB, opts ...Option) *Server {
 // explicit UDP port. The server opens that socket on the number of its TCP
 // port and carries on without one when the number is taken: test packages
 // bind ephemeral UDP ports, and Windows hands out the same numbers for TCP
-// and UDP. A server without its UDP socket is replaced.
+// and UDP. A server without its UDP socket is replaced, on another kind of
+// port (testenv.ExplicitPort).
 func startUDPServer(t testing.TB, opts ...Option) *Server {
 	t.Helper()
 	return startUDPServerWith(t, nil, opts...)
@@ -56,8 +58,8 @@ func startUDPServer(t testing.TB, opts ...Option) *Server {
 // before it listens.
 func startUDPServerWith(t testing.TB, setup func(*Server), opts ...Option) *Server {
 	t.Helper()
-	const attempts = 20
-	for range attempts {
+	const attempts = 30
+	for i := range attempts {
 		s, err := New(append([]Option{WithIOAddress("127.0.0.1:0")}, opts...)...)
 		if err != nil {
 			t.Fatal(err)
@@ -65,12 +67,12 @@ func startUDPServerWith(t testing.TB, setup func(*Server), opts ...Option) *Serv
 		if setup != nil {
 			setup(s)
 		}
-		port, err := freeUDPPort()
+		port, err := testenv.ExplicitPort(i)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if err := s.Listen(net.JoinHostPort("127.0.0.1", port)); err != nil || s.UDPAddr() == nil {
-			t.Logf("port %s is taken: trying another (%v)", port, err)
+			t.Logf("port %s: no TCP listener or UDP socket (%v, UDP %v): trying another", port, err, s.UDPAddr())
 			_ = s.Close()
 			continue
 		}
@@ -79,18 +81,6 @@ func startUDPServerWith(t testing.TB, setup func(*Server), opts ...Option) *Serv
 	}
 	t.Fatalf("no server with a UDP socket in %d attempts", attempts)
 	return nil
-}
-
-// freeUDPPort returns the number of a UDP port on loopback that was free
-// when it was asked for.
-func freeUDPPort() (string, error) {
-	c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = c.Close() }()
-	_, port, err := net.SplitHostPort(c.LocalAddr().String())
-	return port, err
 }
 
 // serve listens on addr and serves s until the end of the test.

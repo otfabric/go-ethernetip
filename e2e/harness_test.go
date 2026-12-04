@@ -126,13 +126,13 @@ func tryStartAdapterAt(t testing.TB, addr string, opts ...server.Option) (*adapt
 // adapter whose UDP socket was not available is replaced.
 func startUDPAdapter(t testing.TB, opts ...server.Option) *adapter {
 	t.Helper()
-	const attempts = 20
-	for range attempts {
-		// The number of a UDP port that was free a moment ago, not the
-		// next ephemeral TCP port: Windows hands out TCP ports in order,
-		// so retries on ephemeral TCP ports can walk a run of UDP numbers
-		// that other packages hold.
-		port, err := freeUDPPort()
+	const attempts = 30
+	for i := range attempts {
+		// Ephemeral TCP ports, free UDP numbers and random numbers in
+		// turn: Windows hands out either kind in order, so retries on one
+		// kind can walk a run of numbers the other protocol cannot use
+		// (UDP numbers that other packages hold, TCP ranges it excludes).
+		port, err := testenv.ExplicitPort(i)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -148,18 +148,6 @@ func startUDPAdapter(t testing.TB, opts ...server.Option) *adapter {
 	}
 	t.Fatalf("no adapter with a UDP socket in %d attempts", attempts)
 	return nil
-}
-
-// freeUDPPort returns the number of a UDP port on loopback that was free
-// when it was asked for.
-func freeUDPPort() (string, error) {
-	c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = c.Close() }()
-	_, port, err := net.SplitHostPort(c.LocalAddr().String())
-	return port, err
 }
 
 func dial(t testing.TB, addr string, opts ...client.Option) *client.Client {
