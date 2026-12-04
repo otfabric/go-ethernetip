@@ -1080,7 +1080,7 @@ UDPAddr returns the address of the UDP explicit socket, or nil.
 func (s *Server) UseListeners(l net.Listener, udp *net.UDPConn, io *implicit.Endpoint) error
 ```
 
-UseListeners makes the server serve sockets the application opened: a TCP (or TLS) listener, an optional UDP socket for ListIdentity, and the I/O endpoint, which the server shares with others (it is not closed by the server). Call Serve next.
+UseListeners makes the server serve sockets the application opened: a TCP (or TLS) listener, an optional UDP socket for ListIdentity, and the I/O endpoint, which the server shares with others (it is not closed by the server). Call Serve next. The server calls the listener's methods without holding its own lock: they may call the server.
 
 ### type ServiceFunc
 

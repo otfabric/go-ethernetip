@@ -14,7 +14,10 @@ import (
 // Implement it to integrate any logging library.
 //
 // Logging is silent by default. Methods are invoked synchronously on the
-// protocol path and must not block.
+// protocol path and must not block. An entry for which a method panics
+// (or a logged value panics while it is formatted) is dropped, and the
+// library goes on; a call of runtime.Goexit ends the goroutine, as in any
+// callback.
 type Logger interface {
 	Debugf(format string, args ...any)
 	Infof(format string, args ...any)

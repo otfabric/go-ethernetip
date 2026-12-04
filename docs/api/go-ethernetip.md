@@ -288,7 +288,7 @@ type Logger interface {
 
 Logger is the logging interface accepted by the client and the server. Implement it to integrate any logging library.
 
-Logging is silent by default. Methods are invoked synchronously on the protocol path and must not block.
+Logging is silent by default. Methods are invoked synchronously on the protocol path and must not block. An entry for which a method panics (or a logged value panics while it is formatted) is dropped, and the library goes on; a call of runtime.Goexit ends the goroutine, as in any callback.
 
 #### func NewSlogLogger
 

@@ -4,12 +4,19 @@
 // plus key-value fields. They go to the application's logger as structured
 // fields when it implements ethernetip.FieldLogger, and as one formatted line
 // otherwise.
+//
+// The application's logger is application code: an entry for which it
+// panics, or for which a logged value panics while it is formatted
+// (Error, String, LogValue), is dropped and counted ([Logger.Failures]);
+// the library goes on. A runtime.Goexit in it cannot be stopped and ends
+// the goroutine, as in any callback.
 package logx
 
 import (
 	"context"
 	"fmt"
 	"strings"
+	"sync/atomic"
 
 	ethernetip "github.com/otfabric/go-ethernetip"
 )
@@ -23,6 +30,9 @@ type Logger struct {
 	static []any                    // component fields, for the context path
 	prefix string                   // for the formatted path
 	debug  func() bool
+	// failures counts the entries the application's logger did not
+	// write because it panicked; shared by the loggers With derives.
+	failures *atomic.Uint64
 }
 
 // New returns a logger for a component ("client", "server"). kv are fields
@@ -31,7 +41,7 @@ func New(base ethernetip.Logger, component string, kv ...any) *Logger {
 	if base == nil {
 		return nil
 	}
-	l := &Logger{base: base, prefix: "ethernetip " + component}
+	l := &Logger{base: base, prefix: "ethernetip " + component, failures: new(atomic.Uint64)}
 	l.static = append([]any{"component", "ethernetip." + component}, kv...)
 	if fl, ok := base.(ethernetip.FieldLogger); ok {
 		l.fields = fl.With(l.static...)
@@ -60,10 +70,34 @@ func (l *Logger) With(kv ...any) *Logger {
 	return &c
 }
 
+// Failures returns the number of entries dropped because the application's
+// logger panicked while writing them.
+func (l *Logger) Failures() uint64 {
+	if l == nil {
+		return 0
+	}
+	return l.failures.Load()
+}
+
+// recoverEntry is deferred by each entry: a panic of the application's
+// logger drops the entry and is counted.
+func (l *Logger) recoverEntry() {
+	if recover() != nil {
+		l.failures.Add(1)
+	}
+}
+
 // DebugEnabled reports whether a debug entry would be written. It is true
 // unless the application's logger says otherwise.
 func (l *Logger) DebugEnabled() bool {
-	return l != nil && (l.debug == nil || l.debug())
+	if l == nil {
+		return false
+	}
+	if l.debug == nil {
+		return true
+	}
+	defer l.recoverEntry()
+	return l.debug()
 }
 
 // format renders fields as " key=value ...".
@@ -81,8 +115,11 @@ func (l *Logger) line(msg string, kv []any) string {
 
 // Debug writes a debug entry.
 func (l *Logger) Debug(msg string, kv ...any) {
+	if l == nil {
+		return
+	}
+	defer l.recoverEntry()
 	switch {
-	case l == nil:
 	case l.fields != nil:
 		l.fields.DebugKV(msg, kv...)
 	default:
@@ -92,8 +129,11 @@ func (l *Logger) Debug(msg string, kv ...any) {
 
 // Info writes an informational entry.
 func (l *Logger) Info(msg string, kv ...any) {
+	if l == nil {
+		return
+	}
+	defer l.recoverEntry()
 	switch {
-	case l == nil:
 	case l.fields != nil:
 		l.fields.InfoKV(msg, kv...)
 	default:
@@ -103,8 +143,11 @@ func (l *Logger) Info(msg string, kv ...any) {
 
 // Warn writes a warning.
 func (l *Logger) Warn(msg string, kv ...any) {
+	if l == nil {
+		return
+	}
+	defer l.recoverEntry()
 	switch {
-	case l == nil:
 	case l.fields != nil:
 		l.fields.WarnKV(msg, kv...)
 	default:
@@ -114,8 +157,11 @@ func (l *Logger) Warn(msg string, kv ...any) {
 
 // Error writes an error entry.
 func (l *Logger) Error(msg string, kv ...any) {
+	if l == nil {
+		return
+	}
+	defer l.recoverEntry()
 	switch {
-	case l == nil:
 	case l.fields != nil:
 		l.fields.ErrorKV(msg, kv...)
 	default:
@@ -130,6 +176,7 @@ func (l *Logger) DebugContext(ctx context.Context, msg string, kv ...any) {
 		return
 	}
 	if l.ctx != nil {
+		defer l.recoverEntry()
 		l.ctx.DebugContext(ctx, msg, append(append([]any(nil), l.static...), kv...)...)
 		return
 	}
@@ -142,6 +189,7 @@ func (l *Logger) WarnContext(ctx context.Context, msg string, kv ...any) {
 		return
 	}
 	if l.ctx != nil {
+		defer l.recoverEntry()
 		l.ctx.WarnContext(ctx, msg, append(append([]any(nil), l.static...), kv...)...)
 		return
 	}

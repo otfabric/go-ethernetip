@@ -139,3 +139,55 @@ func TestFieldAndContextLogger(t *testing.T) {
 		t.Error("slog handler at info level must disable debug")
 	}
 }
+
+// panicking is a logger whose every method panics; it implements
+// FieldLogger, ContextLogger and DebugEnabled.
+type panicking struct{}
+
+func (panicking) Debugf(string, ...any)                        { panic("logger") }
+func (panicking) Infof(string, ...any)                         { panic("logger") }
+func (panicking) Warnf(string, ...any)                         { panic("logger") }
+func (panicking) Errorf(string, ...any)                        { panic("logger") }
+func (panicking) DebugKV(string, ...any)                       { panic("logger") }
+func (panicking) InfoKV(string, ...any)                        { panic("logger") }
+func (panicking) WarnKV(string, ...any)                        { panic("logger") }
+func (panicking) ErrorKV(string, ...any)                       { panic("logger") }
+func (p panicking) With(...any) ethernetip.FieldLogger         { return p }
+func (panicking) DebugContext(context.Context, string, ...any) { panic("logger") }
+func (panicking) InfoContext(context.Context, string, ...any)  { panic("logger") }
+func (panicking) WarnContext(context.Context, string, ...any)  { panic("logger") }
+func (panicking) ErrorContext(context.Context, string, ...any) { panic("logger") }
+func (panicking) DebugEnabled() bool                           { panic("logger") }
+
+// plainOnly hides every interface of panicking but Logger.
+type plainOnly struct{ ethernetip.Logger }
+
+// TestLoggerPanics (C10): an entry the application's logger panics for is
+// dropped and counted, on every path; the caller goes on.
+func TestLoggerPanics(t *testing.T) {
+	ctx := context.Background()
+	for _, base := range []ethernetip.Logger{panicking{}, plainOnly{panicking{}}} {
+		l := New(base, "test")
+		l.Debug("x")
+		l.Info("x")
+		l.Warn("x")
+		l.Error("x")
+		l.DebugContext(ctx, "x")
+		l.WarnContext(ctx, "x")
+		_ = l.DebugEnabled()
+		want := uint64(6)
+		if _, ok := base.(panicking); ok {
+			want = 7 // DebugEnabled too
+		}
+		if n := l.Failures(); n != want {
+			t.Errorf("%T: %d failures, want %d", base, n, want)
+		}
+		if n := l.With("k", "v").Failures(); n != want {
+			t.Errorf("%T: With does not share the count: %d", base, n)
+		}
+	}
+	var nilLogger *Logger
+	if nilLogger.Failures() != 0 {
+		t.Error("nil logger counts failures")
+	}
+}

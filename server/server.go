@@ -243,7 +243,8 @@ func (s *Server) Listen(addr string) error {
 // UseListeners makes the server serve sockets the application opened: a
 // TCP (or TLS) listener, an optional UDP socket for ListIdentity, and the
 // I/O endpoint, which the server shares with others (it is not closed by
-// the server). Call Serve next.
+// the server). Call Serve next. The server calls the listener's methods
+// without holding its own lock: they may call the server.
 func (s *Server) UseListeners(l net.Listener, udp *net.UDPConn, io *implicit.Endpoint) error {
 	if l == nil || io == nil {
 		return invalidOption("nil listener or I/O endpoint")
@@ -253,22 +254,26 @@ func (s *Server) UseListeners(l net.Listener, udp *net.UDPConn, io *implicit.End
 
 func (s *Server) serveOn(l net.Listener, udp *net.UDPConn, ep *implicit.Endpoint, ownIO bool) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed || s.listening {
-		_ = l.Close()
-		if udp != nil {
-			_ = udp.Close()
-		}
-		if ownIO {
-			_ = ep.Close()
-		}
-		if s.closed {
-			return ethernetip.ErrClosed
-		}
-		return invalidOption("server already listening")
+	if !s.closed && !s.listening {
+		s.tcp, s.udp, s.io, s.ownIO, s.listening = l, udp, ep, ownIO, true
+		s.mu.Unlock()
+		return nil
 	}
-	s.tcp, s.udp, s.io, s.ownIO, s.listening = l, udp, ep, ownIO, true
-	return nil
+	closed := s.closed
+	s.mu.Unlock()
+	// After unlocking: l may be the application's listener (UseListeners),
+	// whose Close is application code.
+	_ = l.Close()
+	if udp != nil {
+		_ = udp.Close()
+	}
+	if ownIO {
+		_ = ep.Close()
+	}
+	if closed {
+		return ethernetip.ErrClosed
+	}
+	return invalidOption("server already listening")
 }
 
 // Serve serves the sockets opened by Listen or UseListeners until Close,
@@ -318,11 +323,13 @@ func (s *Server) Serve() error {
 // Listen.
 func (s *Server) Addr() net.Addr {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.tcp == nil {
+	l := s.tcp
+	s.mu.Unlock()
+	if l == nil {
 		return nil
 	}
-	return s.tcp.Addr()
+	// After unlocking: l may be the application's listener (UseListeners).
+	return l.Addr()
 }
 
 // UDPAddr returns the address of the UDP explicit socket, or nil.

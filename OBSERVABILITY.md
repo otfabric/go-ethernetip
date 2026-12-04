@@ -17,7 +17,8 @@ take a `ethernetip.Logger` (`WithLogger`):
 
 Messages are constant strings ("session registered", "connection opened",
 "Forward_Open refused", "I/O connection timed out", ...): filter on them.
-Debug entries are only built when the handler is enabled for debug.
+Debug entries are only built when the handler is enabled for debug. An
+entry for which the logger panics is dropped and the library goes on.
 
 Application code that does not return normally (a handler, a callback, a
 metrics hook, the state handler) is logged at Error level with the message
