@@ -274,7 +274,9 @@ func waiting(t reporterF, done <-chan struct{}, waiter string, in []string, d ti
 }
 
 // waitsIn reports whether stack waits in sync.(*WaitGroup).Wait called from
-// a function whose name contains waiter, with each of in in the stack.
+// a function whose name contains waiter, or in the Wait of an
+// internal/workers group called from it (directly or through Shutdown),
+// with each of in in the stack.
 func waitsIn(stack, waiter string, in []string) bool {
 	for _, f := range in {
 		if !strings.Contains(stack, f) {
@@ -285,6 +287,9 @@ func waitsIn(stack, waiter string, in []string) bool {
 	for i, l := range lines {
 		// A function's line, its file's line, then its caller's line.
 		if strings.HasPrefix(l, "sync.(*WaitGroup).Wait(") && i+2 < len(lines) && strings.Contains(lines[i+2], waiter) {
+			return true
+		}
+		if strings.Contains(l, "/internal/workers.(*Group).Wait(") && strings.Contains(strings.Join(lines[i+1:], "\n"), waiter) {
 			return true
 		}
 	}

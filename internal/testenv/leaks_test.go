@@ -203,6 +203,9 @@ func TestWaitsIn(t *testing.T) {
 		"sync.(*WaitGroup).Wait(0x1)\n\twaitgroup.go:1 +0x1\n" +
 		module + "implicit.(*Connection).close(0x1)\n\tconnection.go:1 +0x1\n" +
 		module + "implicit.(*Endpoint).Close(0x1)\n\tendpoint.go:1 +0x1"
+	group := "goroutine 8 [select]:\n" + module + "internal/workers.(*Group).Wait(0x1)\n\tworkers.go:1 +0x1\n" +
+		module + "server.(*Server).Shutdown(0x1)\n\tserver.go:1 +0x1\n" +
+		module + "server.(*Server).Close(0x1)\n\tserver.go:2 +0x1"
 	for _, tc := range []struct {
 		stack, waiter string
 		in            []string
@@ -214,6 +217,8 @@ func TestWaitsIn(t *testing.T) {
 		{stack, "implicit.(*Connection).", []string{"server."}, false},
 		{"goroutine 7 [semacquire]:\nsync.(*WaitGroup).Wait(0x1)\n\twaitgroup.go:1 +0x1", "implicit.", nil, false},
 		{"goroutine 7 [chan receive]:\n" + module + "implicit.(*Connection).close(0x1)", "implicit.", nil, false},
+		{group, "server.(*Server).Close", nil, true},
+		{group, "implicit.", nil, false},
 	} {
 		if got := waitsIn(tc.stack, tc.waiter, tc.in); got != tc.want {
 			t.Errorf("waitsIn(%q, %q, %q) = %v, want %v", tc.stack, tc.waiter, tc.in, got, tc.want)
