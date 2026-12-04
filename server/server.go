@@ -393,11 +393,12 @@ func (s *Server) Close() error {
 // events of the UDP socket or for a report of LimitTCPConnections in
 // progress: they are counted until they return, what they decide is not
 // answered, and no such report starts once Shutdown returned. The reports
-// of connections that timed out (security events, ServerMetrics,
-// logging), which the server makes on a goroutine of its own, are made
-// until ctx ends; those still waiting then are dropped and counted
-// (DroppedReports), and one in progress is counted until it returns. Shutdown and Close are idempotent: a second call
-// returns nil at once.
+// of the connections Shutdown ends, and of those that timed out before
+// (security events, ServerMetrics, logging), are made on a goroutine of
+// the server's own, never on Shutdown's caller, until ctx ends; those
+// still waiting then are dropped and counted (DroppedReports), and one in
+// progress is counted until it returns. Shutdown and Close are
+// idempotent: a second call returns nil at once.
 func (s *Server) Shutdown(ctx context.Context) error {
 	caller := goid.ID()
 	s.mu.Lock()
@@ -407,6 +408,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	}
 	s.closed = true
 	s.cancel()
+	s.cm.shutdown.Store(true)
 	l, udp, ep, ownIO := s.tcp, s.udp, s.io, s.ownIO
 	// Every TCP connection, not only the registered ones: one that never
 	// registers would otherwise hold Close until its inactivity timeout.

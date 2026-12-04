@@ -689,10 +689,11 @@ type SecurityEvent struct {
 // refused at LimitTCPConnections, after that connection closed and
 // without Close waiting for it (one report at a time, see
 // SecurityEvent.Count), the server's report lane for the
-// EventCIPConnectionClosed of a connection that timed out (one call at a
-// time, never on the timer or the I/O connection that detected the
-// timeout; at most 64 wait, and those beyond are dropped and counted,
-// Server.DroppedReports), and the caller's for Close, Disconnect and
+// EventCIPConnectionClosed of a connection that timed out or that Close or
+// Shutdown ended (one call at a time, never on the timer or the I/O
+// connection that detected the timeout, nor on the caller of Close; at
+// most 64 wait, and those beyond are dropped and counted,
+// Server.DroppedReports), and the caller's for Disconnect and
 // CloseConnection. It must return
 // at once; an application that forwards the events owns the queue, its
 // bound and the count of what it drops. A panic in f is logged and changes
