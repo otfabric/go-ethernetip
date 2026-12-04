@@ -153,3 +153,21 @@ func TestClass3TimeoutReportAtClose(t *testing.T) {
 		t.Fatalf("%d timeout reports counted after they returned", n)
 	}
 }
+
+// TestClass3TimeoutAfterClose: a Class 3 timer that fires once the server
+// closed reports nothing; Close removed its connection.
+func TestClass3TimeoutAfterClose(t *testing.T) {
+	var reported atomic.Int32
+	s := startServer(t, WithSecurityEvents(func(e SecurityEvent) {
+		if e.Kind == EventCIPConnectionClosed && errors.Is(e.Err, ethernetip.ErrTimeout) {
+			reported.Add(1)
+		}
+	}))
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s.cm.timedOut(&explicitConn{})
+	if n := reported.Load(); n != 0 || s.cm.timeouts.Load() != 0 {
+		t.Fatalf("%d timeouts reported after Close, %d counted", n, s.cm.timeouts.Load())
+	}
+}
