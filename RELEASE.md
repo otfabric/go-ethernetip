@@ -7,21 +7,34 @@
 
 ## Summary
 
-A minor release on v0.12.0 with the first fixes of engineering policy 1.8
-(CONC-R01, application code outside internal locks), from the gap
-assessment in otfabric/engineering `audit/reviews/policy-1.8/go-ethernetip.md`.
-It closes ENIP-5 (a client metrics hook ran under the session's write
-lock), ENIP-6 (a) (`Client.Close` from code the session's reader runs
-waited for that reader), ENIP-4 (`logix.TagServer.CheckRead` ran under
-the tag database's read lock) and ENIP-1 (the application's implicit I/O
-data callbacks ran on the I/O endpoint's receiving goroutine, which every
-connection shares). Two methods are added and none is removed or
-changed; `CheckRead`, `Assembly.OnWrite` for I/O data and
-`IOConfig.OnInput` change their documented execution (Breaking,
-docs/upgrading.md). The other findings of the assessment (ENIP-2,
-ENIP-3, the rest of ENIP-6, ENIP-7 to ENIP-13) stay open, and the
-repository stays on policy 1.7: this release claims no policy 1.8
-compliance.
+A minor release on v0.12.0 with the fixes of engineering policy 1.8
+(CONC-R01 and CONC-R02: application code outside internal locks and off
+shared goroutines, with bounded impact), from the gap assessment in
+otfabric/engineering `audit/reviews/policy-1.8/go-ethernetip.md`, and
+three security fixes.
+
+- Closed: ENIP-1 (implicit I/O data callbacks ran on the I/O endpoint's
+  receiving goroutine, which every connection shares), ENIP-2,
+  GHSA-7hv6-7q96-x928 (reports of the TCP connection limit), ENIP-4
+  (`logix.TagServer.CheckRead` ran under the tag database's read lock),
+  ENIP-5 (a client metrics hook ran under the session's write lock),
+  ENIP-6 (a) (`Client.Close` from code the session's reader runs waited
+  for that reader; transitional, by goroutine identity), ENIP-7,
+  GHSA-2f5f-phj9-7crf (the Authorizer and security events of UDP
+  discovery ran on the server's one UDP goroutine), and ENIP-8,
+  GHSA-xqrx-qj65-2v79 (`IOMetrics.OnIODropped` ran on the I/O endpoint's
+  receiving goroutine for every dropped datagram).
+- Mitigated, not closed: `IOMetrics.OnIOSent` and `OnIOReceived` still run
+  on the cyclic goroutines; their documentation now says so and shows a
+  hook that does not block.
+- Open: ENIP-3, the rest of ENIP-6, and ENIP-9 to ENIP-13. The repository
+  stays on policy 1.7: this release claims no policy 1.8 compliance.
+
+Exported identifiers are added and none is removed or changed (gorelease:
+compatible). `CheckRead`, `Assembly.OnWrite` for I/O data,
+`IOConfig.OnInput`, the server's UDP discovery callbacks, the reports of
+the TCP connection limit and `OnIODropped` change their documented
+execution (Breaking, docs/upgrading.md).
 
 ## Changes
 
@@ -57,6 +70,43 @@ compliance.
   signals, without allocating, and nothing changes without a callback.
   `implicit.Config.OnData` stays on the receiving goroutine and is
   documented as an engine hook that copies and returns. Closes ENIP-1.
+- **server**: a TCP connection refused at `LimitTCPConnections` is closed,
+  and no longer counts for the server, before it is reported. At most one
+  report of that limit is in flight: connections refused while it runs
+  are counted, and the next report carries their number
+  (`SecurityEvent.Count`, new) and the address of the latest. Before,
+  each refused connection was reported on its own goroutine, which
+  `Server.Close` waited for. `Server.Close` does not wait for a report in
+  progress, and nothing is reported once the server is closing. Closes
+  ENIP-2 (GHSA-7hv6-7q96-x928).
+- **server**: the UDP socket's goroutine runs no application code. The
+  Authorizer's decision on a UDP discovery request runs on a goroutine of
+  its own, at most 32 at a time: a request that finds 32 in progress is
+  not answered and is reported as `LimitDiscoveryDecisions` (new). The
+  security events of the UDP socket (malformed datagrams, discovery
+  limits) are reported on a goroutine of their own, at most 64 waiting;
+  those beyond are dropped and counted (`Server.DroppedEvents`, new). A
+  decision or event consumer that blocks therefore delays no other UDP
+  request. `Server.Close` does not wait for a decision or an event call
+  in progress: each is counted until it returns, and an allow returned
+  after Close answers nothing (`ErrDecisionEnded`). `Server.Close` called
+  from either returns. The Authorizer may now be called for several UDP
+  discovery requests at once, as it already is for TCP connections.
+  Closes ENIP-7 (GHSA-2f5f-phj9-7crf).
+- **implicit, server, scanner**: `IOMetrics.OnIODropped` is no longer
+  called on the I/O endpoint's receiving goroutine. The receiving
+  goroutine counts the drop per reason and signals a goroutine of the
+  endpoint (the delivery lane of ENIP-1), without blocking or allocating;
+  that goroutine calls `OnIODropped` once per reason with drops since its
+  previous call, with the address of the latest. Drops reported together
+  are counted in `EndpointStats.DropReportsCoalesced` (new);
+  `Endpoint.Stats` and `Connection.Stats` count every drop, as before. An
+  `OnIODropped` that blocks therefore no longer delays the I/O of any
+  connection; it delays only the next `OnIODropped` calls.
+  `Endpoint.Close`, and the server's and scanner's `Close`, do not wait
+  for an `OnIODropped` call in progress. No executor is added to the
+  cyclic path: the receiving goroutine does what it did, with a counter
+  and a signal in place of the call. Closes ENIP-8 (GHSA-xqrx-qj65-2v79).
 
 Consumers (engineering `audit/dependency-graph.md`): ethernetipctl's
 adapter sets a `CheckRead` that reads a map built before the server
@@ -67,18 +117,21 @@ into a bounded queue; ethernetip-interop's own adapter echoes outputs to
 inputs, and its client records the first `OnInput`. Each keeps working
 with the latest value; ethernetipctl's events and samples then leave out
 superseded values, which `Superseded` counts (its sampler is quick, so
-this happens only when the receiving side is starved). No change is
-needed in lockstep.
+this happens only when the receiving side is starved). Neither sets
+`WithAuthorizer` or `WithSecurityEvents`, and ethernetipctl's adapter
+metrics implement no `IOMetrics` (ethernetipctl ce22091,
+`internal/adapter/run.go`). No change is needed in lockstep.
 
 ### Additions
 
 - **server**: `Assembly.Superseded()`, the I/O writes `OnWrite` was not
-  called for because later data replaced them.
+  called for because later data replaced them; `Server.DroppedEvents()`,
+  the security events of the UDP socket that were dropped because 64 were
+  waiting; `LimitDiscoveryDecisions`, the UDP discovery decisions in
+  progress; `SecurityEvent.Count`, the number of TCP connections a report
+  of `LimitTCPConnections` covers.
 - **scanner**: `IO.Superseded()`, the inputs `OnInput` was not called for
   because a later input replaced them.
-
-### Additions
-
 - **implicit**: `EndpointStats.DropReportsCoalesced`, the dropped
   datagrams `OnIODropped` reported together with others of the same
   reason.
@@ -100,6 +153,11 @@ needed in lockstep.
   (`internal/goid`), as `Server.Close` already does for session
   goroutines. This is transitional: the target design accounts hook
   executions instead of identifying goroutines. Closes ENIP-6 (a).
+- **ethernetip**: the `Metrics` documentation no longer suggests a send on
+  a buffered channel, which blocks once the channel is full. It shows a
+  send in a `select` with a `default` case that counts what it drops, and
+  says what blocks when a hook blocks. `IOMetrics` says which of its
+  methods run on the cyclic goroutines (`OnIOSent`, `OnIOReceived`).
 
 ### Tests
 
@@ -124,13 +182,31 @@ needed in lockstep.
 - internal/latest: the delivery lane, with C1, C4, C5, C10, C11 and C12
   tests at 100% coverage. internal/testenv: `Abandoned`, which tells an
   abandoned application callback apart from a leaked library worker.
+- server: `TestTCPLimitReportBounded` (C5), `TestTCPLimitReportAbandonedAtClose`
+  (C11: the abandoned report is the only goroutine left, then none);
+  `TestUDPDecisionBlocks` (C1), `TestUDPCallbackCallsClose` (C4),
+  `TestUDPDecisionBudget` (C5), `TestUDPEventsBounded` (C5, C8: the exact
+  number dropped), `TestUDPDecisionAbandonedAtClose` (C7, C11: the
+  abandoned decision is the only goroutine left, its late allow answers
+  nothing, then none is left), `TestUDPDecisionExits` and
+  `TestUDPEventsExit` (C10).
+- implicit: `TestDropHookBlocks` (C1, C5: an established connection
+  receives its data for ten of its timeouts while `OnIODropped` blocks;
+  the drops meanwhile are counted and coalesced), `TestDropAllocations`
+  (C12: a drop allocates nothing more with `IOMetrics` than without),
+  `TestDropHookCallsClose` (C4), `TestCloseAbandonsDropHook` (C11);
+  `TestIOMetricsDoNotReturnNormally` and `TestIOMetricsExit` (C10) now
+  cover `OnIODropped` on its own goroutine.
 
 ### Documentation
 
 - docs/upgrading.md (new): what to check when moving to v0.13.0;
   docs/LOGIX.md and the `CheckRead` documentation; TESTING.md, rows L9,
-  L10 and L11; API.md, ARCHITECTURE.md, docs/IMPLICIT.md and
-  docs/OBJECTS.md for the delivery of I/O data.
+  L10, L11 and L12; API.md, ARCHITECTURE.md, docs/IMPLICIT.md and
+  docs/OBJECTS.md for the delivery of I/O data; SECURITY.md and
+  docs/LIMITATIONS.md for the UDP discovery decisions; the `Metrics` and
+  `IOMetrics` documentation and OBSERVABILITY.md for metrics hooks that
+  must not block.
 
 ---
 
