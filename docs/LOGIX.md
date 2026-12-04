@@ -54,8 +54,10 @@ normally, the server logs it and answers 0x10; the tag stays written.
 
 `CheckRead` and `CheckWrite` let the application refuse a tag's reads and
 writes, by name and by instance alike, with a general status of its
-choice. `CheckRead` is asked with the database locked for reading, so it
-must be quick and must not call the `TagServer`'s methods. `CheckWrite` is
+choice. `CheckRead` is asked without the lock: it may take time and may
+call the `TagServer`'s methods; it holds only the session of the request
+it is asked for, and an allowed read is served with the tag's data as it is
+after the check. `CheckWrite` is
 asked with the whole value the write would leave, without the lock: it may
 take time (forward the value to a device, say), and the tag reads its old
 value meanwhile. Only when it answers success is the write applied, to the

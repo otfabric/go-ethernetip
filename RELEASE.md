@@ -1,5 +1,74 @@
 # go-ethernetip Releases
 
+## v0.13.0
+
+**Date:** 2026-12-04
+**Previous release:** v0.12.0
+
+## Summary
+
+A minor release on v0.12.0 with the first fixes of engineering policy 1.8
+(CONC-R01, application code outside internal locks), from the gap
+assessment in otfabric/engineering `audit/reviews/policy-1.8/go-ethernetip.md`.
+It closes ENIP-5 (a client metrics hook ran under the session's write
+lock) and ENIP-4 (`logix.TagServer.CheckRead` ran under the tag
+database's read lock). No exported identifier is added, removed or
+changed; `CheckRead` runs without the lock, which changes its documented
+contract (Breaking, docs/upgrading.md). The other findings of the
+assessment (ENIP-1 to ENIP-3, ENIP-6 to ENIP-13) stay open, and the
+repository stays on policy 1.7: this release claims no policy 1.8
+compliance.
+
+## Changes
+
+### Breaking
+
+- **logix**: `TagServer.CheckRead` is called without the database's lock,
+  as `CheckWrite` is, not with it locked for reading. It may call the
+  TagServer's methods (`Get`, `Set` included), writes and `Set` from other
+  goroutines go on while it runs, and the read it allows is served with
+  the tag's data as it is after the check. A success returned after the
+  server closed or the request's connection ended serves nothing: the
+  request is answered with general status 0x10 (device state conflict).
+  The check holds only the session of the request it is asked for: a
+  check that waits for an access-control service no longer stops the
+  reads and writes of other sessions or the application's `Set`. Closes
+  ENIP-4.
+
+Consumers (engineering `audit/dependency-graph.md`): ethernetipctl's
+adapter sets a `CheckRead` that reads a map built before the server
+starts, which needs no lock; ethernetip-interop's own adapter sets none.
+No change is needed in lockstep.
+
+### Fixes
+
+- **client**: `Metrics.OnPacketSent` is called after the session's write
+  lock is released, as on the server. `Client.Close` called from it no
+  longer waits for ever, a request sent from it (with a turn free,
+  `WithMaxPending`) no longer waits for ever, and a slow hook delays only
+  the request whose packet was written, which still holds its turn: other
+  writers of the session and `Close` go on. The documented contract
+  ("called after an encapsulation packet was written") is unchanged.
+  Closes ENIP-5.
+
+### Tests
+
+- client: `TestOnPacketSentCallsClose` (C4), `TestOnPacketSentSendsRequest`
+  (C2), `TestOnPacketSentBlocks` (C1).
+- logix: `TestTagServerCheckReadBlocks` (C1),
+  `TestTagServerCheckReadCallsTagServer` (C2, C3),
+  `TestTagServerCheckReadLateAllow` (C7); `TestTagServerHooksFail` (C10)
+  now also shows that a `CheckRead` that panics or calls `runtime.Goexit`
+  holds no lock.
+
+### Documentation
+
+- docs/upgrading.md (new): what to check when moving to v0.13.0;
+  docs/LOGIX.md and the `CheckRead` documentation; TESTING.md, rows L9,
+  L10 and L11.
+
+---
+
 ## v0.12.0
 
 **Date:** 2026-11-30

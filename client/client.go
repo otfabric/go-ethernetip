@@ -550,18 +550,20 @@ func (s *session) write(pkt encap.Packet) error {
 
 // writeBy writes pkt with the write deadline dl (none when zero), set in
 // the same critical section as the write. It returns the number of octets
-// written.
+// written. Metrics.OnPacketSent runs after the write lock is released, as
+// on the server: a hook that writes (Close's UnRegisterSession, a request)
+// or that takes time holds no other writer of the session.
 func (s *session) writeBy(pkt encap.Packet, dl time.Time) (int, error) {
 	b, err := pkt.AppendTo(make([]byte, 0, encap.HeaderSize+len(pkt.Data)))
 	if err != nil {
 		return 0, err
 	}
 	s.wmu.Lock()
-	defer s.wmu.Unlock()
 	if !dl.IsZero() {
 		_ = s.conn.SetWriteDeadline(dl)
 	}
 	n, err := s.conn.Write(b)
+	s.wmu.Unlock()
 	if err != nil {
 		return n, err
 	}

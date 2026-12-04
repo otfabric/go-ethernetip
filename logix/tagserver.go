@@ -151,10 +151,16 @@ func (ts *TagServer) OnWrite(f func(name string)) {
 // CheckRead sets a function asked before a tag, or a part of it, is read,
 // with the tag's full name: a status other than success is the answer
 // instead of the data, as a controller answers for a tag it cannot serve
-// now. It is called with the database locked for reading, as a handler of
-// the request (see server.Object): it must be quick and must not call the
-// TagServer's methods (Get and Set included: a read lock taken again can
-// deadlock behind a waiting write). nil (the default) serves every read.
+// now. It is called without the database's lock, as a handler of the
+// request (see server.Object), so it may call the TagServer's methods (Get
+// and Set included), and writes and Set go on while it runs. The request
+// waits for it: it holds that request's session only, and a request of
+// another session or the application's Set does not wait for it. A read it
+// allows is served with the tag's data as it is after the check. A success
+// returned after the server closed or the request's connection ended
+// serves nothing (the request is answered with general status 0x10). A
+// panic refuses the read (0x10), and a call of runtime.Goexit refuses it
+// too (the request is not answered). nil (the default) serves every read.
 func (ts *TagServer) CheckRead(f func(name string) cip.GeneralStatus) {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
@@ -561,16 +567,27 @@ func (ts *TagServer) serveTag(ctx context.Context, e *tagEntry, r *server.Reques
 	switch r.Service {
 	case cip.ServiceReadTag, cip.ServiceReadTagFragmented:
 		ts.mu.RLock()
-		defer ts.mu.RUnlock()
 		t, fail := ts.resolve(e, path)
+		check := ts.checkRd
+		ts.mu.RUnlock()
 		if fail != nil {
 			return *fail
 		}
-		if f := ts.checkRd; f != nil {
-			if st := f(t.full); st != cip.StatusSuccess {
+		if check != nil {
+			if st := check(t.full); st != cip.StatusSuccess {
 				return cip.Response{Status: st}
 			}
+			if ctx.Err() != nil {
+				// Allowed after the server closed or the request's
+				// connection ended: nothing is read.
+				return cip.Response{Status: cip.StatusDeviceStateConflict}
+			}
 		}
+		// The data is read as it is now, after the check. t stays valid
+		// without the lock: tags and templates are only ever added, and a
+		// tag's data is never reallocated.
+		ts.mu.RLock()
+		defer ts.mu.RUnlock()
 		return ts.read(t, r)
 	case cip.ServiceWriteTag, cip.ServiceWriteTagFragmented, cip.ServiceReadModifyWriteTag:
 		ts.mu.Lock()
