@@ -254,13 +254,26 @@ type IOMetrics interface {
 	// connection.
 	OnIOReceived(connID uint32, size int)
 
-	// OnIODropped is called for an I/O datagram that was dropped: unknown
-	// connection ID, stale sequence number, wrong size, malformed.
+	// OnIODropped reports I/O datagrams that were dropped (the reasons of
+	// implicit.DropMalformed and the other Drop constants: malformed,
+	// unknown connection ID, wrong source, wrong size, stale sequence
+	// number); remote is the source of the latest. It is called on a
+	// goroutine of the endpoint's own, one call at a time, never on the
+	// goroutine that receives the datagrams. Drops of a reason that occur
+	// while a call is in progress or waits are reported together by one
+	// later call: the calls are at most as many as the drops, and
+	// implicit.EndpointStats.DropReportsCoalesced counts the drops not
+	// reported by a call of their own. The endpoint's and the connections'
+	// counters (implicit.Endpoint.Stats, implicit.Connection.Stats) count
+	// every drop. An OnIODropped that blocks delays only the next
+	// OnIODropped calls; Close does not wait for one in progress.
 	OnIODropped(remote net.Addr, reason string)
 }
 ```
 
 IOMetrics is an optional extension of [Metrics](#type-metrics) for implicit (Class 0/1) traffic, for a scanner or a server.
+
+OnIOSent and OnIOReceived are called on the I/O endpoint's cyclic goroutines: one that blocks delays the I/O of every connection of the endpoint, and their timeouts (see [Metrics](#type-metrics) for a pattern that does not block). OnIODropped is not: a dropped datagram is counted and reported off those goroutines.
 
 ### type Logger
 
@@ -330,7 +343,15 @@ type Metrics interface {
 
 Metrics is an optional callback interface for observing the sessions and the traffic of a client or a server. A nil Metrics disables collection.
 
-The methods are called synchronously on the protocol path, possibly from several goroutines at once; implementations must be safe for concurrent use and must not block (increment a counter, send on a buffered channel).
+The methods are called synchronously on the protocol path, possibly from several goroutines at once; implementations must be safe for concurrent use and must not block. Increment a counter (sync/atomic), or hand the value on without waiting: a send in a select with a default case, which drops the value when the receiver is behind, and counts what it drops:
+
+	select {
+	case ch <- v:
+	default:
+		dropped.Add(1) // ch is full: v is not delivered
+	}
+
+A plain send on a buffered channel is not enough: once the channel is full it blocks, and so does the library's goroutine that called the method, with the traffic it serves (for [IOMetrics](#type-iometrics), the cyclic I/O of every connection of the endpoint). Where a method is called off the protocol path, its documentation says so.
 
 Embed [NopMetrics](#type-nopmetrics) to implement only the callbacks you need and to stay compatible when methods are added.
 

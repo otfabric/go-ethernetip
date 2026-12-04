@@ -171,7 +171,9 @@ func TestIOMetricsDoNotReturnNormally(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("OnData not called after OnIOReceived did not return normally")
 	}
-	for _, name := range []string{"IOMetrics.OnIOSent", "IOMetrics.OnIODropped", "IOMetrics.OnIOReceived"} {
+	// OnIODropped is called off the receiving goroutine.
+	waitFor(t, "the OnIODropped failure logged", func() bool { return failed(log, "IOMetrics.OnIODropped") })
+	for _, name := range []string{"IOMetrics.OnIOSent", "IOMetrics.OnIOReceived"} {
 		if !failed(log, name) {
 			t.Errorf("no Error entry for %s", name)
 		}

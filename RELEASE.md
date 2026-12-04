@@ -77,6 +77,12 @@ needed in lockstep.
 - **scanner**: `IO.Superseded()`, the inputs `OnInput` was not called for
   because a later input replaced them.
 
+### Additions
+
+- **implicit**: `EndpointStats.DropReportsCoalesced`, the dropped
+  datagrams `OnIODropped` reported together with others of the same
+  reason.
+
 ### Fixes
 
 - **client**: `Metrics.OnPacketSent` is called after the session's write

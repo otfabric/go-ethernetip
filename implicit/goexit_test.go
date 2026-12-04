@@ -136,7 +136,9 @@ func TestIOMetricsExit(t *testing.T) {
 			t.Fatal("OnData not called after the hooks ended their goroutines")
 		}
 	}
-	if !mt.sent.Load() || !mt.received.Load() || !mt.dropped.Load() {
+	// OnIODropped is called off the receiving goroutine.
+	waitFor(t, "OnIODropped", mt.dropped.Load)
+	if !mt.sent.Load() || !mt.received.Load() {
 		t.Error("a hook not called")
 	}
 	// A datagram is counted after it was sent: the peer can have it first.

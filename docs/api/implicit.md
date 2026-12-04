@@ -253,6 +253,9 @@ type Endpoint struct {
 	// malformed and unknown count the datagrams dropped before they reach
 	// a connection (EndpointStats).
 
+	// drops reports dropped datagrams to IOMetrics.OnIODropped off the
+	// receiving goroutine; nil without IOMetrics.
+
 }
 ```
 
@@ -354,6 +357,10 @@ type EndpointStats struct {
 	Malformed uint64
 	// UnknownConnection datagrams named no connection of the endpoint.
 	UnknownConnection uint64
+	// DropReportsCoalesced are dropped datagrams, of the endpoint or of its
+	// connections, that IOMetrics.OnIODropped was not called for on their
+	// own: one call reported them with others of the same reason.
+	DropReportsCoalesced uint64
 }
 ```
 

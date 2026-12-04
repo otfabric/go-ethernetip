@@ -87,3 +87,23 @@ the server's one UDP goroutine. From v0.13.0:
 
 An Authorizer that is already safe for concurrent calls, as decisions for
 TCP connections require, needs no change.
+
+### `IOMetrics.OnIODropped` runs off the I/O receiving goroutine
+
+Before v0.13.0 `OnIODropped` was called on the I/O endpoint's receiving
+goroutine, once for every dropped datagram. From v0.13.0 it is called on a
+goroutine of the endpoint's own, one call at a time:
+
+- Drops of a reason that occur while a call is in progress or waits are
+  reported by one later call, with the address of the latest drop. Count
+  drops with `implicit.Endpoint.Stats` and `implicit.Connection.Stats`,
+  which count every one, not by counting calls;
+  `EndpointStats.DropReportsCoalesced` gives the drops reported together.
+- `OnIODropped` may run after the datagram's connection received later
+  data, and it may still run while `Close` returns: `Close` does not wait
+  for a call in progress.
+
+The `Metrics` documentation now shows a hook that does not block: a send
+in a `select` with a `default` case that counts what it drops. A hook that
+sends on a buffered channel without `default` blocks once the channel is
+full; `OnIOSent` and `OnIOReceived` still run on the cyclic goroutines.

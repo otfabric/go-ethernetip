@@ -97,9 +97,10 @@ On a server:
    op.Open.Class != 3`): its I/O would be in clear. The I/O endpoint stays
    open (`Listen` always opens one and `UseListeners` needs one); with
    every I/O Forward_Open refused it carries no connection and drops every
-   datagram as an unknown connection (reported to `IOMetrics.OnIODropped`,
-   and counted as `UnknownConnection` by `implicit.Endpoint.Stats` of an
-   endpoint given to `UseListeners`). To keep it off the network as well,
+   datagram as an unknown connection (reported to `IOMetrics.OnIODropped`
+   off the receiving goroutine, coalesced, and counted as
+   `UnknownConnection` by `implicit.Endpoint.Stats` of an endpoint given
+   to `UseListeners`). To keep it off the network as well,
    bind it to a loopback address with `server.WithIOAddress`.
 
 On a client: `client.WithTLS` with `RootCAs` (and `Certificates` for

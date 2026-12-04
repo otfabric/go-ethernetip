@@ -365,7 +365,10 @@ func TestConsumeFiltering(t *testing.T) {
 	// Wrong size, fixed connection: too long and too short.
 	p.send(0x55, 13, payload(3, RunBit, 1, 2, 3))
 	p.send(0x55, 14, payload(4, RunBit, 1))
-	waitFor(t, "wrong size drops", func() bool { return m.drops("wrong size") == 2 })
+	// OnIODropped may report both with one call (DropReportsCoalesced).
+	waitFor(t, "wrong size drops", func() bool {
+		return m.drops("wrong size")+int(e.Stats().DropReportsCoalesced) == 2
+	})
 
 	// Shorter than the sequence count and header.
 	p.send(0x55, 15, []byte{1, 0, 1})

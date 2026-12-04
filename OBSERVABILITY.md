@@ -51,14 +51,24 @@ need. A value that also implements:
 - `ethernetip.IOMetrics` (server, I/O endpoints) gets `OnIOSent`,
   `OnIOReceived` and `OnIODropped` with the reason, one of the constants
   `implicit.DropUnknownConnection`, `DropWrongSource`, `DropWrongSize`,
-  `DropOldSequence` and `DropMalformed`.
+  `DropOldSequence` and `DropMalformed`. `OnIODropped` is called off the
+  I/O endpoint's receiving goroutine, one call at a time: drops of a
+  reason that occur while a call is in progress or waits are reported by
+  one later call, with the address of the latest, and counted in
+  `implicit.EndpointStats.DropReportsCoalesced`. `implicit.Endpoint.Stats`
+  and `implicit.Connection.Stats` count every drop.
 
 `OnDisconnect`'s error is nil when the application closed the connection
 and, on the server, when the peer closed it too.
 
 Callbacks run on the protocol goroutines: they must be safe for concurrent
-use and must not block. A metrics hook that does not return normally is
-logged as above; what the library sends and answers does not change.
+use and must not block. Count with `sync/atomic`, or hand values on with a
+send in a `select` that has a `default` case and counts what it drops; a
+plain send on a buffered channel blocks once the channel is full, and with
+it the goroutine that called the hook (for `OnIOSent` and `OnIOReceived`,
+the I/O of every connection of the endpoint). A metrics hook that does not
+return normally is logged as above; what the library sends and answers
+does not change.
 
 ## Security events
 

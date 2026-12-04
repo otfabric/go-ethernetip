@@ -49,6 +49,9 @@ type Endpoint struct {
 	// malformed and unknown count the datagrams dropped before they reach
 	// a connection (EndpointStats).
 	malformed, unknown atomic.Uint64
+	// drops reports dropped datagrams to IOMetrics.OnIODropped off the
+	// receiving goroutine; nil without IOMetrics.
+	drops *dropReports
 }
 
 // The reasons OnIODropped reports for an I/O datagram it drops.
@@ -75,13 +78,21 @@ type EndpointStats struct {
 	Malformed uint64
 	// UnknownConnection datagrams named no connection of the endpoint.
 	UnknownConnection uint64
+	// DropReportsCoalesced are dropped datagrams, of the endpoint or of its
+	// connections, that IOMetrics.OnIODropped was not called for on their
+	// own: one call reported them with others of the same reason.
+	DropReportsCoalesced uint64
 }
 
 // Stats returns the endpoint's counters. Reading them costs a few atomic
 // loads; counting them costs the receiving goroutine one atomic add per
 // dropped datagram.
 func (e *Endpoint) Stats() EndpointStats {
-	return EndpointStats{Malformed: e.malformed.Load(), UnknownConnection: e.unknown.Load()}
+	st := EndpointStats{Malformed: e.malformed.Load(), UnknownConnection: e.unknown.Load()}
+	if e.drops != nil {
+		st.DropReportsCoalesced = e.drops.coalescedDrops()
+	}
+	return st
 }
 
 // EndpointOption configures an [Endpoint].
@@ -129,6 +140,9 @@ func NewEndpoint(c *net.UDPConn, opts ...EndpointOption) *Endpoint {
 	e := &Endpoint{conn: c, conns: map[uint32][]*Connection{}, all: map[*Connection]struct{}{}, groups: map[membership]int{}}
 	for _, o := range opts {
 		o(e)
+	}
+	if e.metrics != nil {
+		e.drops = newDropReports(e)
 	}
 	// An endpoint bound to one address sends and joins multicast on that
 	// address's interface rather than the one of the default route.
@@ -179,6 +193,11 @@ func (e *Endpoint) Close() error {
 	err := e.conn.Close()
 	if caller == 0 || caller != e.recvID.Load() {
 		e.wg.Wait()
+	}
+	if e.drops != nil {
+		// After the receiving goroutine: nothing is dropped any more. An
+		// OnIODropped call in progress is not waited for.
+		e.drops.lane.Close()
 	}
 	return err
 }
@@ -242,9 +261,11 @@ func (e *Endpoint) handle(from netip.AddrPort, b []byte) {
 	}
 }
 
+// drop reports a dropped datagram to IOMetrics.OnIODropped, off the
+// receiving goroutine (dropReports).
 func (e *Endpoint) drop(from netip.AddrPort, reason string) {
-	if m := e.metrics; m != nil {
-		callback.Do(e.log, "IOMetrics.OnIODropped", func() { m.OnIODropped(net.UDPAddrFromAddrPort(from), reason) })
+	if e.drops != nil {
+		e.drops.add(from, reason)
 	}
 }
 
