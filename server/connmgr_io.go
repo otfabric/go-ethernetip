@@ -414,14 +414,15 @@ func (cm *connectionManager) leaveProduction(c *ioConn) {
 	}
 	cm.mu.Unlock()
 	if stop != nil {
-		// Deferred: it runs when a hook of the orphans' removal ends
-		// the goroutine.
-		defer func() {
-			c.in.removeProducer(stop)
-			stop.Close()
-		}()
+		c.in.removeProducer(stop)
+		stop.Close()
 	}
-	cm.removeAll(orphans, ethernetip.ErrConnectionLost)
+	// The orphans are reported by the report lane: their owner may end on
+	// a goroutine of the server's (its watchdog) and this goroutine runs no
+	// application code for them.
+	for _, o := range orphans {
+		cm.removeLater(o, ethernetip.ErrConnectionLost)
+	}
 }
 
 // addProducer registers a connection that produces the assembly with a
