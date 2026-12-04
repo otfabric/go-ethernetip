@@ -207,7 +207,7 @@ Connection is one open I/O connection on an [Endpoint](#type-endpoint).
 func (c *Connection) Close()
 ```
 
-Close stops the connection: production ends and consumed datagrams are no longer accepted. OnTimeout is not called. Close is idempotent. It waits for the connection's goroutine, a Produce call in progress included, unless it is called on that goroutine (from Produce): the goroutine then ends when Produce returns. On a connection that timed out, it waits likewise for an OnTimeout call in progress, unless it is called from it. The wait is bounded by the endpoint's WithCloseTimeout (5 s by default): past it Close still waits for the library's own work, but no longer for Produce, OnIOSent or OnTimeout, which are counted (Endpoint.Abandoned); what Produce returns then is not sent, and no application code starts on the connection's goroutine.
+Close stops the connection: production ends and consumed datagrams are no longer accepted. OnTimeout is not called. Close is idempotent. It waits for the connection's goroutine, a Produce call in progress included, unless it is called on that goroutine (from Produce): the goroutine then ends when Produce returns. On a connection that timed out, it waits likewise for an OnTimeout call in progress, unless it is called from it. The wait is bounded by the endpoint's WithCloseTimeout (5 s by default): past it Close still waits for the library's own work, but no longer for Produce or OnTimeout, which are counted (Endpoint.Abandoned); what Produce returns then is not sent, and no application code starts on the connection's goroutine.
 
 #### func (Connection) Done
 
@@ -270,6 +270,9 @@ type Endpoint struct {
 
 	// drops reports dropped datagrams to IOMetrics.OnIODropped off the
 	// receiving goroutine; nil without IOMetrics.
+
+	// io reports the datagrams sent and received to IOMetrics.OnIOSent and
+	// OnIOReceived off the cyclic goroutines; nil without IOMetrics.
 
 }
 ```
@@ -338,7 +341,7 @@ Open opens a connection on the endpoint: it registers ConsumedID, joins Group, a
 func (e *Endpoint) Shutdown(ctx context.Context) error
 ```
 
-Shutdown closes the endpoint and every connection on it. It waits for the goroutines of the endpoint and of its connections, the OnData, Produce and OnTimeout calls in progress included, until ctx ends, except the goroutine it is called on: called from OnData, Produce or OnTimeout, it does not wait for that goroutine, which ends when the callback returns. Past the bound it still waits for the library's own work, but no longer for the goroutines inside application code: they are counted (Abandoned), what they return is not used (a Produce's data is not sent), and no application code starts on them once Shutdown returned. It then returns an error that matches ethernetip.ErrClosed and ctx's error, with the number abandoned; otherwise the error of closing the socket. An OnIODropped call in progress is not waited for (see IOMetrics). Shutdown and Close are idempotent.
+Shutdown closes the endpoint and every connection on it. It waits for the goroutines of the endpoint and of its connections, the OnData, Produce and OnTimeout calls in progress included, until ctx ends, except the goroutine it is called on: called from OnData, Produce or OnTimeout, it does not wait for that goroutine, which ends when the callback returns. Past the bound it still waits for the library's own work, but no longer for the goroutines inside application code: they are counted (Abandoned), what they return is not used (a Produce's data is not sent), and no application code starts on them once Shutdown returned. It then returns an error that matches ethernetip.ErrClosed and ctx's error, with the number abandoned; otherwise the error of closing the socket. An IOMetrics call in progress is not waited for (see ethernetip.IOMetrics). Shutdown and Close are idempotent.
 
 #### func (Endpoint) Stats
 
@@ -400,6 +403,11 @@ type EndpointStats struct {
 	// connections, that IOMetrics.OnIODropped was not called for on their
 	// own: one call reported them with others of the same reason.
 	DropReportsCoalesced uint64
+	// IOReportsDropped are datagrams sent or received that
+	// IOMetrics.OnIOSent or OnIOReceived was not called for, because 1024
+	// waited for the calls before them, or because the endpoint closed
+	// first. The connections' counters (Connection.Stats) count them.
+	IOReportsDropped uint64
 }
 ```
 
