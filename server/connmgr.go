@@ -634,6 +634,15 @@ func (cm *connectionManager) openExplicit(ctx context.Context, ex *exchange, r *
 		cm.mu.Unlock()
 		return cip.ForwardOpenReply{}, nil, connFailure(cip.ConnStatusMiscellaneous)
 	}
+	// The session may have ended while the Forward_Open was decided: its
+	// context is canceled before sessionClosed takes cm.mu, so a connection
+	// committed after that would outlive its session until its timer.
+	if ex.sess.ctx.Err() != nil {
+		cm.mu.Unlock()
+		f := connFailure(cip.ConnStatusMiscellaneous)
+		f.err = ethernetip.ErrConnectionLost
+		return cip.ForwardOpenReply{}, nil, f
+	}
 	if l := cm.full(ec.orig); l != 0 {
 		cm.mu.Unlock()
 		return cip.ForwardOpenReply{}, nil, limitFailure(l)
@@ -683,7 +692,8 @@ func (ec *explicitConn) shutdown(error) {
 
 // request handles a request with sequence count seq: a new one is
 // handled by handle, a repeat of the last one is answered with the last
-// reply. It returns false when there is nothing to answer.
+// reply. It returns false when there is nothing to answer, also when the
+// connection closed while handle ran.
 func (ec *explicitConn) request(seq uint16, handle func() []byte) ([]byte, bool) {
 	ec.mu.Lock()
 	if ec.closed {
@@ -699,8 +709,13 @@ func (ec *explicitConn) request(seq uint16, handle func() []byte) ([]byte, bool)
 	ec.mu.Unlock()
 	r := handle()
 	ec.mu.Lock()
+	defer ec.mu.Unlock()
+	if ec.closed {
+		// The connection timed out or was closed while the handler ran:
+		// its reply is not sent on it.
+		return nil, false
+	}
 	ec.have, ec.lastSeq, ec.lastReply = true, seq, r
-	ec.mu.Unlock()
 	return r, r != nil
 }
 

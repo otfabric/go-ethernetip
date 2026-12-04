@@ -1,5 +1,65 @@
 # go-ethernetip Releases
 
+## v0.13.1
+
+**Date:** 2026-12-04
+**Previous release:** v0.13.0
+
+## Summary
+
+A patch release on v0.13.0 with a fix of engineering policy 1.8 (CONC-R01,
+application code outside internal locks; failure semantics), from the gap
+assessment in otfabric/engineering `audit/reviews/policy-1.8/go-ethernetip.md`.
+
+- Closed: ENIP-11 (late results on Class 3 connections) and ENIP-12 (the
+  application's logger was not isolated, and an application listener was
+  called under the server's lock).
+- Mitigated, not closed: `IOMetrics.OnIOSent` and `OnIOReceived` run on the
+  cyclic goroutines (documented, as in v0.13.0).
+- Open: ENIP-3, the rest of ENIP-6, ENIP-9, ENIP-10 and ENIP-13.
+  The repository stays on policy 1.7: this release claims no policy 1.8
+  compliance.
+
+No exported identifier is added, removed or changed.
+
+## Changes
+
+### Fixes
+
+- **all packages**: an entry for which the application's logger panics
+  (or a logged value panics while it is formatted) is dropped, and the
+  library goes on. Before, such a panic ended the process, also when it
+  happened while the library logged a handler that did not return
+  normally. A call of `runtime.Goexit` in the logger still ends the
+  goroutine, as in any callback. Closes ENIP-12 with the next item.
+- **server**: the application's listener given to `UseListeners` is
+  closed, when the server refuses it, and asked for its address by
+  `Server.Addr`, without the server's lock: a listener whose methods call
+  the server no longer deadlocks.
+- **server**: a request handler that returns after its Class 3 connection
+  timed out or was closed sends no reply on that connection, and a Class 3
+  Forward_Open whose session ended while it was decided opens no
+  connection (general status 0x01, connection failure; the security
+  event's `Err` matches `ethernetip.ErrConnectionLost`). Before, the
+  reply was sent, and the connection stayed until its inactivity timer.
+  Closes ENIP-11.
+
+### Tests
+
+- internal/logx: `TestLoggerPanics` (C10: every entry path, the
+  structured, formatted and context-aware ones and `DebugEnabled`).
+- server: `TestLoggerPanicsServer` (C10: with a logger that panics, the
+  server answers, survives a handler that panics, and closes),
+  `TestListenerCallsServer` (C2); `TestClass3LateReply` and
+  `TestClass3OpenAfterDisconnect` (C7). All four fail on v0.13.0.
+
+### Documentation
+
+- `ethernetip.Logger`, `server.UseListeners`, OBSERVABILITY.md and
+  TESTING.md (rows L7 and L9, failure semantics).
+
+---
+
 ## v0.13.0
 
 **Date:** 2026-12-04
