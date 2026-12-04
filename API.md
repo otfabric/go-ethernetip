@@ -16,21 +16,28 @@ timeout rules.
   `implicit.Endpoint`, `implicit.Connection`, `logix.Client` and
   `logix.TagServer` are safe for concurrent use. Codec values (`cip.Request`,
   `cip.Path`, ...) are plain values.
-- **Callbacks** (`OnWrite`, `OnInput`, `OnData`, `OnState`, `Produce`,
+- **Callbacks** (`OnWrite`, `OnInput`, `OnData`, `OnState`, `OnTimeout`,
   request handlers, metrics, state handlers) run on library goroutines:
   they must not block, and slices passed to them are valid only during the
-  call. `Produce`, `OnData`, `OnTimeout`, `OnInput`, `OnState` and a
-  server's request handlers may call the methods of the object that calls
-  them, `Close` included; the client's state handler must not call the
-  client. A `Close` called from such a callback returns without waiting
-  for the goroutine it runs on, which ends when the callback returns; it
-  waits for the others. A `Close` on another goroutine waits for a
-  callback in progress, except `OnState` (see `IOConfig.OnState`), an I/O
-  `OnWrite` and `OnInput`. `OnWrite` for I/O data and `OnInput` run on a
-  delivery goroutine of their assembly or `IO`, with the latest data:
-  data that arrives meanwhile replaces data not yet delivered, which is
-  counted (`Assembly.Superseded`, `IO.Superseded`); `Close` does not wait
-  for such a call in progress, and nothing is delivered after it. A
+  call. None runs on a goroutine that receives or reads for more than one
+  peer or connection, or on an I/O connection's cyclic goroutine but
+  `OnTimeout`, which runs once it ended. `OnData`, `OnTimeout`, `OnInput`,
+  `OnState`, a server's request handlers and the client's state handler
+  may call the methods of the object that calls them, `Close` included. A
+  `Close` called from such a callback returns without waiting for the
+  goroutine it runs on; it waits for the others. A `Close` on another
+  goroutine waits for a callback in progress within its bound
+  (`WithCloseTimeout`), and past it counts it (`Abandoned`), except an I/O
+  `OnWrite`, `OnInput` and `OnData`, and `OnState` on the caller of `Open`
+  or `Close`. `OnWrite` for I/O data, `OnInput` and `OnData` run on a
+  delivery goroutine of their assembly, `IO` or connection, with the
+  latest data: data that arrives meanwhile replaces data not yet
+  delivered, which is counted (`Assembly.Superseded`, `IO.Superseded`,
+  `implicit.Stats.Overwritten` and `OnData`'s `missed`); `Close` does not
+  wait for such a call in progress, and nothing is delivered after it.
+  An I/O connection sends the data of `implicit.Connection.SetProduced`
+  (`IO.SetOutput` on a scanner); `implicit.Stats.Repeated` counts the
+  productions without new data. A
   callback that does not return normally is logged at Error
   level with its stack ([OBSERVABILITY.md](OBSERVABILITY.md)), and the
   library goes on as the callback's documentation states; a request

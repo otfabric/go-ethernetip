@@ -164,21 +164,15 @@ func TestCloseAbandonsOwnEndpointCallback(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = c.Close() })
 	s := newScanner(t, c, WithCloseTimeout(bound))
-	dst, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = dst.Close() }()
 	entered, release, returned := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	unblock := func() { once.Do(func() { close(release) }) }
 	defer unblock()
-	if _, err := s.Endpoint().Open(implicit.Config{Class: 1, ProducedID: 0x40, Destination: dst.LocalAddr().(*net.UDPAddr).AddrPort(),
-		ProduceRPI: time.Hour, ProduceSize: 1, Produce: func() ([]byte, bool) {
+	if _, err := s.Endpoint().Open(implicit.Config{Class: 1, ConsumedID: 0x40, Timeout: 10 * time.Millisecond, ConsumeSize: 1,
+		OnTimeout: func() {
 			close(entered)
 			<-release
 			close(returned)
-			return []byte{1}, true
 		}}); err != nil {
 		t.Fatal(err)
 	}

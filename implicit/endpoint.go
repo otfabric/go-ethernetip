@@ -13,7 +13,6 @@ import (
 	"time"
 
 	ethernetip "github.com/otfabric/go-ethernetip"
-	"github.com/otfabric/go-ethernetip/internal/callback"
 	"github.com/otfabric/go-ethernetip/internal/goid"
 	"github.com/otfabric/go-ethernetip/internal/logx"
 	"github.com/otfabric/go-ethernetip/internal/workers"
@@ -43,13 +42,9 @@ type Endpoint struct {
 	faults func(b []byte) [][]byte
 	sendMu sync.Mutex
 
-	// wg counts the receiving goroutine and the application code it runs
-	// (internal/workers); recvW is its current worker.
-	wg    workers.Group
-	recvW atomic.Pointer[workers.Worker]
-	// recvID is the identifier (internal/goid) of the receiving goroutine,
-	// set when it starts: Close called on it does not wait for it.
-	recvID atomic.Uint64
+	// wg counts the receiving goroutine (internal/workers), which runs no
+	// application code.
+	wg workers.Group
 	// closeTimeout bounds Close (WithCloseTimeout); connAbandoned counts
 	// the connections' goroutines abandoned by Close or Shutdown.
 	closeTimeout  time.Duration
@@ -64,6 +59,8 @@ type Endpoint struct {
 	// io reports the datagrams sent and received to IOMetrics.OnIOSent and
 	// OnIOReceived off the cyclic goroutines; nil without IOMetrics.
 	io *ioReports
+	// errs logs the socket errors of the cyclic goroutines off them.
+	errs *faultReports
 }
 
 // The reasons OnIODropped reports for an I/O datagram it drops.
@@ -99,6 +96,12 @@ type EndpointStats struct {
 	// waited for the calls before them, or because the endpoint closed
 	// first. The connections' counters (Connection.Stats) count them.
 	IOReportsDropped uint64
+	// ReceiveErrors are reads from the socket that failed (such as an ICMP
+	// error the system reports on it); SendErrors are datagrams of the
+	// endpoint's connections that were not sent. Both are logged at Debug
+	// level off the cyclic goroutines, one entry for those since the
+	// previous one, with the latest error.
+	ReceiveErrors, SendErrors uint64
 }
 
 // Stats returns the endpoint's counters. Reading them costs a few atomic
@@ -112,6 +115,8 @@ func (e *Endpoint) Stats() EndpointStats {
 	if e.io != nil {
 		st.IOReportsDropped = e.io.droppedReports()
 	}
+	f := e.errs.counts()
+	st.ReceiveErrors, st.SendErrors = f[faultReceive], f[faultSend]
 	return st
 }
 
@@ -145,9 +150,8 @@ func WithMulticastInterface(ifi *net.Interface) EndpointOption {
 const DefaultCloseTimeout = 5 * time.Second
 
 // WithCloseTimeout sets how long Endpoint.Close and Connection.Close wait
-// for the application code in progress on the endpoint's and the
-// connections' goroutines (OnData, Produce, OnTimeout, IOMetrics) before
-// they abandon it: see Endpoint.Shutdown. A d that is not positive keeps
+// for an OnTimeout call in progress before they abandon it: see
+// Endpoint.Shutdown. A d that is not positive keeps
 // DefaultCloseTimeout.
 func WithCloseTimeout(d time.Duration) EndpointOption {
 	return func(e *Endpoint) {
@@ -183,6 +187,7 @@ func NewEndpoint(c *net.UDPConn, opts ...EndpointOption) *Endpoint {
 		e.drops = newDropReports(e)
 		e.io = newIOReports(e)
 	}
+	e.errs = newFaultReports(e)
 	// An endpoint bound to one address sends and joins multicast on that
 	// address's interface rather than the one of the default route.
 	ip := e.LocalAddr().Addr().Unmap()
@@ -217,18 +222,18 @@ func (e *Endpoint) Close() error {
 }
 
 // Shutdown closes the endpoint and every connection on it. It waits for
-// the goroutines of the endpoint and of its connections, the OnData,
-// Produce and OnTimeout calls in progress included, until ctx ends, except
-// the goroutine it is called on: called from OnData, Produce or OnTimeout,
-// it does not wait for that goroutine, which ends when the callback
-// returns. Past the bound it still waits for the library's own work, but
-// no longer for the goroutines inside application code: they are counted
-// (Abandoned), what they return is not used (a Produce's data is not
-// sent), and no application code starts on them once Shutdown returned.
+// the goroutines of the endpoint and of its connections, which run no
+// application code but an OnTimeout call of a connection that timed out,
+// until ctx ends, except the goroutine it is called on: called from
+// OnTimeout, it does not wait for that goroutine, which ends when
+// OnTimeout returns. Past the bound it still waits for the library's own
+// work, but no longer for an OnTimeout call: it is counted (Abandoned).
 // It then returns an error that matches ethernetip.ErrClosed and ctx's
 // error, with the number abandoned; otherwise the error of closing the
-// socket. An IOMetrics call in progress is not waited for (see
-// ethernetip.IOMetrics). Shutdown and Close are idempotent.
+// socket. The calls of the connections' OnData, of IOMetrics and of the
+// logger run on goroutines of their own, which Shutdown does not wait for
+// when they are in progress: nothing is delivered or reported after them.
+// Shutdown and Close are idempotent.
 func (e *Endpoint) Shutdown(ctx context.Context) error {
 	n, err := e.shutdown(ctx)
 	if n > 0 {
@@ -260,11 +265,6 @@ func (e *Endpoint) shutdown(ctx context.Context) (uint64, error) {
 		n += c.close(caller, ctx)
 	}
 	err := e.conn.Close()
-	if caller != 0 && caller == e.recvID.Load() {
-		// Called on the receiving goroutine: it ends when its callback
-		// returns.
-		e.wg.Done(e.recvW.Load())
-	}
 	n += uint64(e.wg.Wait(ctx))
 	if e.drops != nil {
 		// After the receiving goroutine: nothing is dropped any more. An
@@ -272,6 +272,7 @@ func (e *Endpoint) shutdown(ctx context.Context) (uint64, error) {
 		e.drops.lane.Close()
 		e.io.close()
 	}
+	e.errs.lane.Close()
 	return n, err
 }
 
@@ -281,34 +282,27 @@ func (e *Endpoint) shutdown(ctx context.Context) (uint64, error) {
 // their bound.
 func (e *Endpoint) Abandoned() uint64 { return e.wg.Abandoned() + e.connAbandoned.Load() }
 
-// app runs the application's code named name on the receiving goroutine
-// (internal/workers): it reports false when the code did not return
-// normally or Shutdown abandoned it.
-func (e *Endpoint) app(name string, f func()) bool {
-	ok := false
-	return e.recvW.Load().App(func() { ok = callback.Do(e.log, name, f) }) && ok
+// datagramReader is the endpoint's socket as receive reads it.
+type datagramReader interface {
+	ReadFromUDPAddrPort(b []byte) (int, netip.AddrPort, error)
 }
 
-// receive reads the endpoint's datagrams. When application code it calls
-// (OnData, IOMetrics) ends its goroutine with runtime.Goexit, the rest of
-// the datagram in hand is not handled and a new goroutine receives from the
-// next datagram on.
-func (e *Endpoint) receive(c *net.UDPConn, w *workers.Worker) {
-	// Deferred first, run last: the goroutine that takes over is counted
-	// before this one is not.
+// maxErrorBurst is the number of failed reads in a row after which the
+// receiving goroutine pauses for a millisecond, so that a socket that
+// keeps failing does not keep it spinning.
+const maxErrorBurst = 64
+
+// receive reads the endpoint's datagrams. It runs no application code: the
+// connections deliver their data on goroutines of their own (OnData), and
+// drops, IOMetrics and socket errors are reported off it.
+func (e *Endpoint) receive(c datagramReader, w *workers.Worker) {
 	defer e.wg.Done(w)
-	returned := false
-	defer callback.Resume(&returned, func() {
-		go e.receive(c, e.wg.Add())
-	})
-	e.recvW.Store(w)
-	e.recvID.Store(goid.ID())
 	buf := make([]byte, 65536)
+	burst := 0
 	for {
 		n, from, err := c.ReadFromUDPAddrPort(buf)
 		if err != nil {
 			if errors.Is(err, net.ErrClosed) {
-				returned = true
 				return
 			}
 			var ne net.Error
@@ -317,10 +311,14 @@ func (e *Endpoint) receive(c *net.UDPConn, w *workers.Worker) {
 			}
 			// Errors such as ICMP port unreachable reported on the socket do
 			// not end the endpoint.
-			e.log.Debug("I/O receive error", "error", err)
-			time.Sleep(time.Millisecond)
+			e.errs.add(faultReceive, err)
+			if burst++; burst == maxErrorBurst {
+				burst = 0
+				time.Sleep(time.Millisecond)
+			}
 			continue
 		}
+		burst = 0
 		e.handle(from, buf[:n])
 	}
 }

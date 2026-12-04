@@ -214,7 +214,7 @@ func TestExchange(t *testing.T) {
 		ProduceRPI:    2 * time.Millisecond,
 		ProduceFormat: FormatHeader32,
 		ProduceSize:   4,
-		Produce: func() ([]byte, bool) {
+		produce: func() ([]byte, bool) {
 			n := aCount.Add(1)
 			return []byte{byte(n), byte(n >> 8), 0xA0, 0xA1}, true
 		},
@@ -223,7 +223,7 @@ func TestExchange(t *testing.T) {
 		ConsumeFormat: FormatModeless,
 		ConsumeSize:   2,
 		Source:        netip.MustParseAddr("127.0.0.1"),
-		OnData:        aGot.onData,
+		consume:       aGot.onData,
 	})
 	cb := open(t, b, Config{
 		Class:         1,
@@ -232,7 +232,7 @@ func TestExchange(t *testing.T) {
 		ProduceRPI:    2 * time.Millisecond,
 		ProduceFormat: FormatModeless,
 		ProduceSize:   2,
-		Produce: func() ([]byte, bool) {
+		produce: func() ([]byte, bool) {
 			n := bCount.Add(1)
 			return []byte{0xB0, byte(n)}, true
 		},
@@ -240,7 +240,7 @@ func TestExchange(t *testing.T) {
 		Timeout:       5 * time.Second,
 		ConsumeFormat: FormatHeader32,
 		ConsumeSize:   4,
-		OnData:        bGot.onData,
+		consume:       bGot.onData,
 	})
 
 	waitFor(t, "data both ways", func() bool { return aGot.n() >= 5 && bGot.n() >= 5 })
@@ -269,7 +269,7 @@ func TestDuplicatesAndRunIdle(t *testing.T) {
 	a := listen(t)
 	b := listen(t)
 	var got dataLog
-	cons := open(t, b, Config{Class: 1, ConsumedID: 7, ConsumeFormat: FormatHeader32, ConsumeSize: 3, OnData: got.onData})
+	cons := open(t, b, Config{Class: 1, ConsumedID: 7, ConsumeFormat: FormatHeader32, ConsumeSize: 3, consume: got.onData})
 
 	// A nil Produce sends the same zeros every time: the sequence count
 	// does not change, so the consumer gets the data once and counts the
@@ -296,7 +296,7 @@ func TestRunIdleChangeBumpsSequence(t *testing.T) {
 	c := open(t, a, Config{
 		Class: 1, ProducedID: 3, Destination: p.addr(), ProduceRPI: time.Hour,
 		ProduceFormat: FormatHeader32, ProduceSize: 1,
-		Produce: func() ([]byte, bool) { return []byte{9}, run.Load() },
+		produce: func() ([]byte, bool) { return []byte{9}, run.Load() },
 	})
 	m1 := p.recv()
 	c.Trigger()
@@ -331,7 +331,7 @@ func TestConsumeFiltering(t *testing.T) {
 	e := listen(t, WithMetrics(m))
 	p := newPeer(t, e.LocalAddr())
 	var got dataLog
-	c := open(t, e, Config{Class: 1, ConsumedID: 0x55, ConsumeFormat: FormatHeader32, ConsumeSize: 2, OnData: got.onData})
+	c := open(t, e, Config{Class: 1, ConsumedID: 0x55, ConsumeFormat: FormatHeader32, ConsumeSize: 2, consume: got.onData})
 
 	payload := func(count uint16, header uint32, data ...byte) []byte {
 		return AppendPayload(nil, 1, FormatHeader32, Payload{SeqCount: count, Header: header, Data: data})
@@ -397,7 +397,7 @@ func TestConsumeVariableSize(t *testing.T) {
 	e := listen(t, WithMetrics(m))
 	p := newPeer(t, e.LocalAddr())
 	var got dataLog
-	open(t, e, Config{Class: 1, ConsumedID: 1, ConsumeFormat: FormatModeless, ConsumeSize: 4, ConsumeVariable: true, OnData: got.onData})
+	open(t, e, Config{Class: 1, ConsumedID: 1, ConsumeFormat: FormatModeless, ConsumeSize: 4, ConsumeVariable: true, consume: got.onData})
 
 	p.send(1, 1, []byte{1, 0, 0xAA})
 	waitFor(t, "short data", func() bool { return got.n() == 1 })
@@ -419,7 +419,7 @@ func TestConsumeClass0AndHeartbeat(t *testing.T) {
 	// Class 0 has no sequence count: every new datagram is new data, even
 	// when it repeats.
 	var got dataLog
-	open(t, e, Config{Class: 0, ConsumedID: 1, ConsumeFormat: FormatModeless, ConsumeSize: 1, OnData: got.onData})
+	open(t, e, Config{Class: 0, ConsumedID: 1, ConsumeFormat: FormatModeless, ConsumeSize: 1, consume: got.onData})
 	for i := uint32(1); i <= 3; i++ {
 		p.send(1, i, []byte{7})
 		waitFor(t, "class 0 data", func() bool { return got.n() == int(i) })
@@ -428,7 +428,7 @@ func TestConsumeClass0AndHeartbeat(t *testing.T) {
 	// A heartbeat connection accepts any datagram with its count, and its
 	// data is empty whatever the size.
 	var hb dataLog
-	c := open(t, e, Config{Class: 1, ConsumedID: 2, ConsumeFormat: FormatHeartbeat, ConsumeSize: 0, OnData: hb.onData})
+	c := open(t, e, Config{Class: 1, ConsumedID: 2, ConsumeFormat: FormatHeartbeat, ConsumeSize: 0, consume: hb.onData})
 	p.send(2, 1, []byte{1, 0})
 	waitFor(t, "heartbeat", func() bool { return hb.n() == 1 })
 	if d, run := hb.last(); len(d) != 0 || !run {
@@ -445,7 +445,7 @@ func TestWrongSource(t *testing.T) {
 	p := newPeer(t, e.LocalAddr())
 	var got dataLog
 	c := open(t, e, Config{Class: 1, ConsumedID: 1, ConsumeFormat: FormatModeless, ConsumeSize: 1,
-		Source: netip.MustParseAddr("127.0.0.2"), OnData: got.onData})
+		Source: netip.MustParseAddr("127.0.0.2"), consume: got.onData})
 	p.send(1, 1, []byte{1, 0, 5})
 	waitFor(t, "wrong source drop", func() bool { return m.drops("wrong source") == 1 })
 	if got.n() != 0 || c.Stats().Dropped != 1 || c.Stats().Received != 0 {
@@ -455,7 +455,7 @@ func TestWrongSource(t *testing.T) {
 	// The IPv4-mapped form of the right address is accepted.
 	var ok dataLog
 	open(t, e, Config{Class: 1, ConsumedID: 2, ConsumeFormat: FormatModeless, ConsumeSize: 1,
-		Source: netip.MustParseAddr("::ffff:127.0.0.1"), OnData: ok.onData})
+		Source: netip.MustParseAddr("::ffff:127.0.0.1"), consume: ok.onData})
 	p.send(2, 1, []byte{1, 0, 5})
 	waitFor(t, "mapped source", func() bool { return ok.n() == 1 })
 }
@@ -512,7 +512,7 @@ func TestFirstTimeout(t *testing.T) {
 	// After the first datagram the connection uses Timeout.
 	var got dataLog
 	c2 := open(t, e, Config{Class: 1, ConsumedID: 2, ConsumeFormat: FormatModeless, ConsumeSize: 1,
-		Timeout: 30 * time.Millisecond, FirstTimeout: time.Hour, OnData: got.onData})
+		Timeout: 30 * time.Millisecond, FirstTimeout: time.Hour, consume: got.onData})
 	p.send(2, 1, []byte{1, 0, 5})
 	waitFor(t, "data", func() bool { return got.n() == 1 })
 	select {
@@ -530,7 +530,7 @@ func TestTrafficKeepsAlive(t *testing.T) {
 	p := newPeer(t, e.LocalAddr())
 	var got dataLog
 	c := open(t, e, Config{Class: 1, ConsumedID: 1, ConsumeFormat: FormatModeless, ConsumeSize: 1,
-		Timeout: 200 * time.Millisecond, OnData: got.onData})
+		Timeout: 200 * time.Millisecond, consume: got.onData})
 	// Datagrams over about three timeouts, each well within one.
 	end := time.Now().Add(600 * time.Millisecond)
 	for seq := uint32(1); time.Now().Before(end); seq++ {
@@ -553,7 +553,7 @@ func TestTrigger(t *testing.T) {
 	p := newPeer(t, e.LocalAddr())
 	var n atomic.Int32
 	c := open(t, e, Config{Class: 1, ProducedID: 9, Destination: p.addr(), ProduceRPI: time.Hour, ProduceFormat: FormatModeless, ProduceSize: 1,
-		Produce: func() ([]byte, bool) { return []byte{byte(n.Add(1))}, true }})
+		produce: func() ([]byte, bool) { return []byte{byte(n.Add(1))}, true }})
 	// The first datagram is produced at once, the next on Trigger, without
 	// waiting for the hour-long RPI.
 	for i := 1; i <= 3; i++ {
@@ -587,7 +587,7 @@ func TestCloseStopsCallbacks(t *testing.T) {
 	var got dataLog
 	var timeouts atomic.Int32
 	c, err := e.Open(Config{Class: 1, ConsumedID: 1, ConsumeFormat: FormatModeless, ConsumeSize: 1,
-		Timeout: 50 * time.Millisecond, OnData: got.onData, OnTimeout: func() { timeouts.Add(1) }})
+		Timeout: 50 * time.Millisecond, consume: got.onData, OnTimeout: func() { timeouts.Add(1) }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -722,6 +722,8 @@ func TestListenErrors(t *testing.T) {
 	}
 }
 
+// TestProduceFailuresAreLogged: a datagram not sent is counted and logged
+// off the production goroutine.
 func TestProduceFailuresAreLogged(t *testing.T) {
 	log := &recLogger{}
 	m := newRecMetrics()
@@ -729,8 +731,8 @@ func TestProduceFailuresAreLogged(t *testing.T) {
 
 	// Data that does not fit a CPF item is not sent.
 	c := open(t, e, Config{ProducedID: 1, Destination: mustAddrPort("127.0.0.1:9"), ProduceRPI: time.Hour,
-		Produce: func() ([]byte, bool) { return make([]byte, 70000), true }})
-	waitFor(t, "encode warning", func() bool { return log.has("not encoded") })
+		produce: func() ([]byte, bool) { return make([]byte, 70000), true }})
+	waitFor(t, "the encoding failure logged", func() bool { return log.has("not sent") })
 	if c.Stats().Sent != 0 {
 		t.Errorf("Sent = %d", c.Stats().Sent)
 	}
@@ -738,7 +740,7 @@ func TestProduceFailuresAreLogged(t *testing.T) {
 	// An IPv6 destination cannot be reached from the endpoint's IPv4
 	// socket: the send fails on every platform.
 	c2 := open(t, e, Config{ProducedID: 2, Destination: mustAddrPort("[::1]:2222"), ProduceRPI: time.Hour, ProduceSize: 1})
-	waitFor(t, "send failure", func() bool { return log.has("send failed") })
+	waitFor(t, "two failures counted", func() bool { return e.Stats().SendErrors == 2 })
 	if c2.Stats().Sent != 0 {
 		t.Errorf("Sent = %d", c2.Stats().Sent)
 	}
@@ -920,14 +922,14 @@ func TestMulticastSharedConsumption(t *testing.T) {
 	e := listen(t)
 	group := netip.MustParseAddr("239.192.13.38")
 	var owner, listener dataLog
-	c1, err := e.Open(Config{Class: 1, ConsumedID: 7, Group: group, ConsumeSize: 2, OnData: owner.onData})
+	c1, err := e.Open(Config{Class: 1, ConsumedID: 7, Group: group, ConsumeSize: 2, consume: owner.onData})
 	if err != nil {
 		testenv.Multicast(t, "multicast not available: %v", err)
 	}
 	t.Cleanup(c1.Close)
 	// A second multicast consumer shares the ID (a listen-only connection
 	// next to its owner); a point-to-point one cannot.
-	c2 := open(t, e, Config{Class: 1, ConsumedID: 7, Group: group, ConsumeSize: 2, OnData: listener.onData})
+	c2 := open(t, e, Config{Class: 1, ConsumedID: 7, Group: group, ConsumeSize: 2, consume: listener.onData})
 	if _, err := e.Open(Config{ConsumedID: 7}); !errors.Is(err, ethernetip.ErrInvalidOption) {
 		t.Errorf("point-to-point on a shared ID: %v", err)
 	}

@@ -29,9 +29,10 @@ func (m *receivedHook) OnPacketReceived(_ net.Addr, cmd encap.Command, _ int) {
 	}
 }
 
-// TestReaderHookCallsClose (C4): Client.Close called from application
-// code the session's reader runs returns; the request in flight returns,
-// the client is closed, and the reader ends once the hook returned.
+// TestReaderHookCallsClose (C4): Client.Close called from
+// OnPacketReceived, which runs off the session's reader, returns; the
+// request in flight returns (its reply was delivered, or it fails with
+// ErrClosed), the client is closed, and the reader ends.
 func TestReaderHookCallsClose(t *testing.T) {
 	_, addr := startServer(t)
 	m := &receivedHook{}
@@ -44,8 +45,8 @@ func TestReaderHookCallsClose(t *testing.T) {
 	if err := returnsWithin(t, testenv.LeakWait, "Close from the reader", closed); err != nil {
 		t.Fatalf("Close = %v", err)
 	}
-	if err := returnsWithin(t, testenv.LeakWait, "the request", done); !errors.Is(err, ethernetip.ErrClosed) {
-		t.Fatalf("request = %v, want ErrClosed", err)
+	if err := returnsWithin(t, testenv.LeakWait, "the request", done); err != nil && !errors.Is(err, ethernetip.ErrClosed) {
+		t.Fatalf("request = %v, want nil or ErrClosed", err)
 	}
 	if st := c.State(); st != ethernetip.StateDisconnected {
 		t.Fatalf("state after Close %v", st)

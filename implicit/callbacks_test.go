@@ -36,37 +36,8 @@ func failed(log *recLogger, name string) bool {
 	return false
 }
 
-// TestProduceDoesNotReturnNormally: that production sends nothing, the
-// failure is logged, and the next production is sent.
-func TestProduceDoesNotReturnNormally(t *testing.T) {
-	log := &recLogger{}
-	e := listen(t, WithLogger(log))
-	p := newPeer(t, e.LocalAddr())
-	var calls atomic.Int32
-	c := open(t, e, Config{Class: 1, ProducedID: 0x50, Destination: p.addr(), ProduceRPI: time.Hour, ProduceSize: 1,
-		Produce: func() ([]byte, bool) {
-			if calls.Add(1) == 1 {
-				stopAbnormally()
-			}
-			return []byte{2}, true
-		}})
-	c.Trigger()
-	m := p.recv()
-	// The first datagram is the second production's: the first one took
-	// no sequence number.
-	if m.ConnID != 0x50 || m.EncapSeq != 1 || len(m.Payload) != 3 || m.Payload[2] != 2 {
-		t.Fatalf("datagram %+v, want the second production's with sequence 1", m)
-	}
-	if n := calls.Load(); n != 2 {
-		t.Errorf("Produce called %d times, want 2", n)
-	}
-	if !failed(log, "Produce") {
-		t.Errorf("no Error entry for Produce")
-	}
-}
-
-// TestOnDataDoesNotReturnNormally: the failure is logged and the endpoint
-// goes on with the next datagram.
+// TestOnDataDoesNotReturnNormally: the failure is logged and the next
+// data is delivered.
 func TestOnDataDoesNotReturnNormally(t *testing.T) {
 	log := &recLogger{}
 	e := listen(t, WithLogger(log))
@@ -74,13 +45,14 @@ func TestOnDataDoesNotReturnNormally(t *testing.T) {
 	got := make(chan byte, 1)
 	var calls atomic.Int32
 	c := open(t, e, Config{Class: 1, ConsumedID: 0x51, ConsumeFormat: FormatModeless, ConsumeSize: 1, Timeout: time.Hour,
-		OnData: func(b []byte, _ bool) {
+		OnData: func(b []byte, _ bool, _ uint64) {
 			if calls.Add(1) == 1 {
 				stopAbnormally()
 			}
 			got <- b[0]
 		}})
 	p.send(0x51, 1, []byte{1, 0, 7})
+	waitFor(t, "the OnData failure logged", func() bool { return failed(log, "OnData") })
 	p.send(0x51, 2, []byte{2, 0, 8})
 	select {
 	case b := <-got:
@@ -89,9 +61,6 @@ func TestOnDataDoesNotReturnNormally(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("OnData not called for the datagram after the one whose OnData did not return normally")
-	}
-	if !failed(log, "OnData") {
-		t.Errorf("no Error entry for OnData")
 	}
 	if st := c.Stats(); st.Received != 2 {
 		t.Errorf("Received = %d, want 2", st.Received)
@@ -143,7 +112,7 @@ func TestIOMetricsDoNotReturnNormally(t *testing.T) {
 	got := make(chan byte, 1)
 	c := open(t, e, Config{Class: 1, ProducedID: 0x53, Destination: p.addr(), ProduceRPI: time.Hour, ProduceSize: 1,
 		ConsumedID: 0x54, ConsumeFormat: FormatModeless, ConsumeSize: 1, Timeout: time.Hour,
-		OnData: func(b []byte, _ bool) { got <- b[0] }})
+		consume: func(b []byte, _ bool) { got <- b[0] }})
 	// The first production's OnIOSent is logged before the second
 	// production.
 	p.recv()

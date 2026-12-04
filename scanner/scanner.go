@@ -39,6 +39,8 @@ import (
 	"github.com/otfabric/go-ethernetip/encap"
 	"github.com/otfabric/go-ethernetip/implicit"
 	"github.com/otfabric/go-ethernetip/internal/callback"
+	"github.com/otfabric/go-ethernetip/internal/goid"
+	"github.com/otfabric/go-ethernetip/internal/iohook"
 	"github.com/otfabric/go-ethernetip/internal/latest"
 	"github.com/otfabric/go-ethernetip/internal/logx"
 	"github.com/otfabric/go-ethernetip/internal/workers"
@@ -175,13 +177,14 @@ func (s *Scanner) Close(ctx context.Context) error {
 // its own endpoint, within ctx. It waits for a reopen attempt in progress
 // (Reconnect), and for the goroutines of its own endpoint, until ctx ends.
 // Past the bound it still waits for the library's own work, but no longer
-// for a goroutine inside application code (the client's Dialer and TLS
-// callbacks, metrics, OnData and Produce of the endpoint's other users):
-// it is counted (Abandoned), what it returns is not used (a connection an
+// for a goroutine inside application code (OnState and the logger on a
+// connection's own goroutines, the client's Dialer and TLS callbacks,
+// metrics, the application code of the endpoint's other users): it is
+// counted (Abandoned), what it returns is not used (a connection an
 // abandoned reopen attempt opens is closed again), and Shutdown returns an
-// error that matches ethernetip.ErrClosed and ctx's error. An OnInput or
-// OnState call in progress is not waited for, as for Close. Shutdown and
-// Close are idempotent.
+// error that matches ethernetip.ErrClosed and ctx's error. An OnInput call
+// in progress is not waited for, as for Close. Shutdown and Close are
+// idempotent.
 func (s *Scanner) Shutdown(ctx context.Context) error {
 	n, err := s.shutdown(ctx, ctx)
 	if n > 0 {
@@ -347,8 +350,11 @@ type IOConfig struct {
 	// Scanner, Close included: a Close called from OnState does not wait
 	// for the goroutine it is called on, and reports StateDisconnected
 	// before it returns, in a nested OnState call. Calls on different
-	// goroutines are not ordered with each other: a Close on another
-	// goroutine does not wait for an OnState call in progress. Once the
+	// goroutines are not ordered with each other. A Close on another
+	// goroutine waits for an OnState call in progress on the connection's
+	// own goroutines within its bound (WithCloseTimeout), and past it
+	// counts it (Scanner.Abandoned); it does not wait for one on an
+	// application goroutine (Open's or Close's caller). Once the
 	// connection is closed, its own goroutines report nothing more. When
 	// OnState does not return normally, the failure is logged with its
 	// stack and the state change stands.
@@ -460,8 +466,12 @@ type IO struct {
 	done      chan struct{}
 	stopping  chan struct{}
 	// wg counts the reopen goroutine and the application code it runs
-	// (internal/workers).
-	wg workers.Group
+	// (internal/workers); reopenID is the identifier (internal/goid) of the
+	// reopen goroutine and reopenW its worker, so that Close called from
+	// its OnState does not wait for itself.
+	wg       workers.Group
+	reopenID atomic.Uint64
+	reopenW  atomic.Pointer[workers.Worker]
 }
 
 // Open opens an I/O connection with Forward_Open and starts exchanging
@@ -643,14 +653,13 @@ func (io *IO) open(ctx context.Context) error {
 		return perr
 	}
 	timeout := cip.ConnectionTimeout(time.Duration(reply.TOAPI)*time.Microsecond, cfg.TimeoutMultiplier)
-	conn, err := ep.Open(implicit.Config{
+	cfgIO := implicit.Config{
 		Class:         class,
 		ProducedID:    reply.OTConnID,
 		Destination:   dst,
 		ProduceRPI:    time.Duration(reply.OTAPI) * time.Microsecond,
 		ProduceFormat: otFmt,
 		ProduceSize:   cfg.OutputSize,
-		Produce:       io.output,
 		ConsumedID:    reply.TOConnID,
 		Timeout:       timeout,
 		ConsumeFormat: toFmt,
@@ -658,9 +667,13 @@ func (io *IO) open(ctx context.Context) error {
 		Source:        target,
 		Group:         group,
 		Interface:     cfg.MulticastInterface,
-		OnData:        io.input,
 		OnTimeout:     io.timedOut,
-	})
+	}
+	// The scanner's own code on the cyclic goroutines: it copies the data
+	// under the IO's lock, and signals the delivery lane (OnInput).
+	iohook.SetProducer(&cfgIO, io.output)
+	iohook.SetConsumer(&cfgIO, io.input)
+	conn, err := ep.Open(cfgIO)
 	if err != nil {
 		_ = c.ForwardClose(ctx, cip.ForwardClose{Triad: fo.Triad, Path: path})
 		return err
@@ -801,27 +814,25 @@ func (io *IO) afterTimeout(err error) {
 
 // reopen retries Forward_Open with backoff until it succeeds or the
 // connection is closed. It runs counted in io.wg with its worker w, which
-// Close waits for within its bound, except while it reports a state (see
-// report; w is then nil). The client's code it calls (Connect, its Dialer
-// and TLS callbacks, metrics) is accounted as application code: Close
-// abandons it past its bound, and closes what it opens then.
+// Close waits for within its bound. The application's code it runs (OnState,
+// the logger, and the client's code: Connect, its Dialer and TLS callbacks,
+// metrics) is accounted as such (Worker.App): Close abandons it past its
+// bound and counts it (Scanner.Abandoned), and closes what an abandoned
+// attempt opens. Close called from its OnState does not wait for it.
 //
 // When application code it calls (OnState, the client's Metrics) ends its
 // goroutine with runtime.Goexit, a new goroutine goes on reopening unless
 // the connection was reopened or closed.
 func (io *IO) reopen(w *workers.Worker) {
+	io.reopenW.Store(w)
+	io.reopenID.Store(goid.ID())
 	connected, returned := false, false
 	defer callback.Resume(&returned, func() {
 		io.mu.Lock()
 		defer io.mu.Unlock()
 		if connected || io.closed {
-			if w != nil {
-				io.wg.Done(w)
-			}
+			io.wg.Done(w)
 			return
-		}
-		if w == nil {
-			w = io.wg.Add()
 		}
 		go io.reopen(w)
 	})
@@ -843,9 +854,10 @@ func (io *IO) reopen(w *workers.Worker) {
 		w.App(func() {
 			_ = io.s.c.ForwardClose(ctx, cip.ForwardClose{Triad: cip.Triad{Serial: old.Serial, VendorID: old.VendorID, OriginatorSerial: old.OriginatorSerial}, Path: old.Path})
 		})
-		if !io.report(ethernetip.StateConnecting, nil, &w) {
+		if !io.report(ethernetip.StateConnecting, nil, w) {
 			cancel()
 			returned = true
+			io.wg.Done(w)
 			return
 		}
 		err := ethernetip.ErrClosed
@@ -863,16 +875,15 @@ func (io *IO) reopen(w *workers.Worker) {
 		}
 		if err == nil {
 			connected = true
-			if io.report(ethernetip.StateConnected, nil, &w) {
-				io.wg.Done(w)
-				w = nil
-			}
+			io.report(ethernetip.StateConnected, nil, w)
 			returned = true
+			io.wg.Done(w)
 			return
 		}
-		io.s.log.Warn("I/O reconnect failed", "error", err)
-		if !io.report(ethernetip.StateTimedOut, err, &w) {
+		w.App(func() { io.s.log.Warn("I/O reconnect failed", "error", err) })
+		if !io.report(ethernetip.StateTimedOut, err, w) {
 			returned = true
+			io.wg.Done(w)
 			return
 		}
 	}
@@ -893,23 +904,17 @@ func (io *IO) discard() {
 	})
 }
 
-// report reports a state of the reopen loop outside the count of io.wg:
-// an OnState handler may call Close, which waits for io.wg. The worker *w
-// is done first; report returns true, with *w a new worker, while the
-// connection is open, and false, with *w nil, once it is closed.
-func (io *IO) report(st ethernetip.State, err error, w **workers.Worker) bool {
-	io.wg.Done(*w)
-	*w = nil
-	if !io.setStateOpen(st, err) {
+// report reports a state of the reopen loop on its worker w, counted in
+// io.wg (Worker.App). It returns whether the connection is still open.
+func (io *IO) report(st ethernetip.State, err error, w *workers.Worker) bool {
+	open, report := io.changeOpen(st, err)
+	if !open {
 		return false
 	}
+	w.App(report)
 	io.mu.Lock()
 	defer io.mu.Unlock()
-	if io.closed {
-		return false
-	}
-	*w = io.wg.Add()
-	return true
+	return !io.closed
 }
 
 // backoff yields the waits of the reopen loop: d starts at MinDelay and
@@ -1031,7 +1036,8 @@ func (io *IO) Stats() implicit.Stats {
 // Close stops the exchange and closes the connection with Forward_Close
 // (bounded by ctx). It waits for a reopen attempt in progress within ctx
 // and the scanner's WithCloseTimeout, whichever ends first: past that it
-// abandons the client's code the attempt runs (see Scanner.Shutdown). Close
+// abandons the application code the attempt runs (OnState, the logger, the
+// client's code; see Scanner.Shutdown). Close
 // is idempotent: of concurrent calls, one closes the connection and the
 // others return nil.
 func (io *IO) Close(ctx context.Context) error {
@@ -1047,6 +1053,11 @@ func (io *IO) Close(ctx context.Context) error {
 func (io *IO) close(ctx, wctx context.Context) (uint64, error) {
 	if !io.finish(ethernetip.ErrClosed) {
 		return 0, nil
+	}
+	if id := goid.ID(); id != 0 && id == io.reopenID.Load() {
+		// Called from OnState on the reopen goroutine: it ends when
+		// OnState returns.
+		io.wg.Done(io.reopenW.Load())
 	}
 	// A reopen attempt in progress ends first; what it opened is closed
 	// below, or by the attempt itself when it is abandoned.

@@ -74,8 +74,8 @@ func closesWithin(t *testing.T, c *Client, d time.Duration) {
 	}
 }
 
-// TestReaderHookExits: OnPacketReceived ends the session's reader: the
-// reply in hand is lost (its request times out), the next request is
+// TestReaderHookExits: OnPacketReceived ends its goroutine, which is not
+// the session's reader: the reply is delivered, the next request is
 // answered, the state stays connected and Close returns.
 func TestReaderHookExits(t *testing.T) {
 	_, addr := startServer(t)
@@ -83,9 +83,10 @@ func TestReaderHookExits(t *testing.T) {
 	c := dialT(t, addr, WithMetrics(m), WithTimeout(300*time.Millisecond))
 	ctx := ctxT(t)
 	m.arm("OnPacketReceived")
-	if _, err := c.GetAttributeSingle(ctx, cip.ClassIdentity, 1, 1); !errors.Is(err, ethernetip.ErrTimeout) {
-		t.Fatalf("request whose reply was in hand: %v, want ErrTimeout", err)
+	if v, err := c.GetAttributeSingle(ctx, cip.ClassIdentity, 1, 1); err != nil || len(v) != 2 {
+		t.Fatalf("request whose report ended its goroutine: %x %v", v, err)
 	}
+	eventually(t, 5*time.Second, "OnPacketReceived called", func() bool { return m.exits.Load() == 1 })
 	if v, err := c.GetAttributeSingle(ctx, cip.ClassIdentity, 1, 1); err != nil || len(v) != 2 {
 		t.Fatalf("next request: %x %v", v, err)
 	}

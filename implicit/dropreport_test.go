@@ -65,7 +65,7 @@ func TestDropHookBlocks(t *testing.T) {
 	got := make(chan byte, 64)
 	const timeout = 100 * time.Millisecond
 	c := open(t, e, Config{Class: 1, ConsumedID: 0x54, ConsumeFormat: FormatModeless, ConsumeSize: 1, Timeout: timeout,
-		OnData: func(b []byte, _ bool) { got <- b[0] }})
+		consume: func(b []byte, _ bool) { got <- b[0] }})
 	p.send(0x99, 1, []byte{1, 0, 0})
 	select {
 	case <-m.entered:

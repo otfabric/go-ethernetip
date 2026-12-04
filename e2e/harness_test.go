@@ -222,7 +222,7 @@ func loopbackMulticast(t testing.TB) *net.Interface {
 	}
 	defer func() { _ = tx.Close() }()
 	got := make(chan struct{}, 1)
-	in, err := rx.Open(implicit.Config{ConsumedID: 1, Group: group, ConsumeSize: 0, OnData: func([]byte, bool) {
+	in, err := rx.Open(implicit.Config{ConsumedID: 1, Group: group, ConsumeSize: 0, OnData: func([]byte, bool, uint64) {
 		select {
 		case got <- struct{}{}:
 		default:

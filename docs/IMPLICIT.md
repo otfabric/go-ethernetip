@@ -82,8 +82,10 @@ lose a target at the same moment do not retry in step.
 caller of `Close`. It must not block; it may call the methods of the `IO`
 and of its `Scanner`, `Close` included, with or without `Reconnect`. A
 `Close` called from `OnState` returns without waiting for the goroutine
-it runs on. Once the connection is closed, its own goroutines report no
-further state.
+it runs on. A `Close` on another goroutine waits for an `OnState` call on
+the connection's own goroutines within its bound, and past it counts it
+(`Scanner.Abandoned`). Once the connection is closed, its own goroutines
+report no further state.
 
 `OnInput` runs on a delivery goroutine of the `IO`, not on the endpoint's
 receiving goroutine: the endpoint's `OnData` stores the input (`Input`)
@@ -92,20 +94,22 @@ that arrives while an earlier one waits replaces it and is counted
 (`IO.Superseded`), so a slow `OnInput` delays no connection and no
 timeout. `IO.Close` and `Scanner.Close` do not wait for an `OnInput` call
 in progress, from any goroutine, and nothing is delivered after it.
-`implicit.Config.OnData` is part of the cyclic engine: it runs once per
-datagram on the receiving goroutine every connection of the endpoint
-shares, and must only copy the data into state it owns.
-
-`OnData` and `implicit.Config.Produce` may call `Close` too:
-`Connection.Close` and `Endpoint.Close` return without waiting for the
-goroutine they are called on, which ends when the callback returns, and
-wait for the other goroutines; what a `Produce` call that called `Close`
-returns is not sent. A `Close` on another goroutine waits for an `OnData`
-or `Produce` call in progress.
+Direct users of `implicit` get the same model. `implicit.Config.OnData` is
+called from the connection's mailbox on a delivery goroutine of the
+connection's, never on the receiving goroutine every connection of the
+endpoint shares: data that a newer datagram replaced before delivery is
+not delivered, and the next call reports how many were replaced
+(`missed`; `Stats.Overwritten` counts them all). A connection sends the
+data last given to `Connection.SetProduced` (ProduceSize zero octets with
+run before the first); no application code runs at production.
+`Stats.Repeated` counts the productions without new data since the
+previous one: an application that falls behind its RPI sees it grow, and
+signals stale data to the consumer with idle (`run` false).
+`Connection.Close` and `Endpoint.Close` do not wait for an `OnData` call
+in progress, called from it or not, and nothing is delivered after it.
 A callback that does not return normally is logged at Error level with
-its stack: a `Produce` call sends nothing at that interval, the next one
-is called at the next; after `OnData` the endpoint goes on with the next
-datagram, after `OnInput` the delivery goes on; after `OnState` the state change stands.
+its stack: after `OnData` and `OnInput` the delivery goes on; after
+`OnState` the state change stands.
 
 ## Sequence numbers
 

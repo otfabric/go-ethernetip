@@ -88,3 +88,49 @@ func TestDoGoexit(t *testing.T) {
 	done := true
 	Resume(&done, func() { t.Error("resumed after a return") })
 }
+
+// blockingValue is a panic value whose methods block: rendering it must
+// not call them.
+type blockingValue struct{ ch chan struct{} }
+
+func (b blockingValue) String() string { <-b.ch; return "never" }
+func (b blockingValue) Error() string  { <-b.ch; return "never" }
+
+type myString string
+
+func (myString) String() string { select {} }
+
+// TestValue (C1): a panic value is rendered by its type, without calling
+// a method of the application's; the text of the runtime's errors and of
+// errors.New and fmt.Errorf is kept.
+func TestValue(t *testing.T) {
+	var m map[string]int
+	var nilMapWrite any
+	func() {
+		defer func() { nilMapWrite = recover() }()
+		m["x"] = 1
+	}()
+	joined := errors.Join(blockingValue{})
+	for _, tc := range []struct {
+		v    any
+		want string
+	}{
+		{"text", "text"},
+		{42, "42"},
+		{true, "true"},
+		{1.5, "1.5"},
+		{errors.New("plain"), "plain"},
+		{fmt.Errorf("wrapped: %w", errors.New("x")), "wrapped: x"},
+		{fmt.Errorf("two: %w %w", errors.New("x"), errors.New("y")), "two: x y"},
+		{nilMapWrite, "assignment to entry in nil map"},
+		{blockingValue{}, "callback.blockingValue"},
+		{&blockingValue{}, "*callback.blockingValue"},
+		{myString("s"), "callback.myString"},
+		{joined, "*errors.joinError"},
+		{nil, "<nil>"},
+	} {
+		if got := Value(tc.v); got != tc.want {
+			t.Errorf("Value(%T) = %q, want %q", tc.v, got, tc.want)
+		}
+	}
+}

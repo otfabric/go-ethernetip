@@ -179,6 +179,10 @@ func TestMetricsDoNotReturnNormally(t *testing.T) {
 	if _, err := c2.GetAttributeList(ctx, cip.ClassIdentity, 1, []uint16{1}, []int{2}); !errors.Is(err, ethernetip.ErrProtocol) {
 		t.Fatalf("malformed list reply = %v, want ErrProtocol", err)
 	}
+	// Close waits for the reports of the packets read (OnPacketReceived).
+	if err := c2.Close(); err != nil {
+		t.Fatal(err)
+	}
 
 	for _, name := range []string{
 		"Metrics.OnConnect", "Metrics.OnDisconnect", "Metrics.OnPacketSent", "Metrics.OnPacketReceived",

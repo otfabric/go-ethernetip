@@ -21,6 +21,7 @@ import (
 	"github.com/otfabric/go-ethernetip/internal/callback"
 	"github.com/otfabric/go-ethernetip/internal/goid"
 	"github.com/otfabric/go-ethernetip/internal/logx"
+	"github.com/otfabric/go-ethernetip/internal/workers"
 )
 
 // Client is an EtherNet/IP originator of explicit messages: one TCP
@@ -38,6 +39,16 @@ type Client struct {
 	rm   ethernetip.RequestMetrics
 	// drops counts and reports the packets the session's reader drops.
 	drops *dropReports
+	// packets reports the packets the session's reader reads to
+	// Metrics.OnPacketReceived.
+	packets *packetReports
+	// wg accounts for the goroutines that report the end of a session and
+	// Close's own reports (internal/workers); reporters maps the goroutine
+	// identifiers (internal/goid) of those running to their workers, so
+	// that Shutdown called from their application code does not wait for
+	// itself.
+	wg        workers.Group
+	reporters map[uint64]*workers.Worker
 
 	// turn admits WithMaxPending unconnected requests at a time.
 	turn   chan struct{}
@@ -95,10 +106,6 @@ type session struct {
 	// closing is set by Client.Close before UnRegisterSession: the target
 	// then closes the connection, which is not a lost connection.
 	closing atomic.Bool
-	// reader is the identifier (internal/goid) of the goroutine reading
-	// the session, set at each start of readLoop: Close called on it, from
-	// application code the reader runs, does not wait for it.
-	reader atomic.Uint64
 }
 
 type reply struct {
@@ -136,6 +143,8 @@ func New(addr string, opts ...Option) (*Client, error) {
 	}
 	c.rm, _ = o.metrics.(ethernetip.RequestMetrics)
 	c.drops = newDropReports(c)
+	c.packets = newPacketReports(c)
+	c.reporters = map[uint64]*workers.Worker{}
 	var b [2]byte
 	_, _ = rand.Read(b[:])
 	c.serial.Store(uint32(binary.LittleEndian.Uint16(b[:])))
@@ -200,7 +209,7 @@ func (c *Client) setState(s ethernetip.State, err error) {
 	c.state = s
 	c.mu.Unlock()
 	if announce {
-		c.announce()
+		c.announce(nil)
 	}
 }
 
@@ -221,20 +230,22 @@ func (c *Client) queueLocked(rs ...stateReport) bool {
 	return true
 }
 
-// announce reports the queued state changes until the queue is empty. When
-// the state handler ends the goroutine (runtime.Goexit), the rest is
-// reported before it ends.
-func (c *Client) announce() {
+// announce reports the queued state changes until the queue is empty, on
+// the goroutine of w (nil: the application's goroutine that changed the
+// state). When the state handler ends the goroutine (runtime.Goexit), the
+// rest is reported before it ends. Once Shutdown stopped waiting for the
+// client's goroutines, nothing more is reported on them.
+func (c *Client) announce(w *workers.Worker) {
 	f := c.opts.stateChange
 	done := false
 	defer func() {
 		if !done {
-			c.announce()
+			c.announce(w)
 		}
 	}()
 	for {
 		c.mu.Lock()
-		if len(c.queued) == 0 {
+		if len(c.queued) == 0 || (w != nil && c.wg.Stopped()) {
 			c.announcing = false
 			c.queued = nil
 			c.mu.Unlock()
@@ -244,8 +255,28 @@ func (c *Client) announce() {
 		r := c.queued[0]
 		c.queued = c.queued[1:]
 		c.mu.Unlock()
-		c.call("state handler", func() { f(r.state, r.err) })
+		w.App(func() { c.call("state handler", func() { f(r.state, r.err) }) })
 	}
+}
+
+// report runs f on a goroutine of the client's, accounted in c.wg: f runs
+// the application's code through its worker (Worker.App), so that Shutdown
+// waits for it within its bound and counts it past that bound.
+func (c *Client) report(f func(w *workers.Worker)) {
+	w := c.wg.Add()
+	go func() {
+		id := goid.ID()
+		c.mu.Lock()
+		c.reporters[id] = w
+		c.mu.Unlock()
+		defer func() {
+			c.mu.Lock()
+			delete(c.reporters, id)
+			c.mu.Unlock()
+			c.wg.Done(w)
+		}()
+		f(w)
+	}()
 }
 
 // call runs the application's code named name: when it does not return
@@ -335,7 +366,7 @@ func (c *Client) connect(ctx context.Context, a *connectAttempt) error {
 	if announce {
 		// Reported last, also when application code called meanwhile ends
 		// the goroutine (runtime.Goexit).
-		defer c.announce()
+		defer c.announce(nil)
 	}
 	if err != nil {
 		if s != nil {
@@ -423,7 +454,11 @@ func (c *Client) dial(ctx context.Context) (*session, error) {
 		}
 		return nil, fmt.Errorf("%w: RegisterSession reply: %w", ethernetip.ErrConnectFailed, err)
 	}
-	c.onReceived(s.remote, pkt)
+	if m := c.opts.metrics; m != nil {
+		// On the goroutine that connects, the application's, as
+		// Metrics.OnConnect: no reader runs yet.
+		c.call("Metrics.OnPacketReceived", func() { m.OnPacketReceived(s.remote, pkt.Command, encap.HeaderSize+len(pkt.Data)) })
+	}
 	switch {
 	case pkt.Command != encap.CommandRegisterSession:
 		err = fmt.Errorf("%w: %s in reply to RegisterSession", ethernetip.ErrProtocol, pkt.Command)
@@ -450,21 +485,45 @@ func (c *Client) deadline(ctx context.Context) (context.Context, context.CancelF
 	return context.WithTimeout(ctx, c.opts.timeout)
 }
 
+// onReceived reports a packet read to Metrics.OnPacketReceived, off the
+// goroutine that read it.
 func (c *Client) onReceived(remote net.Addr, pkt encap.Packet) {
-	if m := c.opts.metrics; m != nil {
-		c.call("Metrics.OnPacketReceived", func() { m.OnPacketReceived(remote, pkt.Command, encap.HeaderSize+len(pkt.Data)) })
+	if c.opts.metrics != nil {
+		c.packets.add(remote, pkt.Command, encap.HeaderSize+len(pkt.Data))
 	}
 }
 
-// Close unregisters the session and closes the connection. Pending
-// requests fail with ErrClosed. Close first waits for a write in
-// progress, which ends within the client's timeout (WithTimeout), and then
-// for the session's reader, except when it is called on the reader, from
-// application code the reader runs (a metrics hook, the logger): the
-// reader then ends when that code returns. Close is idempotent. When WithAllowedCommands does not allow UnRegisterSession,
-// Close only closes the connection and reports the refusal to
-// WithSecurityEvents after the session ended.
+// Close closes the client: Shutdown bounded by WithCloseTimeout (5 s by
+// default). It returns nil; Abandoned counts the goroutines it stopped
+// waiting for.
 func (c *Client) Close() error {
+	ctx, cancel := context.WithTimeout(context.Background(), c.opts.closeTimeout)
+	defer cancel()
+	_ = c.Shutdown(ctx)
+	return nil
+}
+
+// Shutdown unregisters the session and closes the connection. Pending
+// requests fail with ErrClosed. Shutdown first waits for a write in
+// progress, which ends within the client's timeout (WithTimeout), and for
+// the session's reader, which runs no application code and ends once the
+// connection is closed. The client's reports then run on goroutines of the
+// client's, never on Shutdown's caller: the packets read before
+// (Metrics.OnPacketReceived), the end of a session lost before (the state
+// handler, Metrics.OnDisconnect, the log entry), StateDisconnected, and,
+// when WithAllowedCommands does not allow UnRegisterSession, the refusal
+// (WithSecurityEvents; the connection is then only closed). Shutdown waits
+// for them until ctx ends. Past that bound, the goroutines inside
+// application code are counted (Abandoned) and not waited for, and no
+// state change or session end is reported once Shutdown returned; a
+// packet report in progress is not waited for either, and the packets not
+// reported yet are counted (DropStats.ReportsDropped). Shutdown then
+// returns an error that matches ethernetip.ErrClosed and ctx's error, with
+// the number abandoned. Shutdown called from the state handler or a
+// metrics hook does not wait for its own goroutine. Shutdown and Close are
+// idempotent: a second call returns nil at once.
+func (c *Client) Shutdown(ctx context.Context) error {
+	caller := goid.ID()
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
@@ -479,6 +538,10 @@ func (c *Client) Close() error {
 	if connecting {
 		c.state = ethernetip.StateDisconnected
 	}
+	var own *workers.Worker
+	if caller != 0 {
+		own = c.reporters[caller]
+	}
 	c.mu.Unlock()
 	var refused *RefusedError
 	if s != nil {
@@ -486,22 +549,46 @@ func (c *Client) Close() error {
 		if refused = c.commandRefused(encap.CommandUnRegisterSession); refused == nil {
 			_, _ = s.writeBy(encap.Packet{Header: encap.Header{Command: encap.CommandUnRegisterSession, Session: s.handle}}, time.Now().Add(time.Second))
 		}
+		// The client let go of s above: closing it reports nothing.
 		s.close(ethernetip.ErrClosed)
-		if id := goid.ID(); id == 0 || s.reader.Load() != id {
-			<-s.done
-		}
+		<-s.done
 	}
 	c.drops.lane.Close()
-	if !connecting {
-		c.setState(ethernetip.StateDisconnected, nil)
+	c.mu.Lock()
+	announce := !connecting && c.state != ethernetip.StateDisconnected && c.queueLocked(stateReport{ethernetip.StateDisconnected, nil})
+	c.state = ethernetip.StateDisconnected
+	c.mu.Unlock()
+	if announce || refused != nil {
+		c.report(func(w *workers.Worker) {
+			if refused != nil {
+				// Reported last: the client is closed whatever the
+				// application's code does.
+				defer w.App(func() { _ = c.refuse(refused, s.handle, 0) })
+			}
+			if announce {
+				c.announce(w)
+			}
+		})
 	}
-	if refused != nil {
-		// Reported last: the client is closed whatever the application's
-		// code does.
-		_ = c.refuse(refused, s.handle, 0)
+	c.packets.drain(ctx)
+	c.packets.close()
+	if own != nil {
+		// Called from the application's code on own: Shutdown does not
+		// wait for its own goroutine.
+		c.wg.Done(own)
+	}
+	if n := c.wg.Wait(ctx); n > 0 {
+		c.log.Warn("shutdown abandoned application code", "goroutines", n)
+		return fmt.Errorf("%w: %w: %d goroutines abandoned in application code", ethernetip.ErrClosed, context.Cause(ctx), n)
 	}
 	return nil
 }
+
+// Abandoned returns the number of the client's goroutines that Close and
+// Shutdown stopped waiting for because they were inside application code
+// (the state handler, a metrics hook, a security event, the logger) past
+// their bound.
+func (c *Client) Abandoned() uint64 { return c.wg.Abandoned() }
 
 // current returns the session, connecting first with auto-reconnect.
 func (c *Client) current(ctx context.Context) (*session, error) {
@@ -531,18 +618,10 @@ func (c *Client) current(ctx context.Context) (*session, error) {
 	return c.sess, nil
 }
 
-// readLoop reads the session's packets. When application code it calls
-// (Metrics, the state handler) ends its goroutine with runtime.Goexit, the
-// packet in hand is not delivered and a new goroutine reads from the next
-// packet on; when that happens as the session ends, the new goroutine only
-// ends it.
+// readLoop reads the session's packets. It runs no application code: the
+// packets it reads, those it drops and the end of the session are reported
+// on other goroutines (packetReports, dropReports, endSession).
 func (c *Client) readLoop(s *session) {
-	s.reader.Store(goid.ID())
-	returned := false
-	defer callback.Resume(&returned, func() {
-		c.log.Warn("session reader ended by application code: reading continues")
-		go c.readLoop(s)
-	})
 	var buf []byte
 	var err error
 	for {
@@ -575,44 +654,58 @@ func (c *Client) readLoop(s *session) {
 	if s.closing.Load() {
 		err = ethernetip.ErrClosed
 	}
-	// Set first: the application's code endSession calls may end the
-	// goroutine, and the session is over in any case.
-	returned = true
 	c.endSession(s, err)
 }
 
-// endSession ends s after its reader stopped with err: the session closes,
-// its end is reported, and done is closed whatever the application's code
-// does meanwhile.
+// endSession ends s after its reader stopped with err: the session closes
+// and done is closed, and its end is reported on a goroutine of the
+// client's (report): the log entry and the state handler when the session
+// was lost, then Metrics.OnDisconnect.
 func (c *Client) endSession(s *session, err error) {
-	defer close(s.done)
-	s.close(err)
-	if m := c.opts.metrics; m != nil {
-		var cause error
-		if !errors.Is(s.err, ethernetip.ErrClosed) {
-			cause = s.err
-		}
-		c.call("Metrics.OnDisconnect", func() { m.OnDisconnect(s.remote, cause) })
+	lost, announce := s.end(err)
+	close(s.done)
+	m := c.opts.metrics
+	if !lost && !announce && m == nil {
+		return
 	}
+	s.mu.Lock()
+	cause := s.err
+	s.mu.Unlock()
+	c.report(func(w *workers.Worker) {
+		// Deferred: each runs also when the code before it ends the
+		// goroutine (runtime.Goexit).
+		if m != nil {
+			if errors.Is(cause, ethernetip.ErrClosed) {
+				cause = nil
+			}
+			defer w.App(func() { c.call("Metrics.OnDisconnect", func() { m.OnDisconnect(s.remote, cause) }) })
+		}
+		if announce {
+			defer c.announce(w)
+		}
+		if lost {
+			w.App(func() { c.log.Warn("session lost", "error", err) })
+		}
+	})
 }
 
 // detach removes the lost session s from the client. The state changes with
 // the session, so that a client never reports Connected without one, and
-// its report is queued with the change. It returns whether the caller is
-// to report the queue (announce) once it released the session.
-func (c *Client) detach(s *session, err error) bool {
+// its report is queued with the change. It reports whether s was the
+// client's session, and whether the caller is to report the queue
+// (announce) once it released the session.
+func (c *Client) detach(s *session, err error) (lost, announce bool) {
 	c.mu.Lock()
 	if c.sess != s {
 		c.mu.Unlock()
-		return false
+		return false, false
 	}
 	c.sess = nil
 	c.lastErr = err
-	announce := c.state != ethernetip.StateDisconnected && c.queueLocked(stateReport{ethernetip.StateDisconnected, err})
+	announce = c.state != ethernetip.StateDisconnected && c.queueLocked(stateReport{ethernetip.StateDisconnected, err})
 	c.state = ethernetip.StateDisconnected
 	c.mu.Unlock()
-	c.log.Warn("session lost", "error", err)
-	return announce
+	return true, announce
 }
 
 // dispatch delivers a reply to the request with its sender context.
@@ -630,21 +723,30 @@ func (s *session) dispatch(pkt encap.Packet) {
 	ch <- reply{pkt: pkt}
 }
 
-// close ends the session: the connection is closed and every pending
-// request fails with err. The client lets go of the session first: whoever
-// sees err and tries again must not get this session back, or a retry fails
-// with the old error instead of reconnecting.
+// close ends the session (end) on the application's goroutine that saw err,
+// and reports a lost session there: the log entry, then the state handler.
 func (s *session) close(err error) {
+	lost, announce := s.end(err)
+	if lost {
+		s.c.log.Warn("session lost", "error", err)
+	}
+	if announce {
+		s.c.announce(nil)
+	}
+}
+
+// end ends the session without running application code: the connection
+// is closed and every pending request fails with err. The client lets go of
+// the session first: whoever sees err and tries again must not get this
+// session back, or a retry fails with the old error instead of
+// reconnecting. It returns detach's results.
+func (s *session) end(err error) (lost, announce bool) {
 	if s.closing.Load() {
 		// Client.Close is ending the session: what fails with it, a
 		// write it waited for included, fails with ErrClosed.
 		err = ethernetip.ErrClosed
 	}
-	// The state handler runs last: application code that ends the
-	// goroutine there (runtime.Goexit) leaves the session released.
-	if s.c.detach(s, err) {
-		defer s.c.announce()
-	}
+	lost, announce = s.c.detach(s, err)
 	s.mu.Lock()
 	if s.err != nil {
 		s.mu.Unlock()
@@ -667,6 +769,7 @@ func (s *session) close(err error) {
 			cn.lost(err)
 		}
 	}
+	return
 }
 
 // write writes pkt. The write deadline is the client's timeout, never a

@@ -49,6 +49,9 @@ type connectionManager struct {
 	counters    [numCounters]uint16
 	nextGroup   uint32
 	closed      bool // closeAll ran: no connection is added
+	// shutdown is set when Server.Shutdown begins: the connections it
+	// ends are reported by the report lane (removeAll).
+	shutdown atomic.Bool
 	// replaced is set once the application set its own handler of a
 	// service the Connection Manager decides itself (HandleService).
 	replaced [3]atomic.Bool
@@ -206,9 +209,10 @@ func (cm *connectionManager) closeAll(err error) {
 	cm.removeAll(all, err)
 }
 
-// removeAll removes the connections cs. When a hook called for one of them
-// ends the goroutine (runtime.Goexit), the rest are removed before it
-// ends.
+// removeAll removes the connections cs. Once Shutdown began, their
+// reports go to the report lane: Shutdown runs no application code on its
+// caller's goroutine. When a hook called for one of them ends the
+// goroutine (runtime.Goexit), the rest are removed before it ends.
 func (cm *connectionManager) removeAll(cs []conn, err error) {
 	i := 0
 	defer func() {
@@ -218,7 +222,11 @@ func (cm *connectionManager) removeAll(cs []conn, err error) {
 		}
 	}()
 	for ; i < len(cs); i++ {
-		cm.remove(cs[i], err)
+		if cm.shutdown.Load() {
+			cm.removeLater(cs[i], err)
+		} else {
+			cm.remove(cs[i], err)
+		}
 	}
 }
 
