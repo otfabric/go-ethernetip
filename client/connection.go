@@ -351,10 +351,7 @@ func (s *session) dispatchConnected(pkt encap.Packet) {
 		}
 	}
 	if err != nil {
-		if m := s.c.opts.metrics; m != nil {
-			s.c.call("Metrics.OnDecodeError", func() { m.OnDecodeError(s.remote, err) })
-		}
-		s.c.log.Warn("SendUnitData dropped", "error", err)
+		s.c.drops.add(dropMalformed, s.remote, err)
 		return
 	}
 	seq := binary.LittleEndian.Uint16(data)
@@ -362,14 +359,14 @@ func (s *session) dispatchConnected(pkt encap.Packet) {
 	cn := s.conns[id]
 	s.mu.Unlock()
 	if cn == nil {
-		s.c.log.Debug("SendUnitData for an unknown connection dropped", "connection", id)
+		s.c.drops.add(dropUnknownConnection, s.remote, nil)
 		return
 	}
 	cn.mu.Lock()
 	ch := cn.pending
 	if ch == nil || seq != cn.seq {
 		cn.mu.Unlock()
-		s.c.log.Debug("SendUnitData reply without a pending request dropped", "connection", id, "sequence", seq)
+		s.c.drops.add(dropUnmatched, s.remote, nil)
 		return
 	}
 	cn.pending = nil

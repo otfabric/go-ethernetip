@@ -28,6 +28,23 @@ happened, with no lock held.
 - When `Close` runs during an attempt, the attempt reports
   `StateConnecting` and then `StateDisconnected` when it ends.
 
+### The client reports dropped packets off its reader, coalesced
+
+Before v0.14.0 the client's session reader called `Metrics.OnDecodeError`
+for every malformed SendUnitData, and logged every packet it dropped. From
+v0.14.0 it counts them (`Client.Drops`), and a goroutine of the client
+reports them: one log entry per reason with a `count`, and one
+`OnDecodeError` call for the malformed packets since the previous call,
+with the latest error.
+
+- An application that counts `OnDecodeError` calls to count malformed
+  packets reads `Client.Drops().Malformed` instead.
+- `OnDecodeError` for a dropped packet runs on another goroutine than the
+  request that is answered after it: a test that checks it right after the
+  request waits for it.
+- `OnDecodeError` for a malformed reply to a request is still called on
+  the request's goroutine, as before.
+
 ## v0.13.0
 
 ### `logix.TagServer.CheckRead` runs without the database's lock

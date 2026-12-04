@@ -13,12 +13,18 @@ A minor release on v0.13.1 with further fixes of engineering policy 1.8
 
 - Closed: ENIP-9 (`Client.Connect` held a lock across the `Dialer`, TLS
   callbacks, metrics, security events, the state handler and the logger).
-- Open: ENIP-3, the rest of ENIP-6 and ENIP-13. The repository stays on
+- Mitigated, not closed: ENIP-6 (b). The client's session reader no longer
+  calls `Metrics.OnDecodeError` or logs per dropped packet: drops are
+  counted (`Client.Drops`) and reported off the reader, coalesced.
+  `Metrics.OnPacketReceived` still runs on the reader for every packet;
+  its documentation says so and shows a hook that does not block.
+- Open: ENIP-3 and ENIP-13. The repository stays on
   policy 1.7: this release claims no policy 1.8 compliance.
 
-No exported identifier is added, removed or changed. The client's state
-handler is told of `StateConnecting` after the attempt, not before it
-(Breaking, docs/upgrading.md).
+Exported identifiers are added and none is removed or changed. The
+client's state handler is told of `StateConnecting` after the attempt, not
+before it, and `OnDecodeError` for packets the client's reader drops is
+called off the reader, coalesced (Breaking, docs/upgrading.md).
 
 ## Changes
 
@@ -40,6 +46,23 @@ handler is told of `StateConnecting` after the attempt, not before it
   `StateConnected`, and a `Close` during an attempt is reported by the
   attempt after `StateConnecting`. The state handler may call the client,
   `Connect` included. Closes ENIP-9.
+- **client**: the session's reader counts the packets it drops (of
+  another session, malformed SendUnitData, for an unknown connection,
+  replies without a pending request) and no longer reports each one: a
+  goroutine of the client logs one entry per reason with the count since
+  its previous report (Warn for packets of another session and malformed
+  SendUnitData, Debug for the others, as before) and calls
+  `Metrics.OnDecodeError` once for the malformed packets among them, with
+  the latest error. Before, the reader called `OnDecodeError` and the
+  logger for every such packet, at a rate the peer chose, and a slow one
+  delayed every reply of the session. `Close` does not wait for a report in
+  progress, and nothing is reported after it. Mitigates ENIP-6 (b).
+
+### Additions
+
+- **client**: `DropStats` and `Client.Drops`: the packets the session's
+  reader dropped, per reason, and the drops reported together with others
+  (`ReportsCoalesced`).
 
 ### Tests
 
@@ -47,12 +70,19 @@ handler is told of `StateConnecting` after the attempt, not before it
   its context holds only its own attempt), `TestConnectWaiterGetsFailure`,
   `TestStateHandlerCallsConnect` (C2), `TestStateHandlerRequestAtConnected`
   (C3), `TestStateOrderAtImmediateLoss` (C8) and `TestCloseDuringConnect`.
+- **client**: `TestDecodeErrorHookBlocks` (C1, C5), `TestDecodeErrorHookCallsClose`
+  (C4) and `TestCloseAbandonsDropReport` (C11); `TestConnDroppedReplies`,
+  `TestDecodeErrorHookExits` and `TestMetricsDoNotReturnNormally` wait for
+  the report off the reader.
 
 ### Documentation
 
 - **client**: `Connect` and `WithStateHandler` describe the single-flight
   attempt, when the state handler is called, and that it may call the
   client; TESTING.md rows L5, L9 and L11.
+- `Metrics.OnPacketReceived` says that it runs on the client's session
+  reader and shows a hook that does not block; `Metrics.OnDecodeError`
+  says when it is called off the reader. TESTING.md rows L10 to L12.
 
 ---
 

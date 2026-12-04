@@ -332,11 +332,23 @@ type Metrics interface {
 	// size is its length on the wire in octets.
 	OnPacketSent(remote net.Addr, cmd encap.Command, size int)
 
-	// OnPacketReceived is called for every encapsulation packet read.
+	// OnPacketReceived is called for every encapsulation packet read. On
+	// a client it is called on the session's reader, which serves every
+	// reply of the session and every Class 3 connection: one that blocks
+	// delays them all, and their timeouts. Count, or hand the value on
+	// without waiting (see [Metrics]):
+	//
+	//	func (m *myMetrics) OnPacketReceived(_ net.Addr, _ encap.Command, size int) {
+	//		m.received.Add(uint64(size)) // an atomic.Uint64
+	//	}
 	OnPacketReceived(remote net.Addr, cmd encap.Command, size int)
 
 	// OnDecodeError is called when a packet, a common packet format or a
-	// CIP message could not be decoded and was dropped or refused.
+	// CIP message could not be decoded and was dropped or refused. For a
+	// packet the client's session reader drops, it is not called on the
+	// reader: the drop is counted (client.Client.Drops) and reported off
+	// the reader, one call for the malformed packets since the previous
+	// call, with the latest error.
 	OnDecodeError(remote net.Addr, err error)
 }
 ```

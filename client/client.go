@@ -36,6 +36,8 @@ type Client struct {
 	opts options
 	log  *logx.Logger
 	rm   ethernetip.RequestMetrics
+	// drops counts and reports the packets the session's reader drops.
+	drops *dropReports
 
 	// turn admits WithMaxPending unconnected requests at a time.
 	turn   chan struct{}
@@ -133,6 +135,7 @@ func New(addr string, opts ...Option) (*Client, error) {
 		turn: make(chan struct{}, o.maxPending),
 	}
 	c.rm, _ = o.metrics.(ethernetip.RequestMetrics)
+	c.drops = newDropReports(c)
 	var b [2]byte
 	_, _ = rand.Read(b[:])
 	c.serial.Store(uint32(binary.LittleEndian.Uint16(b[:])))
@@ -485,6 +488,7 @@ func (c *Client) Close() error {
 			<-s.done
 		}
 	}
+	c.drops.lane.Close()
 	if !connecting {
 		c.setState(ethernetip.StateDisconnected, nil)
 	}
@@ -547,7 +551,7 @@ func (c *Client) readLoop(s *session) {
 		c.onReceived(s.remote, pkt)
 		if pkt.Session != s.handle && pkt.Command != encap.CommandListIdentity &&
 			pkt.Command != encap.CommandListServices && pkt.Command != encap.CommandListInterfaces {
-			c.log.Warn("packet of another session dropped", "command", pkt.Command, "session", pkt.Session)
+			c.drops.add(dropForeignSession, s.remote, nil)
 			continue
 		}
 		switch pkt.Command {
@@ -621,7 +625,7 @@ func (s *session) dispatch(pkt encap.Packet) {
 	delete(s.pending, id)
 	s.mu.Unlock()
 	if ch == nil {
-		s.c.log.Debug("reply without a pending request dropped", "command", pkt.Command)
+		s.c.drops.add(dropUnmatched, s.remote, nil)
 		return
 	}
 	pkt.Data = append([]byte(nil), pkt.Data...)

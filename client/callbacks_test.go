@@ -162,6 +162,8 @@ func TestMetricsDoNotReturnNormally(t *testing.T) {
 	if v, err := cn.GetAttributeSingle(ctx, cip.ClassIdentity, 1, 1); err != nil || !bytes.Equal(v, []byte{7, 0}) {
 		t.Fatalf("GetAttributeSingle = %x, %v", v, err)
 	}
+	// The malformed SendUnitData is reported off the reader.
+	eventually(t, 5*time.Second, "OnDecodeError called", func() bool { return m.called("Metrics.OnDecodeError") == 1 })
 	if err := cn.Close(ctx); err != nil {
 		t.Fatal(err)
 	}

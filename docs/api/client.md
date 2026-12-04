@@ -88,6 +88,8 @@ AttributeValue is one attribute of a Get\_Attribute\_List reply.
 ```go
 type Client struct {
 
+	// drops counts and reports the packets the session's reader drops.
+
 	// turn admits WithMaxPending unconnected requests at a time.
 
 	// attempt is the connection attempt in progress, if any: Connect is
@@ -165,6 +167,14 @@ func (c *Client) DoRoute(ctx context.Context, req cip.Request, route cip.Path) (
 ```
 
 DoRoute is Do with route in place of the client's route: nil sends the request to the target itself.
+
+#### func (Client) Drops
+
+```go
+func (c *Client) Drops() DropStats
+```
+
+Drops returns the counts of the packets the session's reader dropped, over the life of the client. The reader does not report a dropped packet itself: a goroutine of the client logs one entry per reason (Warn for packets of another session and malformed SendUnitData, Debug for the others) with the drops since its previous report, and calls Metrics.OnDecodeError once for the malformed packets among them, with the latest error. Drops counted while a report runs are reported together next. Close stops the reports; a report in progress is not waited for, and nothing is reported after it.
 
 #### func (Client) ForwardClose
 
@@ -503,6 +513,28 @@ type Doer interface {
 ```
 
 Doer sends an explicit request and returns the response. \*[Client](#type-client) (unconnected messaging) and \*[Conn](#type-conn) (connected messaging) implement it, so that code such as the logix package works over either.
+
+### type DropStats
+
+```go
+type DropStats struct {
+	// ForeignSession counts packets with another session's handle.
+	ForeignSession uint64
+	// Malformed counts SendUnitData packets that could not be decoded.
+	Malformed uint64
+	// UnknownConnection counts SendUnitData packets for a connection the
+	// session does not have.
+	UnknownConnection uint64
+	// Unmatched counts replies without a pending request, such as a reply
+	// that arrived after its request timed out.
+	Unmatched uint64
+	// ReportsCoalesced counts the drops not reported on their own because
+	// one report covered them with others of the same reason.
+	ReportsCoalesced uint64
+}
+```
+
+DropStats counts the packets the session's reader dropped, over the life of the client. Their reports (Metrics.OnDecodeError and a log entry per reason) are made off the reader and coalesced: see [Client.Drops](#func-client-drops).
 
 ### type Option
 

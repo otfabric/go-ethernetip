@@ -95,9 +95,9 @@ func TestReaderHookExits(t *testing.T) {
 	closesWithin(t, c, 5*time.Second)
 }
 
-// TestDecodeErrorHookExits: OnDecodeError called by the reader for a
-// malformed SendUnitData: the reader goes on and the reply that follows
-// it is delivered.
+// TestDecodeErrorHookExits: OnDecodeError called for a malformed
+// SendUnitData ends its goroutine: the reader goes on, the reply that
+// follows it is delivered, and Close returns.
 func TestDecodeErrorHookExits(t *testing.T) {
 	m := &exitingMetrics{}
 	ctx := ctxT(t)
@@ -115,9 +115,8 @@ func TestDecodeErrorHookExits(t *testing.T) {
 	if v, err := cn.GetAttributeSingle(ctx, cip.ClassIdentity, 1, 1); err != nil || !bytes.Equal(v, []byte{7, 0}) {
 		t.Fatalf("GetAttributeSingle = %x, %v", v, err)
 	}
-	if m.exits.Load() != 1 {
-		t.Error("OnDecodeError not called")
-	}
+	// OnDecodeError runs off the reader, which goes on meanwhile.
+	eventually(t, 5*time.Second, "OnDecodeError called", func() bool { return m.exits.Load() == 1 })
 	closesWithin(t, c, 5*time.Second)
 }
 

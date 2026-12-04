@@ -38,7 +38,15 @@ entry on the client), and the work in hand is lost.
 `WithMetrics(m)` takes an `ethernetip.Metrics`: `OnConnect`, `OnDisconnect`,
 `OnPacketSent`, `OnPacketReceived` (encapsulation command and size) and
 `OnDecodeError`. Embed `ethernetip.NopMetrics` to implement only what you
-need. A value that also implements:
+need. On a client, `OnPacketReceived` runs on the session's reader, which
+serves every reply of the session: it must count and return. The packets
+the reader drops (of another session, malformed SendUnitData, for an
+unknown connection, replies without a pending request) are counted
+(`client.Client.Drops`) and reported off the reader, one call at a time:
+one log entry per reason with a `count` field, and one `OnDecodeError`
+call for the malformed packets since the previous one, with the latest
+error; drops covered by a report of others are counted in
+`DropStats.ReportsCoalesced`. A value that also implements:
 
 - `ethernetip.RequestMetrics` (client) gets `OnRequest` and
   `OnRequestDone` with the service, duration and error of every explicit

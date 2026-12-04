@@ -210,9 +210,17 @@ func TestConnDroppedReplies(t *testing.T) {
 	if err != nil || !bytes.Equal(v, []byte{7, 0}) {
 		t.Fatalf("GetAttributeSingle = %x, %v", v, err)
 	}
-	if n := m.snapshot().decodeErrs; n != 3 {
-		t.Errorf("decode errors = %d, want 3", n)
-	}
+	// The drops are counted by the reader and reported off it, coalesced.
+	want := DropStats{Malformed: 3, UnknownConnection: 1, Unmatched: 1}
+	eventually(t, 5*time.Second, "the drops counted", func() bool {
+		d := c.Drops()
+		d.ReportsCoalesced = 0
+		return d == want
+	})
+	eventually(t, 5*time.Second, "the malformed packets reported", func() bool {
+		d := c.Drops()
+		return uint64(m.snapshot().decodeErrs)+d.ReportsCoalesced == 3
+	})
 	if err := cn.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
