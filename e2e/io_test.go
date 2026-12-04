@@ -40,7 +40,11 @@ func TestIOExchange(t *testing.T) {
 			return bytes.Equal(in, out)
 		})
 		if !a.out.Run() {
-			t.Fatal("output not in run")
+			// The server clears run when it closes the connection, as at
+			// a timeout: report which.
+			ctr, err := c.GetAttributeSingle(ctx, cip.ClassConnectionManager, 1, 8)
+			t.Fatalf("output not in run: %d connections on the server, timeouts counter %x (%v), scanner state %v",
+				len(a.srv.Connections()), ctr, err, io.State())
 		}
 	}
 	io.SetRun(false)

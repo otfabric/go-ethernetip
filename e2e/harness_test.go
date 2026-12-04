@@ -274,8 +274,11 @@ func exclusiveOwner(rpi time.Duration) scanner.IOConfig {
 		OutputSize:     ioSize,
 		InputSize:      ioSize,
 		RPI:            rpi,
-		// 16 RPIs: short RPIs meet coarse timers on loaded CI runners
-		// (Windows); the timeout tests set their own.
-		TimeoutMultiplier: 2,
+		// 128 RPIs (640 ms at 5 ms): a test that exchanges data must not
+		// see its connection time out because a loaded runner stalled the
+		// production for a few dozen RPIs (16 RPIs did on macOS Intel
+		// runners under -race). The timeout tests wait for the timeout
+		// within seconds, or set their own.
+		TimeoutMultiplier: 5,
 	}
 }
