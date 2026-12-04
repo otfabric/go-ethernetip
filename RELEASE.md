@@ -3,23 +3,33 @@
 ## v0.14.0
 
 **Date:** 2026-12-04
-**Previous release:** v0.13.1
+**Previous release:** v0.13.0
 
 ## Summary
 
-A minor release on v0.13.1 with further fixes of engineering policy 1.8
-(CONC-R01 and CONC-R02), from the gap assessment in otfabric/engineering
-`audit/reviews/policy-1.8/go-ethernetip.md`.
+A minor release on v0.13.0 with further fixes of engineering policy 1.8
+(CONC-R01 and CONC-R02: application code outside internal locks and off
+shared goroutines, with bounded impact; failure semantics), from the gap
+assessment in otfabric/engineering `audit/reviews/policy-1.8/go-ethernetip.md`.
 
 - Closed: ENIP-9 (`Client.Connect` held a lock across the `Dialer`, TLS
-  callbacks, metrics, security events, the state handler and the logger).
+  callbacks, metrics, security events, the state handler and the logger),
+  ENIP-10 (callbacks ran after `Close` returned, on goroutines no `Close`
+  accounted for), ENIP-11 (late results on Class 3 connections) and
+  ENIP-12 (the application's logger was not isolated, and an application
+  listener was called under the server's lock).
 - Mitigated, not closed: ENIP-6 (b). The client's session reader no longer
   calls `Metrics.OnDecodeError` or logs per dropped packet: drops are
   counted (`Client.Drops`) and reported off the reader, coalesced.
   `Metrics.OnPacketReceived` still runs on the reader for every packet;
   its documentation says so and shows a hook that does not block.
-- Open: ENIP-3 and ENIP-13. The repository stays on
-  policy 1.7: this release claims no policy 1.8 compliance.
+- Mitigated, not closed: `IOMetrics.OnIOSent` and `OnIOReceived` run on the
+  cyclic goroutines (documented, as in v0.13.0).
+- Mitigated, not closed: the scanner's `OnState` on a connection's own
+  goroutines is not waited for by `Close` (documented since v0.8.0); once
+  the connection is closed, those goroutines report nothing more.
+- Open: ENIP-3 and ENIP-13. The repository stays on policy 1.7: this
+  release claims no policy 1.8 compliance.
 
 Exported identifiers are added and none is removed or changed. The
 client's state handler is told of `StateConnecting` after the attempt, not
@@ -64,56 +74,6 @@ called off the reader, coalesced (Breaking, docs/upgrading.md).
   reader dropped, per reason, and the drops reported together with others
   (`ReportsCoalesced`).
 
-### Tests
-
-- **client**: `TestConnectWaitersBounded` (C1, C3: a `Dialer` that ignores
-  its context holds only its own attempt), `TestConnectWaiterGetsFailure`,
-  `TestStateHandlerCallsConnect` (C2), `TestStateHandlerRequestAtConnected`
-  (C3), `TestStateOrderAtImmediateLoss` (C8) and `TestCloseDuringConnect`.
-- **client**: `TestDecodeErrorHookBlocks` (C1, C5), `TestDecodeErrorHookCallsClose`
-  (C4) and `TestCloseAbandonsDropReport` (C11); `TestConnDroppedReplies`,
-  `TestDecodeErrorHookExits` and `TestMetricsDoNotReturnNormally` wait for
-  the report off the reader.
-
-### Documentation
-
-- **client**: `Connect` and `WithStateHandler` describe the single-flight
-  attempt, when the state handler is called, and that it may call the
-  client; TESTING.md rows L5, L9 and L11.
-- `Metrics.OnPacketReceived` says that it runs on the client's session
-  reader and shows a hook that does not block; `Metrics.OnDecodeError`
-  says when it is called off the reader. TESTING.md rows L10 to L12.
-
----
-
-## v0.13.1
-
-**Date:** 2026-12-04
-**Previous release:** v0.13.0
-
-## Summary
-
-A patch release on v0.13.0 with a fix of engineering policy 1.8 (CONC-R01,
-application code outside internal locks; failure semantics), from the gap
-assessment in otfabric/engineering `audit/reviews/policy-1.8/go-ethernetip.md`.
-
-- Closed: ENIP-10 (callbacks ran after `Close` returned, on goroutines no
-  `Close` accounted for), ENIP-11 (late results on Class 3 connections)
-  and ENIP-12 (the application's logger was not isolated, and an
-  application listener was called under the server's lock).
-- Mitigated, not closed: `IOMetrics.OnIOSent` and `OnIOReceived` run on the
-  cyclic goroutines (documented, as in v0.13.0).
-- Mitigated, not closed: the scanner's `OnState` on a connection's own
-  goroutines is not waited for by `Close` (documented since v0.8.0); once
-  the connection is closed, those goroutines report nothing more.
-- Open: ENIP-3, the rest of ENIP-6, ENIP-9 and ENIP-13.
-  The repository stays on policy 1.7: this release claims no policy 1.8
-  compliance.
-
-No exported identifier is added, removed or changed.
-
-## Changes
-
 ### Fixes
 
 - **all packages**: an entry for which the application's logger panics
@@ -146,6 +106,15 @@ No exported identifier is added, removed or changed.
 
 ### Tests
 
+- **client**: `TestConnectWaitersBounded` (C1, C3: a `Dialer` that ignores
+  its context holds only its own attempt), `TestConnectWaiterGetsFailure`,
+  `TestStateHandlerCallsConnect` (C2), `TestStateHandlerRequestAtConnected`
+  (C3), `TestStateOrderAtImmediateLoss` (C8) and `TestCloseDuringConnect`.
+- **client**: `TestDecodeErrorHookBlocks` (C1, C5), `TestDecodeErrorHookCallsClose`
+  (C4) and `TestCloseAbandonsDropReport` (C11); `TestConnDroppedReplies`,
+  `TestDecodeErrorHookExits` and `TestMetricsDoNotReturnNormally` wait for
+  the report off the reader.
+
 - internal/logx: `TestLoggerPanics` (C10: every entry path, the
   structured, formatted and context-aware ones and `DebugEnabled`).
 - server: `TestLoggerPanicsServer` (C10: with a logger that panics, the
@@ -157,6 +126,13 @@ No exported identifier is added, removed or changed.
   `TestOnTimeoutCallsClose` (C4).
 
 ### Documentation
+
+- **client**: `Connect` and `WithStateHandler` describe the single-flight
+  attempt, when the state handler is called, and that it may call the
+  client; TESTING.md rows L5, L9 and L11.
+- `Metrics.OnPacketReceived` says that it runs on the client's session
+  reader and shows a hook that does not block; `Metrics.OnDecodeError`
+  says when it is called off the reader. TESTING.md rows L10 to L12.
 
 - `ethernetip.Logger`, `server.UseListeners`, OBSERVABILITY.md and
   `implicit.Connection.Close`, `server.Server.Close`; TESTING.md (rows L7,
