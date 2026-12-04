@@ -183,6 +183,9 @@ func TestOptions(t *testing.T) {
 	if _, err := New(c, WithEndpoint(nil)); !errors.Is(err, ethernetip.ErrInvalidOption) {
 		t.Errorf("nil endpoint = %v", err)
 	}
+	if _, err := New(c, WithCloseTimeout(0)); !errors.Is(err, ethernetip.ErrInvalidOption) {
+		t.Errorf("zero close timeout = %v", err)
+	}
 	if _, err := New(c, WithLocalAddr("127.0.0.1:notaport")); err == nil {
 		t.Error("bad local address accepted")
 	}

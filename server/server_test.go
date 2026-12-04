@@ -55,6 +55,7 @@ func TestOptionValidation(t *testing.T) {
 		{"RPI inverted", WithRPIRange(time.Second, time.Millisecond)},
 		{"discovery negative", WithDiscoveryDelay(-1)},
 		{"discovery large", WithDiscoveryDelay(3 * time.Second)},
+		{"close timeout", WithCloseTimeout(0)},
 	}
 	for _, tc := range bad {
 		if _, err := New(tc.opt); !errors.Is(err, ethernetip.ErrInvalidOption) {

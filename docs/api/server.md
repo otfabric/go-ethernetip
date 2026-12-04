@@ -6,6 +6,14 @@
 import "github.com/otfabric/go-ethernetip/server"
 ```
 
+## Constants
+
+```go
+const DefaultCloseTimeout = 5 * time.Second
+```
+
+DefaultCloseTimeout is how long Close waits for application code in progress without WithCloseTimeout.
+
 ## Variables
 
 ```go
@@ -443,6 +451,14 @@ It is not asked for what the server answers to whoever asks or what ends a grant
 
 What a decision grants: OpConnection, the TCP connection until it closes; OpRegisterSession, the session until UnRegisterSession, the connection's end or the inactivity timeout; OpDiscovery and OpRequest, the one answer or request; OpForwardOpen, the CIP connection until Forward\_Close, its timeout, the end of its session (Class 3) or Close; OpForwardClose, the one close. A grant is not asked again. To end one, call Server.Disconnect (a connection and its session) or Server.CloseConnection (a CIP connection).
 
+#### func WithCloseTimeout
+
+```go
+func WithCloseTimeout(d time.Duration) Option
+```
+
+WithCloseTimeout sets how long Server.Close waits for the application code its goroutines run (handlers, the Authorizer, TLS callbacks, ...) before it abandons them: see Server.Shutdown. d must be positive; the default is DefaultCloseTimeout.
+
 #### func WithDiscoveryDelay
 
 ```go
@@ -876,6 +892,9 @@ type Server struct {
 
 	// every TCP connection, registered or not
 
+	// wg counts the server's goroutines and the application code they
+	// run: Shutdown joins them within its bound (internal/workers).
+
 	// pendingDiscovery counts the delayed UDP replies waiting in timers.
 
 	// limitRefused counts the TCP connections refused at
@@ -905,6 +924,14 @@ func New(opts ...Option) (*Server, error)
 ```
 
 New returns a server with the standard objects: Identity, Message Router, Assembly (without instances), Connection Manager, Port, TCP/IP Interface and Ethernet Link.
+
+#### func (Server) Abandoned
+
+```go
+func (s *Server) Abandoned() uint64
+```
+
+Abandoned returns the number of the server's goroutines that Close and Shutdown stopped waiting for because they were inside application code past their bound, its I/O endpoint's included when the server opened it (Listen).
 
 #### func (Server) AddAssembly
 
@@ -944,7 +971,7 @@ Classes returns the class codes of the registered objects, sorted.
 func (s *Server) Close() error
 ```
 
-Close stops the server: listeners close, sessions end, every connection is closed. It waits for the server's goroutines to end, the request handlers in progress included, except the session goroutine it is called on: a handler may call Close, which then returns while the handler's session goroutine ends when the handler returns. It does not wait for the Authorizer's decisions on UDP discovery requests, for the security events of the UDP socket, nor for the report of a Class 3 connection's timeout (security events, ServerMetrics, logging) in progress: they are counted until they return, what they decide is not answered, and no such report starts once Close returned. Close is idempotent.
+Close stops the server: Shutdown bounded by WithCloseTimeout (5 s by default). It returns nil; Abandoned counts the goroutines it stopped waiting for.
 
 #### func (Server) CloseConnection
 
@@ -1065,6 +1092,16 @@ func (s *Server) SetIdentityStatus(st cip.IdentityStatus)
 ```
 
 SetIdentityStatus sets the status word of the Identity object.
+
+#### func (Server) Shutdown
+
+```go
+func (s *Server) Shutdown(ctx context.Context) error
+```
+
+Shutdown stops the server: listeners close, sessions end, every connection is closed. It waits for the server's goroutines to end, the request handlers in progress included, until ctx ends. Past that bound it still waits for the library's own work, which ends once the sockets are closed, but no longer for the goroutines inside application code (a request handler, Object.ServeCIP, the Authorizer, a TLS handshake and its callbacks, an application listener's Accept, a security event, a metrics hook): they are counted (Abandoned), what they return is not used (no reply is sent, a decision refuses, a handshake fails), and no application code starts on the server's goroutines once Shutdown returned. It then returns an error that matches ethernetip.ErrClosed and ctx's error, with the number abandoned, and logs it.
+
+Shutdown called on a session goroutine, from a handler, does not wait for that goroutine, which ends when the handler returns. Nor does it wait for the Authorizer's decisions on UDP discovery requests, for the security events of the UDP socket, for the report of a Class 3 connection's timeout (security events, ServerMetrics, logging) or for a report of LimitTCPConnections in progress: they are counted until they return, what they decide is not answered, and no such report starts once Shutdown returned. Shutdown and Close are idempotent: a second call returns nil at once.
 
 #### func (Server) UDPAddr
 

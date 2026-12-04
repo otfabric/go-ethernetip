@@ -13,6 +13,7 @@ import (
 	ethernetip "github.com/otfabric/go-ethernetip"
 	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/encap"
+	"github.com/otfabric/go-ethernetip/internal/workers"
 )
 
 // Peer identifies the originator of an operation, as far as the server
@@ -338,7 +339,7 @@ func (s *Server) authorize(ctx context.Context, op *Operation) error {
 		return nil
 	}
 	var err error
-	if !s.call("Authorizer", func() { err = f(ctx, *op) }) {
+	if !s.callCtx(ctx, "Authorizer", func() { err = f(ctx, *op) }) {
 		err = errDecisionFailed
 	}
 	if err == nil && (ctx.Err() != nil || s.ctx.Err() != nil) {
@@ -354,7 +355,7 @@ func (s *Server) authorize(ctx context.Context, op *Operation) error {
 			VendorID: op.Open.ForwardOpen.VendorID, OriginatorSerial: op.Open.ForwardOpen.OriginatorSerial,
 			OTRPI: op.Open.OTRPI, TORPI: op.Open.TORPI, Path: op.Open.ForwardOpen.Path}
 	}
-	s.observe(e)
+	s.observeIn(workers.From(ctx), e)
 	if err != nil {
 		s.log.Info("operation refused by the authorizer", "operation", op.Kind.String(), "remote", addrString(op.Peer.Remote), "error", err)
 	}
@@ -690,9 +691,13 @@ func WithSecurityEvents(f func(SecurityEvent)) Option {
 }
 
 // observe reports e to WithSecurityEvents.
-func (s *Server) observe(e SecurityEvent) {
+func (s *Server) observe(e SecurityEvent) { s.observeIn(nil, e) }
+
+// observeIn reports e to WithSecurityEvents on the goroutine of the worker
+// w (see callIn).
+func (s *Server) observeIn(w *workers.Worker, e SecurityEvent) {
 	if f := s.opts.events; f != nil {
-		s.call("SecurityEvents", func() { f(e) })
+		s.callIn(w, "SecurityEvents", func() { f(e) })
 	}
 }
 
@@ -710,5 +715,5 @@ func (s *Server) observeCtx(ctx context.Context, e SecurityEvent) {
 			}
 		}
 	}
-	s.observe(e)
+	s.observeIn(workers.From(ctx), e)
 }

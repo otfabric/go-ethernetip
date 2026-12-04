@@ -51,6 +51,7 @@ type options struct {
 	onReset           func(resetType uint8) cip.GeneralStatus
 	authorizer        Authorizer
 	events            func(SecurityEvent)
+	closeTimeout      time.Duration
 }
 
 // DefaultIdentity is the identity of a server built without WithIdentity:
@@ -76,6 +77,25 @@ func defaultOptions() options {
 		minRPI:         time.Millisecond,
 		maxRPI:         time.Hour,
 		runIdleOT:      true,
+		closeTimeout:   DefaultCloseTimeout,
+	}
+}
+
+// DefaultCloseTimeout is how long Close waits for application code in
+// progress without WithCloseTimeout.
+const DefaultCloseTimeout = 5 * time.Second
+
+// WithCloseTimeout sets how long Server.Close waits for the application
+// code its goroutines run (handlers, the Authorizer, TLS callbacks, ...)
+// before it abandons them: see Server.Shutdown. d must be positive; the
+// default is DefaultCloseTimeout.
+func WithCloseTimeout(d time.Duration) Option {
+	return func(o *options) error {
+		if d <= 0 {
+			return invalidOption("close timeout %v", d)
+		}
+		o.closeTimeout = d
+		return nil
 	}
 }
 

@@ -4,6 +4,7 @@ package implicit
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"net"
 	"net/netip"
@@ -14,6 +15,7 @@ import (
 	ethernetip "github.com/otfabric/go-ethernetip"
 	"github.com/otfabric/go-ethernetip/internal/callback"
 	"github.com/otfabric/go-ethernetip/internal/goid"
+	"github.com/otfabric/go-ethernetip/internal/workers"
 )
 
 // Config describes one I/O connection as seen from one end. "Produce" is
@@ -116,7 +118,10 @@ type Connection struct {
 	kick    chan struct{} // a datagram was consumed: reset the watchdog
 	trigger chan struct{} // produce now
 	done    chan struct{}
-	wg      sync.WaitGroup
+	// wg counts the connection's goroutine and the application code it
+	// runs (internal/workers); runW is its current worker.
+	wg   workers.Group
+	runW atomic.Pointer[workers.Worker]
 	// runID is the identifier (internal/goid) of the connection's
 	// goroutine, set when it starts: Close called on it does not wait for
 	// it.
@@ -186,8 +191,8 @@ func (e *Endpoint) Open(cfg Config) (*Connection, error) {
 			return nil, fmt.Errorf("join %s: %w", cfg.Group, err)
 		}
 	}
-	c.wg.Add(1)
-	go c.run(false)
+	w := c.wg.Add()
+	go c.run(false, w)
 	return c, nil
 }
 
@@ -232,32 +237,59 @@ func (c *Connection) unconsume() {
 // included, unless it is called on that goroutine (from Produce): the
 // goroutine then ends when Produce returns. On a connection that timed
 // out, it waits likewise for an OnTimeout call in progress, unless it is
-// called from it.
-func (c *Connection) Close() { c.close(goid.ID()) }
+// called from it. The wait is bounded by the endpoint's WithCloseTimeout
+// (5 s by default): past it Close still waits for the library's own work,
+// but no longer for Produce, OnIOSent or OnTimeout, which are counted
+// (Endpoint.Abandoned); what Produce returns then is not sent, and no
+// application code starts on the connection's goroutine.
+func (c *Connection) Close() {
+	ctx, cancel := context.WithTimeout(context.Background(), c.e.closeTimeout)
+	defer cancel()
+	c.close(goid.ID(), ctx)
+}
 
-// close is Close called on the goroutine whose identifier is caller.
-func (c *Connection) close(caller uint64) {
+// close is Close called on the goroutine whose identifier is caller, with
+// the bound ctx; it returns the number of goroutines it abandoned, which
+// it also counts in the endpoint.
+func (c *Connection) close(caller uint64, ctx context.Context) uint64 {
 	onRun := caller != 0 && caller == c.runID.Load()
+	if onRun {
+		// Called from Produce or OnTimeout: the goroutine ends when it
+		// returns.
+		c.wg.Done(c.runW.Load())
+	}
 	c.mu.Lock()
 	if c.closed {
-		timedOut := c.timedOut
 		c.mu.Unlock()
-		if timedOut && !onRun {
-			// OnTimeout may be in progress on the connection's goroutine.
-			c.wg.Wait()
-		}
-		return
+		// OnTimeout may be in progress on the connection's goroutine, which
+		// is counted until it returns.
+		return c.wait(ctx)
 	}
 	c.closed, c.closedOnRun = true, onRun
 	c.mu.Unlock()
 	c.unregister()
 	close(c.done)
-	if !onRun {
-		c.wg.Wait()
-	}
+	n := c.wait(ctx)
 	if c.cfg.Group.IsValid() {
 		c.e.leave(c.member)
 	}
+	return n
+}
+
+// wait waits for the connection's goroutine within ctx and counts what it
+// abandoned in the endpoint.
+func (c *Connection) wait(ctx context.Context) uint64 {
+	n := uint64(c.wg.Wait(ctx))
+	c.e.connAbandoned.Add(n)
+	return n
+}
+
+// app runs the application's code named name on the connection's
+// goroutine (internal/workers): it reports false when the code did not
+// return normally or Close abandoned it.
+func (c *Connection) app(name string, f func()) bool {
+	ok := false
+	return c.runW.Load().App(func() { ok = callback.Do(c.e.log, name, f) }) && ok
 }
 
 // Done is closed when the connection is closed or has timed out.
@@ -291,15 +323,15 @@ func (c *Connection) Trigger() {
 // a new goroutine (resumed) takes over: it produces at the next RPI or
 // trigger and restarts the watchdog with the connection timeout. OnTimeout
 // ends the connection in any case.
-func (c *Connection) run(resumed bool) {
+func (c *Connection) run(resumed bool, w *workers.Worker) {
 	// Deferred first, run last: the goroutine that takes over is counted
 	// before this one is not.
-	defer c.wg.Done()
+	defer c.wg.Done(w)
 	returned := false
 	defer callback.Resume(&returned, func() {
-		c.wg.Add(1)
-		go c.run(true)
+		go c.run(true, c.wg.Add())
 	})
+	c.runW.Store(w)
 	c.runID.Store(goid.ID())
 	var tick <-chan time.Time
 	if c.cfg.ProducedID != 0 {
@@ -373,7 +405,7 @@ func (c *Connection) timeout() {
 		c.e.leave(c.member)
 	}
 	if f := c.cfg.OnTimeout; f != nil {
-		callback.Do(c.e.log, "OnTimeout", f)
+		c.app("OnTimeout", f)
 	}
 }
 
@@ -381,7 +413,7 @@ func (c *Connection) produce() {
 	var data []byte
 	run := true
 	if f := c.cfg.Produce; f != nil {
-		if !callback.Do(c.e.log, "Produce", func() { data, run = f() }) {
+		if !c.app("Produce", func() { data, run = f() }) {
 			return
 		}
 	} else {
@@ -421,7 +453,7 @@ func (c *Connection) produce() {
 	c.stats.LastSent = time.Now()
 	c.mu.Unlock()
 	if m := c.e.metrics; m != nil {
-		callback.Do(c.e.log, "IOMetrics.OnIOSent", func() { m.OnIOSent(c.cfg.ProducedID, len(b)) })
+		c.app("IOMetrics.OnIOSent", func() { m.OnIOSent(c.cfg.ProducedID, len(b)) })
 	}
 }
 
@@ -468,11 +500,11 @@ func (c *Connection) consume(from netip.AddrPort, m Message) {
 	default:
 	}
 	if mt := c.e.metrics; mt != nil {
-		callback.Do(c.e.log, "IOMetrics.OnIOReceived", func() { mt.OnIOReceived(m.ConnID, len(m.Payload)) })
+		c.e.app("IOMetrics.OnIOReceived", func() { mt.OnIOReceived(m.ConnID, len(m.Payload)) })
 	}
 	if f := c.cfg.OnData; fresh && f != nil {
 		run := p.Run(c.cfg.ConsumeFormat)
-		callback.Do(c.e.log, "OnData", func() { f(p.Data, run) })
+		c.e.app("OnData", func() { f(p.Data, run) })
 	}
 }
 

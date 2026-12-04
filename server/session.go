@@ -21,6 +21,7 @@ import (
 	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/encap"
 	"github.com/otfabric/go-ethernetip/internal/goid"
+	"github.com/otfabric/go-ethernetip/internal/workers"
 )
 
 // session is one TCP connection of an originator, with its registered
@@ -53,6 +54,9 @@ type session struct {
 	// it. Close called on it, from a handler, sets it to false (see
 	// Server.Close).
 	counted bool
+	// w is the session goroutine's worker in s.wg: the application code
+	// it runs is accounted there (callIn), and ctx carries it.
+	w *workers.Worker
 	// byApp is set when the application ended the connection
 	// (Server.Disconnect): its end is reported without an error.
 	byApp atomic.Bool
@@ -91,9 +95,9 @@ func exchangeOf(ctx context.Context) *exchange {
 	return e
 }
 
-func (s *Server) serveConn(c net.Conn) {
-	ss := &session{s: s, conn: c, remote: c.RemoteAddr(), local: c.LocalAddr(), id: s.connSeq.Add(1), goroutine: goid.ID(), counted: true}
-	ss.ctx, ss.cancel = context.WithCancel(s.ctx)
+func (s *Server) serveConn(c net.Conn, w *workers.Worker) {
+	ss := &session{s: s, conn: c, remote: c.RemoteAddr(), local: c.LocalAddr(), id: s.connSeq.Add(1), goroutine: goid.ID(), counted: true, w: w}
+	ss.ctx, ss.cancel = context.WithCancel(workers.With(s.ctx, w))
 	// Until the session is served, this goroutine releases it: on every
 	// return and when application code ends it (runtime.Goexit).
 	served := false
@@ -101,7 +105,7 @@ func (s *Server) serveConn(c net.Conn) {
 		if !served {
 			ss.close()
 			if ss.counted {
-				s.wg.Done()
+				s.wg.Done(ss.w)
 			}
 		}
 	}()
@@ -117,17 +121,17 @@ func (s *Server) serveConn(c net.Conn) {
 	s.conns[ss] = true
 	s.mu.Unlock()
 	if m := s.opts.metrics; m != nil {
-		s.call("Metrics.OnConnect", func() { m.OnConnect(ss.remote) })
+		ss.call("Metrics.OnConnect", func() { m.OnConnect(ss.remote) })
 	}
 	if tc, ok := c.(*tls.Conn); ok {
 		_ = tc.SetDeadline(time.Now().Add(10 * time.Second))
-		if err := tc.HandshakeContext(s.ctx); err != nil {
+		if err := ss.handshake(tc); err != nil {
 			s.log.Warn("TLS handshake failed", "remote", ss.remote.String(), "error", err)
 			// The connection's slot is released with it.
 			ss.close()
-			s.observe(SecurityEvent{Kind: EventHandshakeFailed, Peer: Peer{Conn: ss.id, Remote: ss.remote}, Err: err})
+			ss.observe(SecurityEvent{Kind: EventHandshakeFailed, Peer: Peer{Conn: ss.id, Remote: ss.remote}, Err: err})
 			if m := s.opts.metrics; m != nil {
-				s.call("Metrics.OnDisconnect", func() { m.OnDisconnect(ss.remote, err) })
+				ss.call("Metrics.OnDisconnect", func() { m.OnDisconnect(ss.remote, err) })
 			}
 			return
 		}
@@ -137,13 +141,13 @@ func (s *Server) serveConn(c net.Conn) {
 	}
 	if err := s.authorize(ss.ctx, &Operation{Kind: OpConnection, Peer: ss.peer()}); err != nil {
 		ss.close()
-		s.observe(SecurityEvent{Kind: EventConnectionRefused, Peer: ss.peer(), Err: err})
+		ss.observe(SecurityEvent{Kind: EventConnectionRefused, Peer: ss.peer(), Err: err})
 		if m := s.opts.metrics; m != nil {
-			s.call("Metrics.OnDisconnect", func() { m.OnDisconnect(ss.remote, err) })
+			ss.call("Metrics.OnDisconnect", func() { m.OnDisconnect(ss.remote, err) })
 		}
 		return
 	}
-	s.observe(SecurityEvent{Kind: EventConnectionOpened, Peer: ss.peer()})
+	ss.observe(SecurityEvent{Kind: EventConnectionOpened, Peer: ss.peer()})
 	s.log.Debug("connection accepted", "remote", ss.remote.String())
 	served = true
 	ss.run()
@@ -162,7 +166,7 @@ func (s *Server) refuseOverLimit(ss *session) {
 	s.limitRefused.Add(1)
 	ss.close()
 	ss.counted = false
-	s.wg.Done()
+	s.wg.Done(ss.w)
 	for s.limitReporting.CompareAndSwap(false, true) {
 		s.reportLimit()
 		if s.limitRefused.Load() == 0 || s.ctx.Err() != nil {
@@ -206,14 +210,14 @@ func (ss *session) run() {
 	returned := false
 	defer func() {
 		if !returned {
-			s.observe(SecurityEvent{Kind: EventCallbackExited, Peer: ss.peer(), Packet: ss.packets, Err: ethernetip.ErrCallbackExited})
+			ss.observe(SecurityEvent{Kind: EventCallbackExited, Peer: ss.peer(), Packet: ss.packets, Err: ethernetip.ErrCallbackExited})
 			if ss.counted && s.takeOver(ss) {
 				return
 			}
 			ss.finish(ethernetip.ErrCallbackExited)
 		}
 		if ss.counted {
-			s.wg.Done()
+			s.wg.Done(ss.w)
 		}
 	}()
 	err := ss.serve()
@@ -241,10 +245,28 @@ func (ss *session) finish(err error) {
 	if errors.Is(err, io.EOF) || s.ctx.Err() != nil || ss.byApp.Load() {
 		err = nil
 	}
-	s.observe(SecurityEvent{Kind: EventConnectionClosed, Peer: ss.peer(), Err: err})
+	ss.observe(SecurityEvent{Kind: EventConnectionClosed, Peer: ss.peer(), Err: err})
 	if m := s.opts.metrics; m != nil {
-		s.call("Metrics.OnDisconnect", func() { m.OnDisconnect(ss.remote, err) })
+		ss.call("Metrics.OnDisconnect", func() { m.OnDisconnect(ss.remote, err) })
 	}
+}
+
+// call runs the application's code named name on the session goroutine
+// (Server.callIn).
+func (ss *session) call(name string, f func()) bool { return ss.s.callIn(ss.w, name, f) }
+
+// observe reports e to WithSecurityEvents on the session goroutine.
+func (ss *session) observe(e SecurityEvent) { ss.s.observeIn(ss.w, e) }
+
+// handshake runs the TLS handshake of tc, which calls the application's
+// TLS callbacks (certificates, verification): it is accounted as
+// application code, and fails when Shutdown abandoned it past its bound.
+func (ss *session) handshake(tc *tls.Conn) error {
+	var err error
+	if !ss.w.App(func() { err = tc.HandshakeContext(ss.s.ctx) }) {
+		return net.ErrClosed
+	}
+	return err
 }
 
 // close ends the session: it is unregistered, its Class 3 connections are
@@ -281,14 +303,14 @@ func (ss *session) serve() error {
 			if errors.Is(err, encap.ErrTooLarge) {
 				ss.reply(pkt.Header, encap.StatusInvalidLength, nil)
 				ss.s.log.Warn("packet too large: session closed", "remote", ss.remote.String(), "length", pkt.Length)
-				ss.s.observe(SecurityEvent{Kind: EventLimit, Peer: ss.peer(), Command: pkt.Command, Packet: ss.packets + 1,
+				ss.observe(SecurityEvent{Kind: EventLimit, Peer: ss.peer(), Command: pkt.Command, Packet: ss.packets + 1,
 					Limit: LimitPacketSize, EncapStatus: encap.StatusInvalidLength, Err: err})
 			}
 			return err
 		}
 		ss.packets++
 		if m := ss.s.opts.metrics; m != nil {
-			ss.s.call("Metrics.OnPacketReceived", func() { m.OnPacketReceived(ss.remote, pkt.Command, encap.HeaderSize+len(pkt.Data)) })
+			ss.call("Metrics.OnPacketReceived", func() { m.OnPacketReceived(ss.remote, pkt.Command, encap.HeaderSize+len(pkt.Data)) })
 		}
 		if pkt.Options != 0 {
 			// Encapsulation packets with options set are discarded.
@@ -363,12 +385,12 @@ var (
 // malformed reports a packet that breaks the encapsulation protocol, and
 // the status it is answered with (0 for none).
 func (ss *session) malformed(pkt encap.Packet, st encap.Status, err error) {
-	ss.s.observe(SecurityEvent{Kind: EventMalformed, Peer: ss.peer(), Command: pkt.Command, Packet: ss.packets, EncapStatus: st, Err: err})
+	ss.observe(SecurityEvent{Kind: EventMalformed, Peer: ss.peer(), Command: pkt.Command, Packet: ss.packets, EncapStatus: st, Err: err})
 }
 
 // sessionRefused reports a refused RegisterSession.
 func (ss *session) sessionRefused(st encap.Status, err error) {
-	ss.s.observe(SecurityEvent{Kind: EventSessionRefused, Peer: ss.peer(), Command: encap.CommandRegisterSession, Packet: ss.packets, EncapStatus: st, Err: err})
+	ss.observe(SecurityEvent{Kind: EventSessionRefused, Peer: ss.peer(), Command: encap.CommandRegisterSession, Packet: ss.packets, EncapStatus: st, Err: err})
 }
 
 func (ss *session) checkSession(pkt encap.Packet) bool {
@@ -424,7 +446,7 @@ func (ss *session) register(pkt encap.Packet) {
 	s.sessions[h] = ss
 	s.mu.Unlock()
 	ss.handle = h
-	s.observe(SecurityEvent{Kind: EventSessionRegistered, Peer: ss.peer(), Command: pkt.Command, Packet: ss.packets})
+	ss.observe(SecurityEvent{Kind: EventSessionRegistered, Peer: ss.peer(), Command: pkt.Command, Packet: ss.packets})
 	hd := pkt.Header
 	hd.Session = h
 	ss.reply(hd, encap.StatusSuccess, pkt.Data)
@@ -446,7 +468,7 @@ func (s *Server) sessionsFull(ss *session, pkt encap.Packet) bool {
 // refuseFull answers a RegisterSession the session table has no room for.
 func (s *Server) refuseFull(ss *session, pkt encap.Packet) {
 	if s.ctx.Err() == nil {
-		s.observe(SecurityEvent{Kind: EventLimit, Peer: ss.peer(), Command: pkt.Command, Packet: ss.packets, Limit: LimitSessions,
+		ss.observe(SecurityEvent{Kind: EventLimit, Peer: ss.peer(), Command: pkt.Command, Packet: ss.packets, Limit: LimitSessions,
 			EncapStatus: encap.StatusInsufficientMemory, Err: ethernetip.ErrBusy})
 		ss.sessionRefused(encap.StatusInsufficientMemory, ethernetip.ErrBusy)
 	}
@@ -472,7 +494,7 @@ func (ss *session) reply(h encap.Header, st encap.Status, data []byte) {
 		return
 	}
 	if m := ss.s.opts.metrics; m != nil {
-		ss.s.call("Metrics.OnPacketSent", func() { m.OnPacketSent(ss.remote, h.Command, len(b)) })
+		ss.call("Metrics.OnPacketSent", func() { m.OnPacketSent(ss.remote, h.Command, len(b)) })
 	}
 }
 
@@ -480,7 +502,7 @@ func (ss *session) replyData(h encap.Header, data []byte) { ss.reply(h, encap.St
 
 func (ss *session) decodeError(err error) {
 	if m := ss.s.opts.metrics; m != nil {
-		ss.s.call("Metrics.OnDecodeError", func() { m.OnDecodeError(ss.remote, err) })
+		ss.call("Metrics.OnDecodeError", func() { m.OnDecodeError(ss.remote, err) })
 	}
 }
 
@@ -534,7 +556,7 @@ func (s *Server) handleMessage(ctx context.Context, b []byte, remote net.Addr, c
 	req, err := cip.DecodeRequest(b)
 	if err != nil {
 		if m := s.opts.metrics; m != nil {
-			s.call("Metrics.OnDecodeError", func() { m.OnDecodeError(remote, err) })
+			s.callCtx(ctx, "Metrics.OnDecodeError", func() { m.OnDecodeError(remote, err) })
 		}
 		s.observeCtx(ctx, SecurityEvent{Kind: EventMalformed, Err: err})
 		var svc cip.Service
@@ -662,8 +684,8 @@ func listServices() []byte {
 // progress is not answered, and is reported as LimitDiscoveryDecisions.
 // A slow decision or event consumer therefore delays no other peer's
 // discovery.
-func (s *Server) serveUDP(c *net.UDPConn) {
-	defer s.wg.Done()
+func (s *Server) serveUDP(c *net.UDPConn, w *workers.Worker) {
+	defer s.wg.Done(w)
 	buf := make([]byte, 1500)
 	for {
 		n, from, err := c.ReadFromUDPAddrPort(buf)
@@ -767,24 +789,31 @@ func (s *Server) scheduleDelayed(delay time.Duration, c *net.UDPConn, out []byte
 		return
 	}
 	if s.delayed == nil {
-		s.delayed = map[uint64]*time.Timer{}
+		s.delayed = map[uint64]delayedReply{}
 	}
 	s.delayedSeq++
 	id := s.delayedSeq
-	s.wg.Add(1)
+	w := s.wg.Add()
 	// The timer's function takes mu first: it runs after the timer is
 	// registered.
-	s.delayed[id] = time.AfterFunc(delay, func() { s.sendDelayed(id, c, out, to) })
+	s.delayed[id] = delayedReply{t: time.AfterFunc(delay, func() { s.sendDelayed(id, w, c, out, to) }), w: w}
 }
 
 // sendDelayed sends a delayed discovery reply and releases its slot.
-func (s *Server) sendDelayed(id uint64, c *net.UDPConn, out []byte, to netip.AddrPort) {
-	defer s.wg.Done()
+func (s *Server) sendDelayed(id uint64, w *workers.Worker, c *net.UDPConn, out []byte, to netip.AddrPort) {
+	defer s.wg.Done(w)
 	defer s.pendingDiscovery.Add(-1)
 	s.mu.Lock()
 	delete(s.delayed, id)
 	s.mu.Unlock()
 	_, _ = c.WriteToUDPAddrPort(out, to)
+}
+
+// delayedReply is the timer of a delayed discovery reply and its worker
+// in s.wg.
+type delayedReply struct {
+	t *time.Timer
+	w *workers.Worker
 }
 
 // maxPendingDiscovery bounds the delayed UDP ListIdentity replies waiting

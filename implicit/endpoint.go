@@ -3,6 +3,7 @@
 package implicit
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -15,6 +16,7 @@ import (
 	"github.com/otfabric/go-ethernetip/internal/callback"
 	"github.com/otfabric/go-ethernetip/internal/goid"
 	"github.com/otfabric/go-ethernetip/internal/logx"
+	"github.com/otfabric/go-ethernetip/internal/workers"
 )
 
 // Endpoint is a UDP socket of I/O messages: it receives datagrams and
@@ -41,10 +43,17 @@ type Endpoint struct {
 	faults func(b []byte) [][]byte
 	sendMu sync.Mutex
 
-	wg sync.WaitGroup
+	// wg counts the receiving goroutine and the application code it runs
+	// (internal/workers); recvW is its current worker.
+	wg    workers.Group
+	recvW atomic.Pointer[workers.Worker]
 	// recvID is the identifier (internal/goid) of the receiving goroutine,
 	// set when it starts: Close called on it does not wait for it.
 	recvID atomic.Uint64
+	// closeTimeout bounds Close (WithCloseTimeout); connAbandoned counts
+	// the connections' goroutines abandoned by Close or Shutdown.
+	closeTimeout  time.Duration
+	connAbandoned atomic.Uint64
 
 	// malformed and unknown count the datagrams dropped before they reach
 	// a connection (EndpointStats).
@@ -120,6 +129,23 @@ func WithMulticastInterface(ifi *net.Interface) EndpointOption {
 	return func(e *Endpoint) { e.mcastIf = ifi }
 }
 
+// DefaultCloseTimeout is how long Endpoint.Close and Connection.Close wait
+// for application code in progress without WithCloseTimeout.
+const DefaultCloseTimeout = 5 * time.Second
+
+// WithCloseTimeout sets how long Endpoint.Close and Connection.Close wait
+// for the application code in progress on the endpoint's and the
+// connections' goroutines (OnData, Produce, OnTimeout, IOMetrics) before
+// they abandon it: see Endpoint.Shutdown. A d that is not positive keeps
+// DefaultCloseTimeout.
+func WithCloseTimeout(d time.Duration) EndpointOption {
+	return func(e *Endpoint) {
+		if d > 0 {
+			e.closeTimeout = d
+		}
+	}
+}
+
 // Listen opens an endpoint on a UDP address, "host:2222" or ":0" for any
 // port.
 func Listen(addr string, opts ...EndpointOption) (*Endpoint, error) {
@@ -137,7 +163,8 @@ func Listen(addr string, opts ...EndpointOption) (*Endpoint, error) {
 // NewEndpoint returns an endpoint serving an open UDP socket. The endpoint
 // owns it and closes it on Close.
 func NewEndpoint(c *net.UDPConn, opts ...EndpointOption) *Endpoint {
-	e := &Endpoint{conn: c, conns: map[uint32][]*Connection{}, all: map[*Connection]struct{}{}, groups: map[membership]int{}}
+	e := &Endpoint{conn: c, conns: map[uint32][]*Connection{}, all: map[*Connection]struct{}{}, groups: map[membership]int{},
+		closeTimeout: DefaultCloseTimeout}
 	for _, o := range opts {
 		o(e)
 	}
@@ -157,8 +184,8 @@ func NewEndpoint(c *net.UDPConn, opts ...EndpointOption) *Endpoint {
 			e.local = ip
 		}
 	}
-	e.wg.Add(1)
-	go e.receive(c)
+	w := e.wg.Add()
+	go e.receive(c, w)
 	return e
 }
 
@@ -167,17 +194,46 @@ func (e *Endpoint) LocalAddr() netip.AddrPort {
 	return e.conn.LocalAddr().(*net.UDPAddr).AddrPort()
 }
 
-// Close closes the endpoint and every connection on it. It waits for the
-// goroutines of the endpoint and of its connections, the OnData and
-// Produce calls in progress included, except the goroutine it is called
-// on: called from OnData or Produce, it returns, and that goroutine ends
-// when the callback returns.
+// Close closes the endpoint and every connection on it: Shutdown bounded
+// by WithCloseTimeout (5 s by default). It returns the error of closing
+// the socket; Abandoned counts the goroutines it stopped waiting for.
 func (e *Endpoint) Close() error {
+	ctx, cancel := context.WithTimeout(context.Background(), e.closeTimeout)
+	defer cancel()
+	_, err := e.shutdown(ctx)
+	return err
+}
+
+// Shutdown closes the endpoint and every connection on it. It waits for
+// the goroutines of the endpoint and of its connections, the OnData,
+// Produce and OnTimeout calls in progress included, until ctx ends, except
+// the goroutine it is called on: called from OnData, Produce or OnTimeout,
+// it does not wait for that goroutine, which ends when the callback
+// returns. Past the bound it still waits for the library's own work, but
+// no longer for the goroutines inside application code: they are counted
+// (Abandoned), what they return is not used (a Produce's data is not
+// sent), and no application code starts on them once Shutdown returned.
+// It then returns an error that matches ethernetip.ErrClosed and ctx's
+// error, with the number abandoned; otherwise the error of closing the
+// socket. An OnIODropped call in progress is not waited for (see
+// IOMetrics). Shutdown and Close are idempotent.
+func (e *Endpoint) Shutdown(ctx context.Context) error {
+	n, err := e.shutdown(ctx)
+	if n > 0 {
+		e.log.Warn("shutdown abandoned application code", "goroutines", n)
+		return fmt.Errorf("%w: %w: %d goroutines abandoned in application code", ethernetip.ErrClosed, context.Cause(ctx), n)
+	}
+	return err
+}
+
+// shutdown is Shutdown; it returns the number of goroutines it abandoned
+// and the error of closing the socket.
+func (e *Endpoint) shutdown(ctx context.Context) (uint64, error) {
 	caller := goid.ID()
 	e.mu.Lock()
 	if e.closed {
 		e.mu.Unlock()
-		return nil
+		return 0, nil
 	}
 	e.closed = true
 	// Every connection, those that only produce too.
@@ -187,34 +243,52 @@ func (e *Endpoint) Close() error {
 	}
 	e.groups = map[membership]int{}
 	e.mu.Unlock()
+	var n uint64
 	for _, c := range conns {
-		c.close(caller)
+		n += c.close(caller, ctx)
 	}
 	err := e.conn.Close()
-	if caller == 0 || caller != e.recvID.Load() {
-		e.wg.Wait()
+	if caller != 0 && caller == e.recvID.Load() {
+		// Called on the receiving goroutine: it ends when its callback
+		// returns.
+		e.wg.Done(e.recvW.Load())
 	}
+	n += uint64(e.wg.Wait(ctx))
 	if e.drops != nil {
 		// After the receiving goroutine: nothing is dropped any more. An
 		// OnIODropped call in progress is not waited for.
 		e.drops.lane.Close()
 	}
-	return err
+	return n, err
+}
+
+// Abandoned returns the number of goroutines of the endpoint and of its
+// connections that Close and Shutdown (of the endpoint or of a connection)
+// stopped waiting for because they were inside application code past
+// their bound.
+func (e *Endpoint) Abandoned() uint64 { return e.wg.Abandoned() + e.connAbandoned.Load() }
+
+// app runs the application's code named name on the receiving goroutine
+// (internal/workers): it reports false when the code did not return
+// normally or Shutdown abandoned it.
+func (e *Endpoint) app(name string, f func()) bool {
+	ok := false
+	return e.recvW.Load().App(func() { ok = callback.Do(e.log, name, f) }) && ok
 }
 
 // receive reads the endpoint's datagrams. When application code it calls
 // (OnData, IOMetrics) ends its goroutine with runtime.Goexit, the rest of
 // the datagram in hand is not handled and a new goroutine receives from the
 // next datagram on.
-func (e *Endpoint) receive(c *net.UDPConn) {
+func (e *Endpoint) receive(c *net.UDPConn, w *workers.Worker) {
 	// Deferred first, run last: the goroutine that takes over is counted
 	// before this one is not.
-	defer e.wg.Done()
+	defer e.wg.Done(w)
 	returned := false
 	defer callback.Resume(&returned, func() {
-		e.wg.Add(1)
-		go e.receive(c)
+		go e.receive(c, e.wg.Add())
 	})
+	e.recvW.Store(w)
 	e.recvID.Store(goid.ID())
 	buf := make([]byte, 65536)
 	for {

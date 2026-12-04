@@ -12,12 +12,17 @@ A minor release on v0.13.0 with further fixes of engineering policy 1.8
 shared goroutines, with bounded impact; failure semantics), from the gap
 assessment in otfabric/engineering `audit/reviews/policy-1.8/go-ethernetip.md`.
 
-- Closed: ENIP-9 (`Client.Connect` held a lock across the `Dialer`, TLS
-  callbacks, metrics, security events, the state handler and the logger),
+- Closed: ENIP-3 for the server, the I/O endpoint and its connections,
+  and the scanner (every `Close` waited for application code without a
+  bound, and there was no `Shutdown(ctx)`), ENIP-9 (`Client.Connect` held
+  a lock across the `Dialer`, TLS callbacks, metrics, security events, the
+  state handler and the logger),
   ENIP-10 (callbacks ran after `Close` returned, on goroutines no `Close`
   accounted for), ENIP-11 (late results on Class 3 connections) and
   ENIP-12 (the application's logger was not isolated, and an application
-  listener was called under the server's lock).
+  listener was called under the server's lock), and ENIP-13 (callback
+  contracts and the C rows: TESTING.md now has a C table per type, with
+  its n/a reasons and what no test covers yet).
 - Mitigated, not closed: ENIP-6 (b). The client's session reader no longer
   calls `Metrics.OnDecodeError` or logs per dropped packet: drops are
   counted (`Client.Drops`) and reported off the reader, coalesced.
@@ -28,18 +33,45 @@ assessment in otfabric/engineering `audit/reviews/policy-1.8/go-ethernetip.md`.
 - Mitigated, not closed: the scanner's `OnState` on a connection's own
   goroutines is not waited for by `Close` (documented since v0.8.0); once
   the connection is closed, those goroutines report nothing more.
-- Open: ENIP-3 and ENIP-13. The repository stays on policy 1.7: this
-  release claims no policy 1.8 compliance.
+- Open: the client's part of ENIP-3 and ENIP-6: `Client.Close` still
+  waits for the session's reader while it runs `OnPacketReceived`
+  (documented as a hook that must count and return); the client has no
+  `Shutdown`. The repository stays on policy 1.7: this release claims no
+  policy 1.8 compliance.
 
-Exported identifiers are added and none is removed or changed. The
-client's state handler is told of `StateConnecting` after the attempt, not
-before it, and `OnDecodeError` for packets the client's reader drops is
-called off the reader, coalesced (Breaking, docs/upgrading.md).
+Shutdown accounts, past its bound, a goroutine as abandoned while it runs
+application code, which for a server request is the call into the
+object (`Object.ServeCIP`, the built-in objects included, whose own code
+is bounded), and for a scanner's reopen attempt the client's code it
+calls (`Connect`, its `Dialer`, Forward_Open).
+
+Exported identifiers are added and none is removed or changed. `Close` of
+the server, the I/O endpoint and connection, and the scanner is bounded
+(5 s by default); the client's state handler is told of `StateConnecting`
+after the attempt, not before it; and `OnDecodeError` for packets the
+client's reader drops is called off the reader, coalesced (Breaking,
+docs/upgrading.md).
 
 ## Changes
 
 ### Breaking
 
+- **server, implicit, scanner**: `Close` no longer waits without a bound
+  for application code in progress. `Server.Close`, `Endpoint.Close`,
+  `Connection.Close`, `Scanner.Close` and `IO.Close` wait for it until
+  `WithCloseTimeout` (5 s by default; for the scanner also its context)
+  and then stop waiting for the goroutines inside application code: a
+  request handler, `Object.ServeCIP`, the Authorizer, a TLS handshake and
+  its callbacks, an application listener's `Accept`, `Produce`, `OnData`,
+  `OnTimeout`, `IOMetrics`, a scanner's reopen attempt in the client's
+  code. The library's own goroutines are still joined. What is abandoned
+  is counted (`Abandoned`) and logged at Warn level, what it returns is
+  not used (no reply is sent, a decision refuses, a handshake fails, a
+  `Produce`'s data is not sent, a connection a reopen attempt opens is
+  closed again), and no application code starts on those goroutines once
+  `Close` returned. Before, `Close` waited until the code returned, and a
+  handler that did not return kept `Close`, and a deployment's restart,
+  from completing. Closes ENIP-3 for these types.
 - **client**: `Connect` is single-flight. While one attempt is in
   progress, other calls of `Connect`, and requests reconnecting with
   `WithAutoReconnect`, wait for it within their own context (bounded by
@@ -70,6 +102,14 @@ called off the reader, coalesced (Breaking, docs/upgrading.md).
 
 ### Additions
 
+- **server**: `Server.Shutdown(ctx)`, `Server.Abandoned`,
+  `WithCloseTimeout` and `DefaultCloseTimeout`. `Shutdown` returns an
+  error that matches `ethernetip.ErrClosed` and the context's error when
+  it abandoned application code.
+- **implicit**: `Endpoint.Shutdown(ctx)`, `Endpoint.Abandoned`,
+  `WithCloseTimeout` and `DefaultCloseTimeout`.
+- **scanner**: `Scanner.Shutdown(ctx)`, `Scanner.Abandoned`,
+  `WithCloseTimeout` and `DefaultCloseTimeout`.
 - **client**: `DropStats` and `Client.Drops`: the packets the session's
   reader dropped, per reason, and the drops reported together with others
   (`ReportsCoalesced`).
@@ -106,6 +146,18 @@ called off the reader, coalesced (Breaking, docs/upgrading.md).
 
 ### Tests
 
+- **server, implicit, scanner**: `TestCloseAbandonsHandler`,
+  `TestCloseAbandonsListenerAccept`, `TestCloseAbandonsTLSHandshake`,
+  `TestCloseAbandonsCallback`, `TestCloseAbandonsReopen` and
+  `TestCloseAbandonsOwnEndpointCallback` (C11, C7: past the bound `Close`
+  and `Shutdown` return, what is abandoned is counted and the only
+  goroutine left, and its result is not used: a connection an abandoned
+  `Accept` returns is closed, an abandoned TLS handshake is not served);
+  the two "waits for" tests, `TestCloseWaitsForHandler` and
+  `TestCloseWaitsForCallback`, are C11 tests within the bound
+  (`WithCloseTimeout`), and nothing is abandoned there.
+- internal/workers: the accounting of goroutines and application code
+  (100 % coverage).
 - **client**: `TestConnectWaitersBounded` (C1, C3: a `Dialer` that ignores
   its context holds only its own attempt), `TestConnectWaiterGetsFailure`,
   `TestStateHandlerCallsConnect` (C2), `TestStateHandlerRequestAtConnected`
@@ -127,6 +179,8 @@ called off the reader, coalesced (Breaking, docs/upgrading.md).
 
 ### Documentation
 
+- TESTING.md: the C table per type (C1 to C12, n/a reasons, and what no
+  test covers yet); row L15 (`Shutdown`) and L10. Closes ENIP-13.
 - **client**: `Connect` and `WithStateHandler` describe the single-flight
   attempt, when the state handler is called, and that it may call the
   client; TESTING.md rows L5, L9 and L11.

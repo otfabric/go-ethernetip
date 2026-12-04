@@ -3,11 +3,15 @@
 package implicit
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	ethernetip "github.com/otfabric/go-ethernetip"
 	"github.com/otfabric/go-ethernetip/internal/testenv"
 )
 
@@ -232,11 +236,12 @@ func TestCloseFromProduceAndOnData(t *testing.T) {
 	}
 }
 
-// TestCloseWaitsForCallback (L10 and the contract of Close): a Close on
-// another goroutine waits for a Produce or OnData call in progress, and an
-// Endpoint.Close from a callback waits for the callback in progress on the
-// other goroutine. Each Close returns only once that call returned, and no
-// goroutine of the connections or of the endpoint is left.
+// TestCloseWaitsForCallback (L10, C11 within the bound): while
+// WithCloseTimeout is not over, a Close on another goroutine waits for a
+// Produce or OnData call in progress, and an Endpoint.Close from a
+// callback waits for the callback in progress on the other goroutine. Each
+// Close returns only once that call returned, no goroutine of the
+// connections or of the endpoint is left, and nothing is abandoned.
 func TestCloseWaitsForCallback(t *testing.T) {
 	const produced, consumed = 0x40, 0x41
 	for _, tc := range []struct {
@@ -310,7 +315,7 @@ func TestCloseWaitsForCallback(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := listen(t)
+			e := listen(t, WithCloseTimeout(time.Minute))
 			p := newPeer(t, e.LocalAddr())
 			tc.run(t, e, p, testenv.NewBlocking())
 			if n := e.Connections(); n != 0 {
@@ -319,6 +324,81 @@ func TestCloseWaitsForCallback(t *testing.T) {
 			testenv.NoGoroutine(t, "implicit.(*Connection).run")
 			if !strings.HasPrefix(tc.name, "Connection.") {
 				testenv.NoGoroutine(t, "implicit.(*Endpoint).receive")
+			}
+			if n := e.Abandoned(); n != 0 {
+				t.Errorf("%d goroutines abandoned", n)
+			}
+		})
+	}
+}
+
+// TestCloseAbandonsCallback (C11, C7): past WithCloseTimeout, or the
+// context of Shutdown, a Close returns while Produce or OnData blocks: the
+// callback's goroutine is the only one left, it is counted
+// (Endpoint.Abandoned), what Produce returns is not sent, and once the
+// callback returns no goroutine is left.
+func TestCloseAbandonsCallback(t *testing.T) {
+	const produced, consumed, bound = 0x40, 0x41, 200 * time.Millisecond
+	for _, tc := range []struct {
+		name  string
+		close func(e *Endpoint, c *Connection) error
+		data  bool // OnData blocks, not Produce
+	}{
+		{"Connection.Close abandons Produce", func(_ *Endpoint, c *Connection) error { c.Close(); return nil }, false},
+		{"Endpoint.Close abandons Produce", func(e *Endpoint, _ *Connection) error { return e.Close() }, false},
+		{"Endpoint.Close abandons OnData", func(e *Endpoint, _ *Connection) error { return e.Close() }, true},
+		{"Endpoint.Shutdown abandons OnData", func(e *Endpoint, _ *Connection) error {
+			ctx, cancel := context.WithTimeout(context.Background(), bound)
+			defer cancel()
+			err := e.Shutdown(ctx)
+			if !errors.Is(err, ethernetip.ErrClosed) || !errors.Is(err, context.DeadlineExceeded) {
+				return fmt.Errorf("Shutdown = %w, want ErrClosed and DeadlineExceeded", err)
+			}
+			return nil
+		}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := listen(t, WithCloseTimeout(bound))
+			p := newPeer(t, e.LocalAddr())
+			entered, release, returned := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			unblock := func() { once.Do(func() { close(release) }) }
+			defer unblock()
+			block := func() {
+				close(entered)
+				<-release
+				close(returned)
+			}
+			var c *Connection
+			if tc.data {
+				c = open(t, e, Config{Class: 1, ConsumedID: consumed, ConsumeFormat: FormatModeless, ConsumeSize: 1, Timeout: time.Hour,
+					OnData: func([]byte, bool) { block() }})
+				p.send(consumed, 1, []byte{1, 0, 7})
+			} else {
+				c = open(t, e, Config{Class: 1, ProducedID: produced, Destination: p.addr(), ProduceRPI: time.Hour, ProduceSize: 1,
+					Produce: func() ([]byte, bool) { block(); return []byte{9}, true }})
+			}
+			<-entered
+			start := time.Now()
+			if err := tc.close(e, c); err != nil {
+				t.Fatal(err)
+			}
+			if el := time.Since(start); el < bound || el > bound+testenv.LeakWait/2 {
+				t.Errorf("Close returned after %v, bound %v", el, bound)
+			}
+			if n := e.Abandoned(); n != 1 {
+				t.Errorf("Abandoned = %d, want 1", n)
+			}
+			_ = e.Close() // the receiving goroutine ends
+			testenv.Abandoned(t, "implicit.TestCloseAbandonsCallback")
+			unblock()
+			<-returned
+			testenv.NoGoroutine(t, "implicit.(*Connection).run")
+			if tc.data || !strings.HasPrefix(tc.name, "Connection.") {
+				testenv.NoGoroutine(t, "implicit.(*Endpoint).receive")
+			}
+			if n := c.Stats().Sent; n != 0 {
+				t.Errorf("%d datagrams sent, want none: the abandoned Produce's data", n)
 			}
 		})
 	}

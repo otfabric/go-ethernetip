@@ -19,6 +19,14 @@ Package scanner is the originator (scanner) of EtherNet/IP implicit I/O connecti
 
 The scanner's I/O endpoint listens on UDP port 2222 by default, the port targets send to; WithLocalAddr picks another, which Forward\_Open then announces in a Sockaddr Info item (not every target honours it). O->T data goes to the target's address, at the port the target's Sockaddr Info O->T item names (2222 without one).
 
+## Constants
+
+```go
+const DefaultCloseTimeout = 5 * time.Second
+```
+
+DefaultCloseTimeout is how long Scanner.Close and IO.Close wait for application code in progress without WithCloseTimeout.
+
 ## Types
 
 ### type IO
@@ -28,6 +36,9 @@ type IO struct {
 
 	// lane delivers the input to OnInput (deliver); delivered is the copy
 	// it hands over, owned by the lane's goroutine.
+
+	// wg counts the reopen goroutine and the application code it runs
+	// (internal/workers).
 
 }
 ```
@@ -40,7 +51,7 @@ IO is an open I/O connection. It is safe for concurrent use.
 func (io *IO) Close(ctx context.Context) error
 ```
 
-Close stops the exchange and closes the connection with Forward\_Close (bounded by ctx). Close is idempotent: of concurrent calls, one closes the connection and the others return nil.
+Close stops the exchange and closes the connection with Forward\_Close (bounded by ctx). It waits for a reopen attempt in progress within ctx and the scanner's WithCloseTimeout, whichever ends first: past that it abandons the client's code the attempt runs (see Scanner.Shutdown). Close is idempotent: of concurrent calls, one closes the connection and the others return nil.
 
 #### func (IO) Done
 
@@ -234,6 +245,14 @@ type Option func(*options) error
 
 Option configures a [Scanner](#type-scanner).
 
+#### func WithCloseTimeout
+
+```go
+func WithCloseTimeout(d time.Duration) Option
+```
+
+WithCloseTimeout sets how long Scanner.Close and IO.Close wait for the application code a connection's reopen attempt runs (the client's Dialer and TLS callbacks, metrics) before they abandon it: see Scanner.Shutdown. It also bounds the Close of the scanner's own endpoint (implicit.WithCloseTimeout). d must be positive; the default is DefaultCloseTimeout.
+
 #### func WithEndpoint
 
 ```go
@@ -284,6 +303,9 @@ Reconnect configures the reopening of a connection that timed out or whose Forwa
 ```go
 type Scanner struct {
 
+	// closeTimeout bounds Close (WithCloseTimeout); abandoned counts the
+	// reopen attempts Close or Shutdown stopped waiting for.
+
 	// after and rnd are the timer and the random source of the reopen
 	// delays (time.After and rand.Int64N; the tests replace them).
 
@@ -300,13 +322,21 @@ func New(c *client.Client, opts ...Option) (*Scanner, error)
 
 New returns a scanner of the target of c. Unless WithEndpoint is given, it opens its own I/O endpoint, which Close closes.
 
+#### func (Scanner) Abandoned
+
+```go
+func (s *Scanner) Abandoned() uint64
+```
+
+Abandoned returns the number of goroutines that Close and Shutdown, of the scanner and of its connections, stopped waiting for because they were inside application code past their bound, its own endpoint's included.
+
 #### func (Scanner) Close
 
 ```go
 func (s *Scanner) Close(ctx context.Context) error
 ```
 
-Close closes every connection of the scanner (with Forward\_Close, within ctx) and its own endpoint.
+Close closes every connection of the scanner (with Forward\_Close, within ctx) and its own endpoint. It waits for the application code in progress within ctx and WithCloseTimeout, whichever ends first: see Shutdown. It returns nil, or the error of closing its endpoint's socket; Abandoned counts the goroutines it stopped waiting for.
 
 #### func (Scanner) Endpoint
 
@@ -323,3 +353,11 @@ func (s *Scanner) Open(ctx context.Context, cfg IOConfig) (*IO, error)
 ```
 
 Open opens an I/O connection with Forward\_Open and starts exchanging data: the output is OutputSize zero octets with run until SetOutput.
+
+#### func (Scanner) Shutdown
+
+```go
+func (s *Scanner) Shutdown(ctx context.Context) error
+```
+
+Shutdown closes every connection of the scanner (with Forward\_Close) and its own endpoint, within ctx. It waits for a reopen attempt in progress (Reconnect), and for the goroutines of its own endpoint, until ctx ends. Past the bound it still waits for the library's own work, but no longer for a goroutine inside application code (the client's Dialer and TLS callbacks, metrics, OnData and Produce of the endpoint's other users): it is counted (Abandoned), what it returns is not used (a connection an abandoned reopen attempt opens is closed again), and Shutdown returns an error that matches ethernetip.ErrClosed and ctx's error. An OnInput or OnState call in progress is not waited for, as for Close. Shutdown and Close are idempotent.

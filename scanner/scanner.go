@@ -30,6 +30,7 @@ import (
 	"net"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	ethernetip "github.com/otfabric/go-ethernetip"
@@ -40,6 +41,7 @@ import (
 	"github.com/otfabric/go-ethernetip/internal/callback"
 	"github.com/otfabric/go-ethernetip/internal/latest"
 	"github.com/otfabric/go-ethernetip/internal/logx"
+	"github.com/otfabric/go-ethernetip/internal/workers"
 )
 
 // Scanner opens I/O connections to the target of a client. It is safe for
@@ -54,6 +56,11 @@ type Scanner struct {
 	ios    map[*IO]bool
 	closed bool
 
+	// closeTimeout bounds Close (WithCloseTimeout); abandoned counts the
+	// reopen attempts Close or Shutdown stopped waiting for.
+	closeTimeout time.Duration
+	abandoned    atomic.Uint64
+
 	// after and rnd are the timer and the random source of the reopen
 	// delays (time.After and rand.Int64N; the tests replace them).
 	after func(time.Duration) <-chan time.Time
@@ -64,10 +71,31 @@ type Scanner struct {
 type Option func(*options) error
 
 type options struct {
-	ep     *implicit.Endpoint
-	local  string
-	mcast  *net.Interface
-	logger ethernetip.Logger
+	ep           *implicit.Endpoint
+	local        string
+	mcast        *net.Interface
+	logger       ethernetip.Logger
+	closeTimeout time.Duration
+}
+
+// DefaultCloseTimeout is how long Scanner.Close and IO.Close wait for
+// application code in progress without WithCloseTimeout.
+const DefaultCloseTimeout = 5 * time.Second
+
+// WithCloseTimeout sets how long Scanner.Close and IO.Close wait for the
+// application code a connection's reopen attempt runs (the client's
+// Dialer and TLS callbacks, metrics) before they abandon it: see
+// Scanner.Shutdown. It also bounds the Close of the scanner's own
+// endpoint (implicit.WithCloseTimeout). d must be positive; the default is
+// DefaultCloseTimeout.
+func WithCloseTimeout(d time.Duration) Option {
+	return func(o *options) error {
+		if d <= 0 {
+			return fmt.Errorf("%w: close timeout %v", ethernetip.ErrInvalidOption, d)
+		}
+		o.closeTimeout = d
+		return nil
+	}
 }
 
 // WithEndpoint makes the scanner use an I/O endpoint it does not own, for
@@ -106,16 +134,16 @@ func New(c *client.Client, opts ...Option) (*Scanner, error) {
 	if c == nil {
 		return nil, fmt.Errorf("%w: nil client", ethernetip.ErrInvalidOption)
 	}
-	o := options{local: fmt.Sprintf(":%d", encap.IOPort)}
+	o := options{local: fmt.Sprintf(":%d", encap.IOPort), closeTimeout: DefaultCloseTimeout}
 	for _, opt := range opts {
 		if err := opt(&o); err != nil {
 			return nil, err
 		}
 	}
 	s := &Scanner{c: c, ep: o.ep, log: logx.New(o.logger, "scanner", "remote", c.Addr()), ios: map[*IO]bool{},
-		after: time.After, rnd: rand.Int64N}
+		after: time.After, rnd: rand.Int64N, closeTimeout: o.closeTimeout}
 	if s.ep == nil {
-		eo := []implicit.EndpointOption{implicit.WithLogger(o.logger)}
+		eo := []implicit.EndpointOption{implicit.WithLogger(o.logger), implicit.WithCloseTimeout(o.closeTimeout)}
 		if o.mcast != nil {
 			eo = append(eo, implicit.WithMulticastInterface(o.mcast))
 		}
@@ -132,12 +160,45 @@ func New(c *client.Client, opts ...Option) (*Scanner, error) {
 func (s *Scanner) Endpoint() *implicit.Endpoint { return s.ep }
 
 // Close closes every connection of the scanner (with Forward_Close, within
-// ctx) and its own endpoint.
+// ctx) and its own endpoint. It waits for the application code in progress
+// within ctx and WithCloseTimeout, whichever ends first: see Shutdown. It
+// returns nil, or the error of closing its endpoint's socket; Abandoned
+// counts the goroutines it stopped waiting for.
 func (s *Scanner) Close(ctx context.Context) error {
+	wctx, cancel := context.WithTimeout(ctx, s.closeTimeout)
+	defer cancel()
+	_, err := s.shutdown(ctx, wctx)
+	return err
+}
+
+// Shutdown closes every connection of the scanner (with Forward_Close) and
+// its own endpoint, within ctx. It waits for a reopen attempt in progress
+// (Reconnect), and for the goroutines of its own endpoint, until ctx ends.
+// Past the bound it still waits for the library's own work, but no longer
+// for a goroutine inside application code (the client's Dialer and TLS
+// callbacks, metrics, OnData and Produce of the endpoint's other users):
+// it is counted (Abandoned), what it returns is not used (a connection an
+// abandoned reopen attempt opens is closed again), and Shutdown returns an
+// error that matches ethernetip.ErrClosed and ctx's error. An OnInput or
+// OnState call in progress is not waited for, as for Close. Shutdown and
+// Close are idempotent.
+func (s *Scanner) Shutdown(ctx context.Context) error {
+	n, err := s.shutdown(ctx, ctx)
+	if n > 0 {
+		s.log.Warn("shutdown abandoned application code", "goroutines", n)
+		return fmt.Errorf("%w: %w: %d goroutines abandoned in application code", ethernetip.ErrClosed, context.Cause(ctx), n)
+	}
+	return err
+}
+
+// shutdown closes the scanner: Forward_Close within ctx, waits within
+// wctx. It returns the number of goroutines abandoned and the error of
+// closing its endpoint's socket.
+func (s *Scanner) shutdown(ctx, wctx context.Context) (uint64, error) {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
-		return nil
+		return 0, nil
 	}
 	s.closed = true
 	ios := make([]*IO, 0, len(s.ios))
@@ -145,13 +206,33 @@ func (s *Scanner) Close(ctx context.Context) error {
 		ios = append(ios, io)
 	}
 	s.mu.Unlock()
+	var n uint64
 	for _, io := range ios {
-		_ = io.Close(ctx)
+		m, _ := io.close(ctx, wctx)
+		n += m
 	}
+	if !s.ownEP {
+		return n, nil
+	}
+	before := s.ep.Abandoned()
+	err := s.ep.Shutdown(wctx)
+	if m := s.ep.Abandoned() - before; m > 0 {
+		n += m
+		err = nil // reported by the count
+	}
+	return n, err
+}
+
+// Abandoned returns the number of goroutines that Close and Shutdown, of
+// the scanner and of its connections, stopped waiting for because they
+// were inside application code past their bound, its own endpoint's
+// included.
+func (s *Scanner) Abandoned() uint64 {
+	n := s.abandoned.Load()
 	if s.ownEP {
-		return s.ep.Close()
+		n += s.ep.Abandoned()
 	}
-	return nil
+	return n
 }
 
 // Reconnect configures the reopening of a connection that timed out or
@@ -378,7 +459,9 @@ type IO struct {
 	closed    bool
 	done      chan struct{}
 	stopping  chan struct{}
-	wg        sync.WaitGroup
+	// wg counts the reopen goroutine and the application code it runs
+	// (internal/workers).
+	wg workers.Group
 }
 
 // Open opens an I/O connection with Forward_Open and starts exchanging
@@ -713,39 +796,41 @@ func (io *IO) afterTimeout(err error) {
 	if io.closed {
 		return
 	}
-	io.wg.Add(1)
-	go io.reopen()
+	go io.reopen(io.wg.Add())
 }
 
 // reopen retries Forward_Open with backoff until it succeeds or the
-// connection is closed. It runs counted in io.wg, which Close waits for,
-// except while it reports a state (see report).
+// connection is closed. It runs counted in io.wg with its worker w, which
+// Close waits for within its bound, except while it reports a state (see
+// report; w is then nil). The client's code it calls (Connect, its Dialer
+// and TLS callbacks, metrics) is accounted as application code: Close
+// abandons it past its bound, and closes what it opens then.
 //
 // When application code it calls (OnState, the client's Metrics) ends its
 // goroutine with runtime.Goexit, a new goroutine goes on reopening unless
 // the connection was reopened or closed.
-func (io *IO) reopen() {
-	counted, connected, returned := true, false, false
+func (io *IO) reopen(w *workers.Worker) {
+	connected, returned := false, false
 	defer callback.Resume(&returned, func() {
 		io.mu.Lock()
 		defer io.mu.Unlock()
 		if connected || io.closed {
-			if counted {
-				io.wg.Done()
+			if w != nil {
+				io.wg.Done(w)
 			}
 			return
 		}
-		if !counted {
-			io.wg.Add(1)
+		if w == nil {
+			w = io.wg.Add()
 		}
-		go io.reopen()
+		go io.reopen(w)
 	})
 	b := newBackoff(*io.cfg.Reconnect, io.s.rnd)
 	for {
 		select {
 		case <-io.stopping:
-			counted, returned = false, true
-			io.wg.Done()
+			returned = true
+			io.wg.Done(w)
 			return
 		case <-io.s.after(b.next()):
 		}
@@ -755,38 +840,66 @@ func (io *IO) reopen() {
 		io.mu.Lock()
 		old := io.info
 		io.mu.Unlock()
-		_ = io.s.c.ForwardClose(ctx, cip.ForwardClose{Triad: cip.Triad{Serial: old.Serial, VendorID: old.VendorID, OriginatorSerial: old.OriginatorSerial}, Path: old.Path})
-		if !io.report(ethernetip.StateConnecting, nil, &counted) {
+		w.App(func() {
+			_ = io.s.c.ForwardClose(ctx, cip.ForwardClose{Triad: cip.Triad{Serial: old.Serial, VendorID: old.VendorID, OriginatorSerial: old.OriginatorSerial}, Path: old.Path})
+		})
+		if !io.report(ethernetip.StateConnecting, nil, &w) {
 			cancel()
 			returned = true
 			return
 		}
-		err := io.open(ctx)
+		err := ethernetip.ErrClosed
+		valid := w.App(func() { err = io.open(ctx) })
 		cancel()
+		if !valid {
+			// Abandoned by Close past its bound, or after it: what the
+			// attempt opened is closed again.
+			if err == nil {
+				io.discard()
+			}
+			returned = true
+			io.wg.Done(w)
+			return
+		}
 		if err == nil {
 			connected = true
-			if io.report(ethernetip.StateConnected, nil, &counted) {
-				counted = false
-				io.wg.Done()
+			if io.report(ethernetip.StateConnected, nil, &w) {
+				io.wg.Done(w)
+				w = nil
 			}
 			returned = true
 			return
 		}
 		io.s.log.Warn("I/O reconnect failed", "error", err)
-		if !io.report(ethernetip.StateTimedOut, err, &counted) {
+		if !io.report(ethernetip.StateTimedOut, err, &w) {
 			returned = true
 			return
 		}
 	}
 }
 
+// discard closes the connection a reopen attempt opened after Close
+// abandoned it, with Forward_Close.
+func (io *IO) discard() {
+	io.mu.Lock()
+	c, info := io.conn, io.info
+	io.mu.Unlock()
+	c.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = io.s.c.ForwardClose(ctx, cip.ForwardClose{
+		Triad: cip.Triad{Serial: info.Serial, VendorID: info.VendorID, OriginatorSerial: info.OriginatorSerial},
+		Path:  info.Path,
+	})
+}
+
 // report reports a state of the reopen loop outside the count of io.wg:
-// an OnState handler may call Close, which waits for io.wg. It returns
-// true, counted again, while the connection is open, and false, not
-// counted, once it is closed.
-func (io *IO) report(st ethernetip.State, err error, counted *bool) bool {
-	*counted = false
-	io.wg.Done()
+// an OnState handler may call Close, which waits for io.wg. The worker *w
+// is done first; report returns true, with *w a new worker, while the
+// connection is open, and false, with *w nil, once it is closed.
+func (io *IO) report(st ethernetip.State, err error, w **workers.Worker) bool {
+	io.wg.Done(*w)
+	*w = nil
 	if !io.setStateOpen(st, err) {
 		return false
 	}
@@ -795,8 +908,7 @@ func (io *IO) report(st ethernetip.State, err error, counted *bool) bool {
 	if io.closed {
 		return false
 	}
-	io.wg.Add(1)
-	*counted = true
+	*w = io.wg.Add()
 	return true
 }
 
@@ -917,15 +1029,29 @@ func (io *IO) Stats() implicit.Stats {
 }
 
 // Close stops the exchange and closes the connection with Forward_Close
-// (bounded by ctx). Close is idempotent: of concurrent calls, one closes
-// the connection and the others return nil.
+// (bounded by ctx). It waits for a reopen attempt in progress within ctx
+// and the scanner's WithCloseTimeout, whichever ends first: past that it
+// abandons the client's code the attempt runs (see Scanner.Shutdown). Close
+// is idempotent: of concurrent calls, one closes the connection and the
+// others return nil.
 func (io *IO) Close(ctx context.Context) error {
+	wctx, cancel := context.WithTimeout(ctx, io.s.closeTimeout)
+	defer cancel()
+	_, err := io.close(ctx, wctx)
+	return err
+}
+
+// close is Close with Forward_Close bounded by ctx and the wait for a
+// reopen attempt bounded by wctx; it returns the number of goroutines it
+// abandoned, which it counts in the scanner.
+func (io *IO) close(ctx, wctx context.Context) (uint64, error) {
 	if !io.finish(ethernetip.ErrClosed) {
-		return nil
+		return 0, nil
 	}
 	// A reopen attempt in progress ends first; what it opened is closed
-	// below.
-	io.wg.Wait()
+	// below, or by the attempt itself when it is abandoned.
+	n := uint64(io.wg.Wait(wctx))
+	io.s.abandoned.Add(n)
 	io.mu.Lock()
 	c, info, state := io.conn, io.info, io.state
 	io.mu.Unlock()
@@ -939,9 +1065,9 @@ func (io *IO) Close(ctx context.Context) error {
 	// The target holds the connection when it was reported connected, or
 	// when a reopen attempt opened it just before Close.
 	if c == nil || (state != ethernetip.StateConnected && c.TimedOut()) {
-		return nil
+		return n, nil
 	}
-	return io.s.c.ForwardClose(ctx, cip.ForwardClose{
+	return n, io.s.c.ForwardClose(ctx, cip.ForwardClose{
 		Triad: cip.Triad{Serial: info.Serial, VendorID: info.VendorID, OriginatorSerial: info.OriginatorSerial},
 		Path:  info.Path,
 	})

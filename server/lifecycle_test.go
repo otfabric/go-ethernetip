@@ -80,9 +80,9 @@ func TestHandlerCallsServer(t *testing.T) {
 
 // serving returns a server that serves on loopback addresses, and the
 // channel that receives what Serve returns.
-func serving(t *testing.T) (*Server, <-chan error) {
+func serving(t *testing.T, opts ...Option) (*Server, <-chan error) {
 	t.Helper()
-	s, err := New(WithIOAddress("127.0.0.1:0"))
+	s, err := New(append([]Option{WithIOAddress("127.0.0.1:0")}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,11 +166,12 @@ func TestHandlerCallsClose(t *testing.T) {
 	}
 }
 
-// TestCloseWaitsForHandler (contract of Close): a Server.Close on another
-// goroutine waits for a request's handler in progress, and one from a
-// handler waits for the handler in progress on another session. Each
-// returns only once that handler returned; Serve returns ErrClosed and no
-// session goroutine is left.
+// TestCloseWaitsForHandler (C11, within the bound): a Server.Close on
+// another goroutine waits for a request's handler in progress, and one
+// from a handler waits for the handler in progress on another session,
+// while WithCloseTimeout is not over. Each returns only once that handler
+// returned; Serve returns ErrClosed, no session goroutine is left and
+// nothing is abandoned.
 func TestCloseWaitsForHandler(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -182,7 +183,7 @@ func TestCloseWaitsForHandler(t *testing.T) {
 		{"Close from a handler on another session", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s, served := serving(t)
+			s, served := serving(t, WithCloseTimeout(time.Minute))
 			b := testenv.NewBlocking()
 			o := NewObject(0x65, 1)
 			o.AddInstance(1)
@@ -219,6 +220,69 @@ func TestCloseWaitsForHandler(t *testing.T) {
 			if n := s.Sessions(); n != 0 {
 				t.Errorf("%d sessions after Close", n)
 			}
+			if n := s.Abandoned(); n != 0 {
+				t.Errorf("%d goroutines abandoned", n)
+			}
+		})
+	}
+}
+
+// TestCloseAbandonsHandler (C11, C7): past WithCloseTimeout, Close returns
+// while a request's handler blocks, unconnected or on a Class 3
+// connection: the handler's session goroutine is the only one left, it is
+// counted (Abandoned), Shutdown reports it, and once the handler returns
+// its reply is not sent and no goroutine is left.
+func TestCloseAbandonsHandler(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		connected bool
+		shutdown  bool // Shutdown with a context of the bound instead of Close
+	}{
+		{"unconnected request", false, false},
+		{"Class 3 request", true, false},
+		{"Shutdown", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const bound = 200 * time.Millisecond
+			s, served := serving(t, WithCloseTimeout(bound))
+			entered, release := make(chan struct{}), make(chan struct{})
+			returned := make(chan struct{})
+			o := NewObject(0x65, 1)
+			o.AddInstance(1)
+			o.HandleService(0x4B, func(context.Context, *Request) cip.Response {
+				close(entered)
+				<-release
+				defer close(returned)
+				return cip.Response{Data: []byte{1}}
+			})
+			s.RegisterObject(o)
+			p := dialPeer(t, s)
+			p.register()
+			sendRequest(t, p, cip.Request{Service: 0x4B, Path: cip.ObjectPath(0x65, 1)}, tc.connected)
+			<-entered
+			start := time.Now()
+			if tc.shutdown {
+				ctx, cancel := context.WithTimeout(context.Background(), bound)
+				err := s.Shutdown(ctx)
+				cancel()
+				if !errors.Is(err, ethernetip.ErrClosed) || !errors.Is(err, context.DeadlineExceeded) {
+					t.Errorf("Shutdown = %v, want ErrClosed and DeadlineExceeded", err)
+				}
+			} else if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if el := time.Since(start); el < bound || el > bound+testenv.LeakWait/2 {
+				t.Errorf("Close returned after %v, bound %v", el, bound)
+			}
+			expectServed(t, served)
+			if n := s.Abandoned(); n != 1 {
+				t.Errorf("Abandoned = %d, want 1", n)
+			}
+			testenv.Abandoned(t, "server.TestCloseAbandonsHandler")
+			close(release)
+			<-returned
+			p.expectClosed()
+			testenv.NoGoroutine(t, "server.(*session)")
 		})
 	}
 }
