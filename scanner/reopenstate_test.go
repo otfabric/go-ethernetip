@@ -94,14 +94,17 @@ func TestCloseWaitsForReopenOnState(t *testing.T) {
 	closed := make(chan error, 1)
 	go func() { closed <- io.Close(context.Background()) }()
 	select {
-	case <-closed:
+	case err := <-closed:
 		close(release)
-		t.Fatal("Close returned while OnState runs on the reopen goroutine")
+		t.Fatalf("Close returned (%v) while OnState runs on the reopen goroutine", err)
 	case <-time.After(100 * time.Millisecond):
 	}
 	close(release)
 	select {
-	case <-closed:
+	case err := <-closed:
+		if err != nil {
+			t.Fatalf("Close = %v", err)
+		}
 	case <-time.After(testenv.LeakWait):
 		t.Fatal("Close did not return")
 	}

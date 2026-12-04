@@ -87,9 +87,9 @@ func TestCloseWaitsForLossReport(t *testing.T) {
 	closed := make(chan error, 1)
 	go func() { closed <- c.Close() }()
 	select {
-	case <-closed:
+	case err := <-closed:
 		close(h.release)
-		t.Fatal("Close returned while the state handler reporting the lost session runs")
+		t.Fatalf("Close returned (%v) while the state handler reporting the lost session runs", err)
 	case <-time.After(100 * time.Millisecond):
 	}
 	close(h.release)
