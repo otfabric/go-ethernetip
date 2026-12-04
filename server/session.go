@@ -680,10 +680,12 @@ func listServices() []byte {
 // serveUDP serves the UDP explicit socket. It runs no application code:
 // its security events go to s.udpEvents, which never blocks, and each
 // Authorizer decision runs on a goroutine of its own (decideDiscovery), at
-// most maxUDPDecisions at a time; a request that finds them all in
-// progress is not answered, and is reported as LimitDiscoveryDecisions.
-// A slow decision or event consumer therefore delays no other peer's
-// discovery.
+// most maxUDPDecisions at a time and maxUDPDecisionsPerSender for one
+// sender; a request that finds them in progress is not answered, and is
+// reported as LimitDiscoveryDecisions or LimitDiscoveryDecisionsPerSender,
+// counted and logged off this goroutine (udpRefusals). A slow decision or
+// event consumer, or a sender whose decisions stall, therefore delays no
+// other sender's discovery.
 func (s *Server) serveUDP(c *net.UDPConn, w *workers.Worker) {
 	defer s.wg.Done(w)
 	buf := make([]byte, 1500)
@@ -695,45 +697,58 @@ func (s *Server) serveUDP(c *net.UDPConn, w *workers.Worker) {
 			}
 			continue
 		}
-		pkt, err := encap.Decode(buf[:n])
-		if err != nil || pkt.Options != 0 {
-			if err == nil {
-				err = errOptions
-			}
-			s.udpEvents.push(SecurityEvent{Kind: EventMalformed, Peer: Peer{Remote: net.UDPAddrFromAddrPort(from)}, Command: pkt.Command, Err: err})
-			continue
-		}
-		switch pkt.Command {
-		case encap.CommandListIdentity, encap.CommandListServices, encap.CommandListInterfaces:
-		default:
-			s.udpEvents.push(SecurityEvent{Kind: EventMalformed, Peer: Peer{Remote: net.UDPAddrFromAddrPort(from)}, Command: pkt.Command, Err: errCommand})
-			continue
-		}
-		if s.opts.authorizer == nil {
-			s.answerDiscovery(c, pkt.Header, from)
-			continue
-		}
-		if s.udpDecisions.Add(1) > maxUDPDecisions {
-			s.udpDecisions.Add(-1)
-			s.udpEvents.push(SecurityEvent{Kind: EventLimit, Peer: Peer{Remote: net.UDPAddrFromAddrPort(from)}, Command: pkt.Command, Limit: LimitDiscoveryDecisions, Err: ethernetip.ErrBusy})
-			continue
-		}
-		go s.decideDiscovery(c, pkt.Header, from)
+		s.serveDatagram(c, buf[:n], from)
 	}
 }
 
+// serveDatagram serves the datagram b that arrived from from on the UDP
+// explicit socket c; on the socket's goroutine.
+func (s *Server) serveDatagram(c *net.UDPConn, b []byte, from netip.AddrPort) {
+	pkt, err := encap.Decode(b)
+	if err != nil || pkt.Options != 0 {
+		if err == nil {
+			err = errOptions
+		}
+		s.udpEvents.push(SecurityEvent{Kind: EventMalformed, Peer: Peer{Remote: net.UDPAddrFromAddrPort(from)}, Command: pkt.Command, Err: err})
+		return
+	}
+	switch pkt.Command {
+	case encap.CommandListIdentity, encap.CommandListServices, encap.CommandListInterfaces:
+	default:
+		s.udpEvents.push(SecurityEvent{Kind: EventMalformed, Peer: Peer{Remote: net.UDPAddrFromAddrPort(from)}, Command: pkt.Command, Err: errCommand})
+		return
+	}
+	if s.opts.authorizer == nil {
+		s.answerDiscovery(c, pkt.Header, from)
+		return
+	}
+	sender := discoverySender(from.Addr())
+	if limit, ok := s.udpPlaces.admit(sender, &s.udpDecisions); !ok {
+		reason := refusedDecisions
+		if limit == LimitDiscoveryDecisionsPerSender {
+			reason = refusedSenderShare
+		}
+		s.udpRefused.add(reason, from)
+		s.udpEvents.push(SecurityEvent{Kind: EventLimit, Peer: Peer{Remote: net.UDPAddrFromAddrPort(from)}, Command: pkt.Command, Limit: limit, Err: ethernetip.ErrBusy})
+		return
+	}
+	go s.decideDiscovery(c, pkt.Header, from, sender)
+}
+
 // maxUDPDecisions bounds the Authorizer's decisions on UDP discovery
-// requests in progress; requests beyond it are not answered.
+// requests in progress, maxUDPDecisionsPerSender of them for one sender;
+// requests beyond them are not answered.
 const maxUDPDecisions = 32
 
 // decideDiscovery asks the Authorizer about a UDP discovery request and
 // answers it when allowed, on a goroutine of its own counted in
-// s.udpDecisions (not in s.wg: Close does not wait for a decision, and a
-// decision that returns after Close answers nothing).
-func (s *Server) decideDiscovery(c *net.UDPConn, h encap.Header, from netip.AddrPort) {
+// s.udpDecisions and in its sender's share (not in s.wg: Close does not
+// wait for a decision, and a decision that returns after Close answers
+// nothing).
+func (s *Server) decideDiscovery(c *net.UDPConn, h encap.Header, from netip.AddrPort, sender netip.Prefix) {
 	returned := false
 	defer func() {
-		s.udpDecisions.Add(-1)
+		s.udpPlaces.release(sender, &s.udpDecisions)
 		if !returned {
 			s.udpEvents.push(SecurityEvent{Kind: EventCallbackExited, Peer: Peer{Remote: net.UDPAddrFromAddrPort(from)}, Command: h.Command, Err: ethernetip.ErrCallbackExited})
 		}
@@ -772,6 +787,7 @@ func (s *Server) sendDiscovery(c *net.UDPConn, h encap.Header, out []byte, from 
 	// delay is bounded by dropping those beyond maxPendingDiscovery.
 	if s.pendingDiscovery.Add(1) > maxPendingDiscovery {
 		s.pendingDiscovery.Add(-1)
+		s.udpRefused.add(refusedPendingReplies, from)
 		s.udpEvents.push(SecurityEvent{Kind: EventLimit, Peer: Peer{Remote: net.UDPAddrFromAddrPort(from)}, Command: h.Command, Limit: LimitPendingDiscovery, Err: ethernetip.ErrBusy})
 		return
 	}

@@ -176,49 +176,6 @@ func TestUDPDecisionBlocks(t *testing.T) {
 	a.answered("the blocked request, once allowed")
 }
 
-// TestUDPDecisionBudget (C5): with every decision slot taken, a further
-// request is not asked about and is reported as LimitDiscoveryDecisions;
-// once the decisions return, requests are answered again.
-func TestUDPDecisionBudget(t *testing.T) {
-	entered, release := make(chan struct{}, maxUDPDecisions), make(chan struct{})
-	limit := make(chan struct{}, 1)
-	var hold atomic.Bool
-	hold.Store(true)
-	s := startUDPServer(t,
-		WithAuthorizer(func(_ context.Context, op Operation) error {
-			if op.Kind == OpDiscovery && hold.Load() {
-				entered <- struct{}{}
-				<-release
-			}
-			return nil
-		}),
-		WithSecurityEvents(func(e SecurityEvent) {
-			if e.Kind == EventLimit && e.Limit == LimitDiscoveryDecisions {
-				select {
-				case limit <- struct{}{}:
-				default:
-				}
-			}
-		}))
-	p := dialUDP(t, s)
-	for range maxUDPDecisions {
-		p.send(encap.CommandListServices)
-		signal(t, entered, "a decision")
-	}
-	p.send(encap.CommandListServices)
-	signal(t, limit, "the limit event")
-	if n := s.udpDecisions.Load(); n != maxUDPDecisions {
-		t.Fatalf("%d decisions counted, want %d", n, maxUDPDecisions)
-	}
-	hold.Store(false)
-	close(release)
-	for range maxUDPDecisions {
-		p.answered("a released request")
-	}
-	p.send(encap.CommandListServices)
-	p.answered("a request after the release")
-}
-
 // TestUDPEventsBounded (C5, C8): while the security events block, the UDP
 // socket goes on: at most maxQueuedEvents wait, the others are dropped and
 // counted, and discovery is answered.

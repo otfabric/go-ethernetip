@@ -81,10 +81,13 @@ type Server struct {
 	limitRemote    atomic.Pointer[net.Addr]
 	// udpDecisions counts the Authorizer's decisions on UDP discovery
 	// requests in progress, each on a goroutine of its own, at most
-	// maxUDPDecisions; udpEvents reports the security events of the UDP
-	// socket off its goroutine.
+	// maxUDPDecisions, and udpPlaces their senders' shares; udpEvents
+	// reports the security events of the UDP socket and udpRefused logs
+	// its refusals, both off its goroutine.
 	udpDecisions atomic.Int32
+	udpPlaces    udpDecisionPlaces
 	udpEvents    *eventLane
+	udpRefused   *udpRefusals
 	// delayed are the timers of the delayed UDP replies, by a sequence
 	// number; under mu. Close stops them.
 	delayed    map[uint64]delayedReply
@@ -117,6 +120,7 @@ func New(opts ...Option) (*Server, error) {
 	}
 	s.sm, _ = o.metrics.(ethernetip.ServerMetrics)
 	s.udpEvents = &eventLane{s: s, wake: make(chan struct{}, 1)}
+	s.udpRefused = newUDPRefusals(s)
 	s.identity = newIdentityObject(s)
 	s.assemblies = newAssemblyObject(s)
 	s.cm = newConnectionManager(s)
@@ -445,8 +449,10 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		s.wg.Done(own.w)
 	}
 	// No UDP datagram is read any more: the security events of the UDP
-	// socket stop, without waiting for one in progress.
+	// socket and the logs of its refusals stop, without waiting for one in
+	// progress.
 	s.udpEvents.close()
+	s.udpRefused.lane.Close()
 	if n := uint64(s.wg.Wait(ctx)) + epN; n > 0 {
 		s.log.Warn("shutdown abandoned application code", "goroutines", n)
 		return fmt.Errorf("%w: %w: %d goroutines abandoned in application code", ethernetip.ErrClosed, context.Cause(ctx), n)

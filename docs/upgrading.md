@@ -69,6 +69,17 @@ with the latest error.
 - `OnDecodeError` for a malformed reply to a request is still called on
   the request's goroutine, as before.
 
+### A UDP sender holds at most 4 discovery decisions
+
+With `server.WithAuthorizer`, v0.13.0 decided UDP discovery requests on
+goroutines of their own, at most 32 in progress. From v0.14.0 one sender
+(an IPv4 address, or the /64 of an IPv6 address) holds at most 4 of them:
+its further requests are not answered while 4 of its decisions run, and
+are reported as an `EventLimit` of `server.LimitDiscoveryDecisionsPerSender`.
+An Authorizer that returns promptly sees no difference. Refusals at every
+UDP discovery limit are counted (`Server.DiscoveryRefusals`) and logged at
+Warn level, coalesced, off the UDP socket.
+
 ## v0.13.0
 
 ### `logix.TagServer.CheckRead` runs without the database's lock

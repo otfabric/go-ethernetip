@@ -23,6 +23,13 @@ assessment in otfabric/engineering `audit/reviews/policy-1.8/go-ethernetip.md`.
   listener was called under the server's lock), and ENIP-13 (callback
   contracts and the C rows: TESTING.md now has a C table per type, with
   its n/a reasons and what no test covers yet).
+- Closed: GHSA-2f5f-phj9-7crf, completely. v0.13.0 moved the Authorizer's
+  decisions on UDP discovery requests off the UDP socket and bounded them
+  to 32 in progress; that bound was global, so one sender whose decisions
+  stalled could hold all 32 and leave every other peer's discovery
+  unanswered. One sender (an IPv4 address, or an IPv6 /64) now holds at
+  most 4 of them. UDP source addresses can be forged: the share binds
+  senders that do not forge theirs, and the 32 still bound the rest.
 - Mitigated, not closed: ENIP-6 (b). The client's session reader no longer
   calls `Metrics.OnDecodeError` or logs per dropped packet: drops are
   counted (`Client.Drops`) and reported off the reader, coalesced.
@@ -48,9 +55,11 @@ calls (`Connect`, its `Dialer`, Forward_Open).
 Exported identifiers are added and none is removed or changed. `Close` of
 the server, the I/O endpoint and connection, and the scanner is bounded
 (5 s by default); the client's state handler is told of `StateConnecting`
-after the attempt, not before it; and `OnDecodeError` for packets the
+after the attempt, not before it; `OnDecodeError` for packets the
 client's reader drops is called off the reader, coalesced (Breaking,
-docs/upgrading.md).
+docs/upgrading.md); and one UDP sender holds at most 4 of the server's 32
+Authorizer decisions on discovery requests in progress
+(docs/upgrading.md).
 
 ## Changes
 
@@ -113,6 +122,9 @@ docs/upgrading.md).
 - **client**: `DropStats` and `Client.Drops`: the packets the session's
   reader dropped, per reason, and the drops reported together with others
   (`ReportsCoalesced`).
+- **server**: `LimitDiscoveryDecisionsPerSender`, `DiscoveryRefusals` and
+  `Server.DiscoveryRefusals`: the UDP discovery requests not answered
+  because of a limit, per limit.
 
 ### Fixes
 
@@ -143,9 +155,25 @@ docs/upgrading.md).
   once `Server.Close` began closing the connections; one in progress is
   not waited for, as documented for `Close`, and is counted until it
   returns.
+- **server**: one sender holds at most 4 of the 32 Authorizer decisions on
+  UDP discovery requests in progress: its IPv4 address (an IPv4-mapped
+  IPv6 address counts as it) or the /64 of its IPv6 address. A request
+  beyond its share is not answered and is reported as an `EventLimit` of
+  `LimitDiscoveryDecisionsPerSender`. The refusals of every UDP discovery
+  limit are counted (`Server.DiscoveryRefusals`) and logged at Warn level,
+  coalesced, by a goroutine of the server, not by the UDP socket's. Before,
+  one sender could hold all 32 decisions, and the other senders were not
+  answered while its decisions ran. Closes GHSA-2f5f-phj9-7crf with the
+  v0.13.0 fix.
 
 ### Tests
 
+- **server**: `TestUDPSenderShare` (one sender with stalled decisions holds
+  4), `TestUDPSenderShareLeavesOthers` (another sender is answered),
+  `TestUDPDecisionBudget` (now eight senders fill the 32 places and a ninth
+  is refused), `TestUDPSenderShareIPv6Prefix` (an IPv6 /64 is one sender)
+  and `TestUDPRefusalsLoggedOffSocket` (C1: the refusals are logged off the
+  UDP socket). Each fails on 6960260.
 - **server, implicit, scanner**: `TestCloseAbandonsHandler`,
   `TestCloseAbandonsListenerAccept`, `TestCloseAbandonsTLSHandshake`,
   `TestCloseAbandonsCallback`, `TestCloseAbandonsReopen` and
@@ -193,6 +221,11 @@ docs/upgrading.md).
 - `ethernetip.Logger`, `server.UseListeners`, OBSERVABILITY.md and
   `implicit.Connection.Close`, `server.Server.Close`; TESTING.md (rows L7,
   L9 and L10, failure semantics).
+- **server**: `WithAuthorizer`, SECURITY.md, docs/LIMITATIONS.md and
+  OBSERVABILITY.md describe the sender's share of UDP discovery decisions,
+  that UDP source addresses can be forged (the share binds senders that do
+  not forge theirs, the global bound the rest), and the refusals' counts
+  and log entries; TESTING.md rows L12, C1 and C5.
 
 ---
 

@@ -279,9 +279,13 @@ var errDecisionFailed = fmt.Errorf("%w: the Authorizer did not return normally",
 // packets wait, its place among WithMaxSessions (and the TCP connections
 // they bound) stays taken, and the other connections go on. A discovery
 // request over UDP is asked on a goroutine of its own, at most 32 at a
-// time (LimitDiscoveryDecisions): other UDP requests go on, a request that
-// finds 32 decisions in progress is not answered, and Close does not wait
-// for a decision in progress. ctx is canceled when the server closes or
+// time (LimitDiscoveryDecisions) and at most 4 for one sender, its IPv4
+// address or the /64 of its IPv6 address
+// (LimitDiscoveryDecisionsPerSender): other UDP requests go on, a request
+// beyond either is not answered (Server.DiscoveryRefusals), and Close does
+// not wait for a decision in progress. UDP source addresses can be forged:
+// the sender's share binds senders that do not forge theirs, and the 32
+// still bound the others. ctx is canceled when the server closes or
 // the connection ends (Server.Disconnect); it has no deadline. A decision
 // that blocks grants nothing and holds what this paragraph names until it
 // returns.
@@ -596,6 +600,11 @@ const (
 	// LimitDiscoveryDecisions: the Authorizer's decisions on UDP discovery
 	// requests in progress (32); the request is not answered.
 	LimitDiscoveryDecisions
+	// LimitDiscoveryDecisionsPerSender: the Authorizer's decisions on UDP
+	// discovery requests in progress for the request's sender, its IPv4
+	// address or the /64 of its IPv6 address (4, an eighth of
+	// LimitDiscoveryDecisions); the request is not answered.
+	LimitDiscoveryDecisionsPerSender
 )
 
 // String returns the limit's name, for example "sessions".
@@ -617,6 +626,8 @@ func (l Limit) String() string {
 		return "embedded-services"
 	case LimitDiscoveryDecisions:
 		return "discovery-decisions"
+	case LimitDiscoveryDecisionsPerSender:
+		return "discovery-decisions-per-sender"
 	default:
 		return fmt.Sprintf("Limit(%d)", uint8(l))
 	}

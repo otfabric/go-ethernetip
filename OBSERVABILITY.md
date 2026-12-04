@@ -97,6 +97,14 @@ kind per fact, each at the stage its kind documents:
 | `EventCIPConnectionOpened` / `EventCIPConnectionClosed` | a CIP connection is registered (the reply is written next) / stopped (`Err` as `OnConnectionClosed`) |
 | `EventCallbackExited` | application code ended a server goroutine with `runtime.Goexit` |
 
+The UDP discovery requests the server does not answer because of a limit
+(`LimitDiscoveryDecisions`, `LimitDiscoveryDecisionsPerSender`,
+`LimitPendingDiscovery`) are also counted (`Server.DiscoveryRefusals`) and
+logged at Warn level ("UDP discovery requests not answered: ...", with
+`count` and the latest `sender`) by a goroutine of the server, one entry per
+limit for the refusals since its previous entry: the UDP socket neither
+waits for the logger nor chooses how often it runs.
+
 Every event carries `Peer` (`Conn`, the server's number of the TCP
 connection, `Remote`, `Session`, `TLS`) and, about a packet, `Packet`, its
 number on the connection: `Peer.Conn` and `Packet` join an event to the

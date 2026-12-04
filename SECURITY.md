@@ -202,9 +202,15 @@ status, or an encapsulation status). Every decision runs on the goroutine of
 the TCP connection the operation arrived on, as the request handlers do:
 while it runs, that connection's next packets wait and the others go on. A
 UDP discovery request is decided on a goroutine of its own, at most 32 at a
-time (`server.LimitDiscoveryDecisions`: a request beyond them is not
-answered); other UDP requests go on, and `Server.Close` does not wait for
-a decision in progress. Its context is canceled when the server
+time (`server.LimitDiscoveryDecisions`) and at most 4 for one sender, its
+IPv4 address or the /64 of its IPv6 address
+(`server.LimitDiscoveryDecisionsPerSender`): a request beyond either is not
+answered, and is counted (`Server.DiscoveryRefusals`) and logged off the UDP
+socket; other UDP requests go on, and `Server.Close` does not wait for a
+decision in progress. UDP source addresses can be forged: the sender's
+share keeps a sender whose decisions stall, and that does not forge its
+address, from taking the places of the others; a peer that forges many
+addresses can still take all 32, which is what the global bound caps. Its context is canceled when the server
 closes or the connection ends (`Server.Disconnect`); an allow returned after
 that refuses (`server.ErrDecisionEnded`), and so do a panic and
 `runtime.Goexit` (the packet in hand is then not answered). Not asked: NOP,

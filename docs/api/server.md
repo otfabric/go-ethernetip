@@ -221,6 +221,24 @@ type ConnectionRequest struct {
 
 ConnectionRequest is what the Connection Manager made of a Forward\_Open it is about to open, for an [Authorizer](#type-authorizer).
 
+### type DiscoveryRefusals
+
+```go
+type DiscoveryRefusals struct {
+	// Decisions counts the requests that found maxUDPDecisions (32)
+	// Authorizer decisions in progress (LimitDiscoveryDecisions).
+	Decisions uint64
+	// SenderShare counts the requests whose sender had its share of them
+	// in progress (LimitDiscoveryDecisionsPerSender).
+	SenderShare uint64
+	// PendingReplies counts the ListIdentity requests that found 256
+	// delayed replies waiting (LimitPendingDiscovery).
+	PendingReplies uint64
+}
+```
+
+DiscoveryRefusals counts the UDP discovery requests the server did not answer because of a limit, over its life. Each is also reported to WithSecurityEvents (EventLimit), and logged: a goroutine of the server logs one entry per limit with the refusals since its previous entry, so that a flood of requests neither delays the UDP socket nor chooses how often the application's logger runs.
+
 ### type Instance
 
 ```go
@@ -293,6 +311,11 @@ const (
 	// LimitDiscoveryDecisions: the Authorizer's decisions on UDP discovery
 	// requests in progress (32); the request is not answered.
 	LimitDiscoveryDecisions
+	// LimitDiscoveryDecisionsPerSender: the Authorizer's decisions on UDP
+	// discovery requests in progress for the request's sender, its IPv4
+	// address or the /64 of its IPv6 address (4, an eighth of
+	// LimitDiscoveryDecisions); the request is not answered.
+	LimitDiscoveryDecisionsPerSender
 )
 ```
 
@@ -435,7 +458,7 @@ func WithAuthorizer(f Authorizer) Option
 
 WithAuthorizer makes the server ask f before it carries out each operation of [OperationKind](#type-operationkind): a TCP connection, a session, a discovery request, every explicit CIP request whatever carries it, every Forward\_Open and Forward\_Close. It is a supplemental decision point: it is asked after the checks of the encapsulation protocol and of the CIP Connection Manager and the server's limits that come before it, which still apply after an allow; it can only refuse what they allow. A nil f leaves the server without one.
 
-f is called on the goroutine of the TCP connection the operation arrived on, as the request handlers are: while it runs, that connection's next packets wait, its place among WithMaxSessions (and the TCP connections they bound) stays taken, and the other connections go on. A discovery request over UDP is asked on a goroutine of its own, at most 32 at a time (LimitDiscoveryDecisions): other UDP requests go on, a request that finds 32 decisions in progress is not answered, and Close does not wait for a decision in progress. ctx is canceled when the server closes or the connection ends (Server.Disconnect); it has no deadline. A decision that blocks grants nothing and holds what this paragraph names until it returns.
+f is called on the goroutine of the TCP connection the operation arrived on, as the request handlers are: while it runs, that connection's next packets wait, its place among WithMaxSessions (and the TCP connections they bound) stays taken, and the other connections go on. A discovery request over UDP is asked on a goroutine of its own, at most 32 at a time (LimitDiscoveryDecisions) and at most 4 for one sender, its IPv4 address or the /64 of its IPv6 address (LimitDiscoveryDecisionsPerSender): other UDP requests go on, a request beyond either is not answered (Server.DiscoveryRefusals), and Close does not wait for a decision in progress. UDP source addresses can be forged: the sender's share binds senders that do not forge theirs, and the 32 still bound the others. ctx is canceled when the server closes or the connection ends (Server.Disconnect); it has no deadline. A decision that blocks grants nothing and holds what this paragraph names until it returns.
 
 What does not let the operation start: an error; a panic (logged as application code that did not return normally); a call of runtime.Goexit, which ends the handling of the packet in hand (it is not answered, and the connection goes on, served by a new goroutine); and a nil error returned after Close was called or the connection ended (ErrDecisionEnded). f must not call Server.Close itself (go srv.Close() is fine): Close waits for the connection's goroutine.
 
@@ -904,8 +927,9 @@ type Server struct {
 
 	// udpDecisions counts the Authorizer's decisions on UDP discovery
 	// requests in progress, each on a goroutine of its own, at most
-	// maxUDPDecisions; udpEvents reports the security events of the UDP
-	// socket off its goroutine.
+	// maxUDPDecisions, and udpPlaces their senders' shares; udpEvents
+	// reports the security events of the UDP socket and udpRefused logs
+	// its refusals, both off its goroutine.
 
 	// delayed are the timers of the delayed UDP replies, by a sequence
 	// number; under mu. Close stops them.
@@ -996,6 +1020,14 @@ func (s *Server) Disconnect(conn uint64) bool
 ```
 
 Disconnect ends the TCP connection numbered conn (Peer.Conn): its session is unregistered, its Class 3 connections close, the TCP connection closes. It ends what the Authorizer granted with OpConnection and OpRegisterSession. A request being handled on it is not answered; its handler's context is canceled. It reports whether the connection was open.
+
+#### func (Server) DiscoveryRefusals
+
+```go
+func (s *Server) DiscoveryRefusals() DiscoveryRefusals
+```
+
+DiscoveryRefusals returns the counts of the UDP discovery requests the server did not answer because of a limit.
 
 #### func (Server) DroppedEvents
 
