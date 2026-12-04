@@ -342,10 +342,11 @@ type Metrics interface {
 	OnPacketSent(remote net.Addr, cmd encap.Command, size int)
 
 	// OnPacketReceived is called for every encapsulation packet read. On
-	// a client it is called on the session's reader, which serves every
-	// reply of the session and every Class 3 connection: one that blocks
-	// delays them all, and their timeouts. Count, or hand the value on
-	// without waiting (see [Metrics]):
+	// a client it is not called on the session's reader: the reader puts
+	// the packet in a ring of 1024, and a goroutine of the client's calls
+	// the hook for each, in order; packets that find the ring full are not
+	// reported and are counted (client.DropStats.ReportsDropped). Count,
+	// or hand the value on without waiting (see [Metrics]):
 	//
 	//	func (m *myMetrics) OnPacketReceived(_ net.Addr, _ encap.Command, size int) {
 	//		m.received.Add(uint64(size)) // an atomic.Uint64

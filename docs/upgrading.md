@@ -4,6 +4,51 @@ What to check in an application when it moves to a release with changes
 under "### Breaking" in RELEASE.md. Releases that are not listed need no
 change.
 
+## v0.15.0
+
+### `implicit`: `SetProduced` replaces the Produce field of `Config`; `OnData` reports what it missed
+
+Before v0.15.0 an `implicit.Connection` called the Produce function of its `Config` at every
+production, and `Config.OnData` for every datagram with new data, both on
+the goroutines every connection of the endpoint, or every listener of a
+production, shares. From v0.15.0 no application code runs there.
+
+- Give the data to send with `Connection.SetProduced(data, run)` whenever
+  it changes, and at least once per `ProduceRPI` if the consumer must see
+  it as fresh; each production sends the latest. `Stats.Repeated` counts
+  the productions without new data since the previous one; signal stale
+  data with `run` false (idle).
+- `OnData` takes a third parameter, `missed`: the datagrams whose data a
+  newer one replaced before delivery since the previous call
+  (`Stats.Overwritten` counts them all). It runs on a goroutine of the
+  connection's; an `OnData` that keeps state shared with other goroutines
+  guards it.
+- `Connection.Close` and `Endpoint.Close` no longer wait for an `OnData`
+  call in progress; nothing is delivered after it.
+- Applications of `server` and `scanner` need no change: `Assembly.OnWrite`
+  and `IOConfig.OnInput` already worked this way.
+
+### `client.Close` is bounded; `Shutdown(ctx)`
+
+Before v0.15.0 `Client.Close` waited without a bound for the session's
+reader, which ran `Metrics.OnPacketReceived`, and, when the session was
+lost, the log entry, the state handler and `Metrics.OnDisconnect`. From
+v0.15.0 the reader runs no application code, and `Close` is
+`Shutdown` bounded by `WithCloseTimeout` (5 s by default).
+
+- `OnPacketReceived` is called on a goroutine of the client's, once per
+  packet, in order, after the packet was handled: a test that checks it
+  right after a request waits for it, or closes the client first (`Close`
+  waits for the reports within its bound). Packets beyond 1024 waiting are
+  counted (`DropStats.ReportsDropped`), not reported.
+- The state handler and `OnDisconnect` for a lost session, and
+  `StateDisconnected` at `Close`, run on goroutines of the client's that
+  `Close` waits for. Past the bound they are counted (`Abandoned`), and
+  nothing more is reported.
+- An application that wants another bound calls `Shutdown(ctx)`; it
+  returns an error that matches `ethernetip.ErrClosed` and the context's
+  error when it abandoned application code.
+
 ## v0.14.0
 
 ### `Close` is bounded; `Shutdown(ctx)`

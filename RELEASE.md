@@ -1,5 +1,150 @@
 # go-ethernetip Releases
 
+## v0.15.0
+
+**Date:** 2026-12-04
+**Previous release:** v0.14.0
+
+## Summary
+
+A minor release on v0.14.0 that moves the remaining application code off
+the library's shared goroutines (engineering policy CONC-R01 and
+CONC-R02): the reports of connections that end on a timer or watchdog of
+the server, `IOMetrics`, the client's session reader, the implicit
+connections' `OnData` and production, the scanner's reopening goroutine,
+and the logging of socket errors on the cyclic goroutines. It closes two
+advisories, both incomplete fixes of earlier ones, and adds
+`Client.Shutdown(ctx)` with a bounded `Client.Close`.
+
+Breaking for applications that use `implicit` directly (`Config.Produce`
+is replaced by `Connection.SetProduced`; `Config.OnData` takes the number
+of datagrams it missed) and, in behaviour, for clients whose `Close` waited
+for their application code without a bound (docs/upgrading.md).
+
+Consumers in the organisation: ethernetipctl (pins v0.12.0) uses
+`implicit.Config.OnData` only in a test helper (`cmd/io_test.go`), which
+takes the third parameter when it moves to v0.15.0; its other uses of the
+client and the scanner need no change. ethernetip-interop
+(`own/go-ethernetip`, pins v0.12.0) closes its client with `Close`, which
+is now bounded, and needs no change.
+
+## Changes
+
+### Security
+
+- **server**: GHSA-xg99-j827-c3p9, completing GHSA-7hv6-7q96-x928. The
+  report of a connection that ends on a goroutine of the server (a Class 3
+  connection's inactivity timer, an I/O connection's watchdog, the
+  listen-only connections a multicast production's owner ends) — the log
+  entry, `SecurityEvents` and `ServerMetrics.OnConnectionClosed` — is made
+  on a report goroutine of the server: at most one goroutine runs this
+  application code, whatever the number of connections that end, 64
+  reports wait, and those beyond are counted (`Server.DroppedReports`).
+  Before, each such goroutine ran its report itself.
+- **implicit, server, scanner**: GHSA-g976-hchc-fq4v, completing
+  GHSA-xqrx-qj65-2v79. `IOMetrics.OnIOSent` and `OnIOReceived` are called
+  on a goroutine of the endpoint's, one call per datagram, in order, never
+  on the receiving goroutine every connection of an endpoint shares or on
+  a connection's production goroutine (shared by every listener of a
+  multicast production); at most 1024 datagrams wait, and those beyond are
+  counted (`implicit.EndpointStats.IOReportsDropped`).
+
+### Breaking
+
+- **implicit**: `Config.Produce` is removed. A connection sends the data
+  last given to `Connection.SetProduced` (`ProduceSize` octets, with run
+  or idle), `ProduceSize` zero octets with run before the first; no
+  application code runs at production. `Stats.Repeated` counts the
+  productions without new data since the previous one.
+- **implicit**: `Config.OnData` is `func(data []byte, run bool, missed
+  uint64)` and is called from a mailbox of the connection's on a
+  goroutine of its own, never on the receiving goroutine: data that a
+  newer datagram replaced before delivery is not delivered, `missed`
+  reports how many since the previous call, and `Stats.Overwritten` counts
+  them all. `Connection.Close` and `Endpoint.Close` no longer wait for an
+  `OnData` call in progress; nothing is delivered after it.
+- **client**: `Close` is `Shutdown` bounded by `WithCloseTimeout` (5 s by
+  default). The session's reader runs no application code: the packets it
+  reads are reported to `Metrics.OnPacketReceived` by a goroutine of the
+  client's, from a ring of 1024 (those beyond are counted,
+  `DropStats.ReportsDropped`), and the end of a session (the "session
+  lost" log entry, the state handler, `Metrics.OnDisconnect`) and
+  `Close`'s own reports (`StateDisconnected`, a refused UnRegisterSession)
+  run on goroutines of the client's that `Close` waits for within its
+  bound and, past it, counts (`Abandoned`). Before, `Close` waited for the
+  session's reader, and the application code it ran, without a bound.
+
+### Additions
+
+- **client**: `Client.Shutdown(ctx)`, `Client.Abandoned`,
+  `WithCloseTimeout`, `DefaultCloseTimeout` and `DropStats.ReportsDropped`.
+- **server**: `Server.DroppedReports`.
+- **implicit**: `Connection.SetProduced`, `Stats.Overwritten`,
+  `Stats.Repeated`, and `EndpointStats.IOReportsDropped`,
+  `ReceiveErrors` and `SendErrors`.
+
+### Fixes
+
+- **server**: `Shutdown` makes the reports of the connections it ends, and
+  of those that timed out before, on its report goroutine until its
+  context ends, never on its caller; those still waiting then are counted
+  (`DroppedReports`), and one in progress is counted until it returns.
+  Before, `Shutdown` ran them on its caller without a bound.
+- **scanner**: `OnState` and the log entry of a failed reopen attempt, on
+  the reopening goroutine of a connection, are counted as application
+  code: `Close` and `Shutdown` wait for them within their bound and past
+  it count them (`Abandoned`) and report nothing after them; `Close`
+  called from that `OnState` does not wait for itself. Before, they ran
+  outside the count, and could run after `Shutdown` returned.
+- **implicit**: socket errors of the cyclic goroutines (a read that fails,
+  a datagram not sent) are counted (`EndpointStats.ReceiveErrors`,
+  `SendErrors`) and logged at Debug level by a goroutine of the
+  endpoint's, one entry per kind for those since the previous entry
+  ("I/O receive errors", "I/O datagrams not sent"); the receiving
+  goroutine pauses a millisecond only after 64 failed reads in a row.
+  Before, each error was logged on the receiving or production goroutine,
+  and each failed read paused the receiving goroutine.
+- **all packages**: application code that panics is logged with its panic
+  value rendered by type, without calling a `String` or `Error` method of
+  the application's; strings, numbers, and errors of the runtime, of
+  `errors.New` and of `fmt.Errorf` keep their text.
+
+### Tests
+
+- **server**: `TestClass3TimeoutReportsBounded`,
+  `TestIOTimeoutReportsBounded`, `TestOrphanReportsBounded` (C1),
+  `TestTimeoutReportsOverflow` (C5), `TestBlockedOnIOSentKeepsProduction`
+  (C1) and `TestShutdownBoundedByCloseReports` (C11).
+- **implicit**: `TestIOReceivedHookBlocks`, `TestIOSentHookBlocks` (C1),
+  `TestIOReportsBounded` (C5), `TestIOReportAllocations` (C12),
+  `TestIOHookCallsClose` (C4), `TestCloseAbandonsIOHook` (C11);
+  `TestBlockedOnDataKeepsConnections` (C1, C5), `TestSetProduced`,
+  `TestSendFailureLoggerBlocks`, `TestReceiveErrorsLoggedOffReceiver`
+  (C1, C5), `TestFaultReportAllocations` (C12), `TestCloseFromOnData`
+  (C4), `TestCloseDoesNotWaitForOnData` (C11); the tests of `Produce` as
+  application code are removed with it.
+- **scanner**: `TestBlockedIOMetricsTimesOutNothing` (C1),
+  `TestShutdownAbandonsReopenOnState`, `TestCloseWaitsForReopenOnState`
+  (C11) and `TestReopenOnStateCallsClose` (C4).
+- **client**: `TestBlockedPacketHookKeepsReplies` (C1, C11),
+  `TestCloseWaitsForLossReport`, `TestShutdownAbandonsLossReport` (C11),
+  `TestLossHandlerCallsClose` (C4), `TestPacketReportsBounded` (C5) and
+  `TestPacketReportAllocations` (C12).
+- **internal/callback**: `TestValue`.
+
+### Documentation
+
+- `Metrics.OnPacketReceived`, `ethernetip.IOMetrics`,
+  `ServerMetrics.OnConnectionClosed`, `server.WithSecurityEvents`,
+  `client.WithStateHandler`, `implicit.Config`, `scanner.IOConfig.OnState`
+  and the `Close` and `Shutdown` methods describe where their application
+  code runs.
+- ARCHITECTURE.md, API.md, OBSERVABILITY.md, docs/IMPLICIT.md,
+  docs/LIMITATIONS.md and docs/upgrading.md; TESTING.md rows L10, L15 and
+  C1 to C12 of every type.
+
+---
+
 ## v0.14.0
 
 **Date:** 2026-12-04

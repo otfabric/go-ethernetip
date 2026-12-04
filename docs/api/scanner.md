@@ -38,7 +38,9 @@ type IO struct {
 	// it hands over, owned by the lane's goroutine.
 
 	// wg counts the reopen goroutine and the application code it runs
-	// (internal/workers).
+	// (internal/workers); reopenID is the identifier (internal/goid) of the
+	// reopen goroutine and reopenW its worker, so that Close called from
+	// its OnState does not wait for itself.
 
 }
 ```
@@ -51,7 +53,7 @@ IO is an open I/O connection. It is safe for concurrent use.
 func (io *IO) Close(ctx context.Context) error
 ```
 
-Close stops the exchange and closes the connection with Forward\_Close (bounded by ctx). It waits for a reopen attempt in progress within ctx and the scanner's WithCloseTimeout, whichever ends first: past that it abandons the client's code the attempt runs (see Scanner.Shutdown). Close is idempotent: of concurrent calls, one closes the connection and the others return nil.
+Close stops the exchange and closes the connection with Forward\_Close (bounded by ctx). It waits for a reopen attempt in progress within ctx and the scanner's WithCloseTimeout, whichever ends first: past that it abandons the application code the attempt runs (OnState, the logger, the client's code; see Scanner.Shutdown). Close is idempotent: of concurrent calls, one closes the connection and the others return nil.
 
 #### func (IO) Done
 
@@ -226,8 +228,11 @@ type IOConfig struct {
 	// Scanner, Close included: a Close called from OnState does not wait
 	// for the goroutine it is called on, and reports StateDisconnected
 	// before it returns, in a nested OnState call. Calls on different
-	// goroutines are not ordered with each other: a Close on another
-	// goroutine does not wait for an OnState call in progress. Once the
+	// goroutines are not ordered with each other. A Close on another
+	// goroutine waits for an OnState call in progress on the connection's
+	// own goroutines within its bound (WithCloseTimeout), and past it
+	// counts it (Scanner.Abandoned); it does not wait for one on an
+	// application goroutine (Open's or Close's caller). Once the
 	// connection is closed, its own goroutines report nothing more. When
 	// OnState does not return normally, the failure is logged with its
 	// stack and the state change stands.
@@ -360,4 +365,4 @@ Open opens an I/O connection with Forward\_Open and starts exchanging data: the 
 func (s *Scanner) Shutdown(ctx context.Context) error
 ```
 
-Shutdown closes every connection of the scanner (with Forward\_Close) and its own endpoint, within ctx. It waits for a reopen attempt in progress (Reconnect), and for the goroutines of its own endpoint, until ctx ends. Past the bound it still waits for the library's own work, but no longer for a goroutine inside application code (the client's Dialer and TLS callbacks, metrics, OnData and Produce of the endpoint's other users): it is counted (Abandoned), what it returns is not used (a connection an abandoned reopen attempt opens is closed again), and Shutdown returns an error that matches ethernetip.ErrClosed and ctx's error. An OnInput or OnState call in progress is not waited for, as for Close. Shutdown and Close are idempotent.
+Shutdown closes every connection of the scanner (with Forward\_Close) and its own endpoint, within ctx. It waits for a reopen attempt in progress (Reconnect), and for the goroutines of its own endpoint, until ctx ends. Past the bound it still waits for the library's own work, but no longer for a goroutine inside application code (OnState and the logger on a connection's own goroutines, the client's Dialer and TLS callbacks, metrics, the application code of the endpoint's other users): it is counted (Abandoned), what it returns is not used (a connection an abandoned reopen attempt opens is closed again), and Shutdown returns an error that matches ethernetip.ErrClosed and ctx's error. An OnInput call in progress is not waited for, as for Close. Shutdown and Close are idempotent.
