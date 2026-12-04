@@ -90,8 +90,14 @@ type Client struct {
 
 	// turn admits WithMaxPending unconnected requests at a time.
 
-	// connMu serialises Connect, so that two requests reconnecting at once
-	// dial once.
+	// attempt is the connection attempt in progress, if any: Connect is
+	// single-flight, and its other callers wait for it within their own
+	// context.
+
+	// queued holds the state changes to report to the state handler, in
+	// the order they happened; announcing is set while a goroutine reports
+	// them (report). Another goroutine's state change is queued, never
+	// reported concurrently or out of order.
 
 }
 ```
@@ -139,6 +145,8 @@ func (c *Client) Connect(ctx context.Context) error
 ```
 
 Connect dials the target and registers a session. It does nothing when the client is connected. It fails with an error that matches ErrConnectFailed and wraps the cause.
+
+Connect is single-flight: while one attempt is in progress, other calls wait for it, each within its own context bounded by WithTimeout, and return its result. No lock is held while the attempt calls the application's code (the Dialer, TLS callbacks, metrics, security events, the logger), and the state handler is called after the attempt ended, on the goroutine that made it: StateConnecting, then StateConnected or StateDisconnected. The session's reader runs before StateConnected is reported, so the state handler may send requests; a session lost at once is reported after StateConnected.
 
 #### func (Client) Do
 
@@ -619,7 +627,7 @@ WithSecurityEvents makes the client report its security events ([SecurityEventKi
 func WithStateHandler(f func(ethernetip.State, error)) Option
 ```
 
-WithStateHandler sets a function called when the session's state changes, with the error that caused a disconnection. It is called from the client's goroutines and must not block or call the client. When it does not return normally, the failure is logged with its stack and the state change stands.
+WithStateHandler sets a function called when the session's state changes, with the error that caused a disconnection. It is called from the client's goroutines, one state change at a time and in the order the changes happened, with no lock of the client held; it must not block. It may call the client: Connect returns at once when connected, and a request sent from it at StateConnected is answered, as the session's reader already runs. When it does not return normally, the failure is logged with its stack and the state change stands.
 
 #### func WithTLS
 

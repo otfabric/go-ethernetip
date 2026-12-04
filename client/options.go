@@ -210,9 +210,12 @@ func WithOriginator(vendorID uint16, serial uint32) Option {
 
 // WithStateHandler sets a function called when the session's state
 // changes, with the error that caused a disconnection. It is called from
-// the client's goroutines and must not block or call the client. When it
-// does not return normally, the failure is logged with its stack and the
-// state change stands.
+// the client's goroutines, one state change at a time and in the order the
+// changes happened, with no lock of the client held; it must not block.
+// It may call the client: Connect returns at once when connected, and a
+// request sent from it at StateConnected is answered, as the session's
+// reader already runs. When it does not return normally, the failure is
+// logged with its stack and the state change stands.
 func WithStateHandler(f func(ethernetip.State, error)) Option {
 	return func(o *options) error { o.stateChange = f; return nil }
 }

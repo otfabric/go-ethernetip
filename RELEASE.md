@@ -1,5 +1,61 @@
 # go-ethernetip Releases
 
+## v0.14.0
+
+**Date:** 2026-12-04
+**Previous release:** v0.13.1
+
+## Summary
+
+A minor release on v0.13.1 with further fixes of engineering policy 1.8
+(CONC-R01 and CONC-R02), from the gap assessment in otfabric/engineering
+`audit/reviews/policy-1.8/go-ethernetip.md`.
+
+- Closed: ENIP-9 (`Client.Connect` held a lock across the `Dialer`, TLS
+  callbacks, metrics, security events, the state handler and the logger).
+- Open: ENIP-3, the rest of ENIP-6 and ENIP-13. The repository stays on
+  policy 1.7: this release claims no policy 1.8 compliance.
+
+No exported identifier is added, removed or changed. The client's state
+handler is told of `StateConnecting` after the attempt, not before it
+(Breaking, docs/upgrading.md).
+
+## Changes
+
+### Breaking
+
+- **client**: `Connect` is single-flight. While one attempt is in
+  progress, other calls of `Connect`, and requests reconnecting with
+  `WithAutoReconnect`, wait for it within their own context (bounded by
+  `WithTimeout`) and return its result; before, they waited on a lock
+  that ignored their context, as long as a `Dialer` or TLS callback took.
+  No lock is held while the attempt calls application code. The state
+  handler is called once the attempt ended, on the goroutine that made
+  it, with `StateConnecting` and then `StateConnected` or
+  `StateDisconnected`: before, `StateConnecting` was reported before the
+  dial. The session's reader runs before `StateConnected` is reported,
+  so a request sent from the state handler is answered; before, it waited
+  its full timeout. State changes are reported one at a time, in the order
+  they happened: a session lost at once is reported after
+  `StateConnected`, and a `Close` during an attempt is reported by the
+  attempt after `StateConnecting`. The state handler may call the client,
+  `Connect` included. Closes ENIP-9.
+
+### Tests
+
+- **client**: `TestConnectWaitersBounded` (C1, C3: a `Dialer` that ignores
+  its context holds only its own attempt), `TestConnectWaiterGetsFailure`,
+  `TestStateHandlerCallsConnect` (C2), `TestStateHandlerRequestAtConnected`
+  (C3), `TestStateOrderAtImmediateLoss` (C8) and `TestCloseDuringConnect`.
+
+### Documentation
+
+- **client**: `Connect` and `WithStateHandler` describe the single-flight
+  attempt, when the state handler is called, and that it may call the
+  client; TESTING.md rows L5, L9 and L11.
+
+---
+
 ## v0.13.1
 
 **Date:** 2026-12-04

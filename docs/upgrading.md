@@ -4,6 +4,30 @@ What to check in an application when it moves to a release with changes
 under "### Breaking" in RELEASE.md. Releases that are not listed need no
 change.
 
+## v0.14.0
+
+### The client's state handler hears of `StateConnecting` after the attempt
+
+Before v0.14.0 `Client.Connect` reported `StateConnecting` to the
+`WithStateHandler` function before it dialed, holding a lock of the client
+for the whole attempt, and the handler had to not call the client. From
+v0.14.0 the handler is called once the attempt ended, on the goroutine
+that made it: `StateConnecting`, then `StateConnected` or
+`StateDisconnected`, one state change at a time and in the order they
+happened, with no lock held.
+
+- A handler that starts a timer or shows progress at `StateConnecting`
+  now sees it just before the outcome. An application that needs to know
+  that an attempt is in progress reads `Client.State`, which says
+  `StateConnecting` during the dial, as before.
+- The handler may call the client: `Connect` returns at once when
+  connected, and a request sent from it at `StateConnected` is answered.
+- Concurrent calls of `Connect`, and requests reconnecting with
+  `WithAutoReconnect`, wait for the attempt in progress within their own
+  context and return its result, instead of dialing again after it.
+- When `Close` runs during an attempt, the attempt reports
+  `StateConnecting` and then `StateDisconnected` when it ends.
+
 ## v0.13.0
 
 ### `logix.TagServer.CheckRead` runs without the database's lock
