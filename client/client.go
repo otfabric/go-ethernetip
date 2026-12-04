@@ -203,16 +203,6 @@ func (c *Client) TLS() *tls.ConnectionState {
 	return &st
 }
 
-func (c *Client) setState(s ethernetip.State, err error) {
-	c.mu.Lock()
-	announce := c.state != s && c.queueLocked(stateReport{s, err})
-	c.state = s
-	c.mu.Unlock()
-	if announce {
-		c.announce(nil)
-	}
-}
-
 // queueLocked queues state changes for the state handler; c.mu is held,
 // by the code that makes these changes: the reports are queued in the
 // order of the changes. It reports whether the caller is to report the

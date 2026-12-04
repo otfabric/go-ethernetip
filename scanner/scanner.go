@@ -522,15 +522,7 @@ func (io *IO) setState(st ethernetip.State, err error) {
 	}
 }
 
-// setStateOpen is setState for the connection's own goroutines: once the
-// connection is closed it changes and reports nothing, and returns false.
-func (io *IO) setStateOpen(st ethernetip.State, err error) bool {
-	open, report := io.changeOpen(st, err)
-	report()
-	return open
-}
-
-// changeOpen is setStateOpen in two steps: it changes the state, and
+// changeOpen changes the state on the connection's own goroutines, and
 // returns whether the connection is open and the function that reports the
 // change.
 func (io *IO) changeOpen(st ethernetip.State, err error) (bool, func()) {
