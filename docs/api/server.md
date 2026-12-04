@@ -600,7 +600,7 @@ WithRunIdleHeader sets the real-time formats of I/O connections: whether consume
 func WithSecurityEvents(f func(SecurityEvent)) Option
 ```
 
-WithSecurityEvents makes the server report the security events of [SecurityEventKind](#type-securityeventkind) to f. f is called synchronously on the goroutine that detected the event: the TCP connection's for most (while it runs, that connection waits), a goroutine of its own for the events of the UDP socket (malformed datagrams, discovery limits; at most 64 wait, and those beyond are dropped and counted, Server.DroppedEvents; Close does not wait for a call in progress), the decision's goroutine for the EventDecision of a UDP discovery request, the goroutine of a connection refused at LimitTCPConnections, after that connection closed and without Close waiting for it (one report at a time, see SecurityEvent.Count), a timer's or an I/O connection's for a timeout, and the caller's for Close, Disconnect and CloseConnection. It must return at once; an application that forwards the events owns the queue, its bound and the count of what it drops. A panic in f is logged and changes nothing the server does; a call of runtime.Goexit ends the handling of the packet in hand, as in any callback. The event is a copy.
+WithSecurityEvents makes the server report the security events of [SecurityEventKind](#type-securityeventkind) to f. f is called synchronously on the goroutine that detected the event: the TCP connection's for most (while it runs, that connection waits), a goroutine of its own for the events of the UDP socket (malformed datagrams, discovery limits; at most 64 wait, and those beyond are dropped and counted, Server.DroppedEvents; Close does not wait for a call in progress), the decision's goroutine for the EventDecision of a UDP discovery request, the goroutine of a connection refused at LimitTCPConnections, after that connection closed and without Close waiting for it (one report at a time, see SecurityEvent.Count), the server's report lane for the EventCIPConnectionClosed of a connection that timed out (one call at a time, never on the timer or the I/O connection that detected the timeout; at most 64 wait, and those beyond are dropped and counted, Server.DroppedReports), and the caller's for Close, Disconnect and CloseConnection. It must return at once; an application that forwards the events owns the queue, its bound and the count of what it drops. A panic in f is logged and changes nothing the server does; a call of runtime.Goexit ends the handling of the packet in hand, as in any callback. The event is a copy.
 
 #### func WithSlot
 
@@ -931,6 +931,9 @@ type Server struct {
 	// reports the security events of the UDP socket and udpRefused logs
 	// its refusals, both off its goroutine.
 
+	// reports reports the connections that end by timeout, off the
+	// goroutines that detect it (reportLane).
+
 	// delayed are the timers of the delayed UDP replies, by a sequence
 	// number; under mu. Close stops them.
 
@@ -1037,6 +1040,14 @@ func (s *Server) DroppedEvents() uint64
 
 DroppedEvents returns the number of security events of the UDP socket (malformed datagrams, discovery limits, discovery decisions that did not return normally) that were not reported, because WithSecurityEvents had not yet taken the 64 before them.
 
+#### func (Server) DroppedReports
+
+```go
+func (s *Server) DroppedReports() uint64
+```
+
+DroppedReports returns the number of ended connections whose report (the log entry, the security event EventCIPConnectionClosed and ServerMetrics.OnConnectionClosed) was not made: because 64 reports waited for the ones before them, or because the server closed first. Only the reports of connections that end on a goroutine of the server's (by timeout) wait in that queue; see WithSecurityEvents.
+
 #### func (Server) HandleSymbols
 
 ```go
@@ -1133,7 +1144,7 @@ func (s *Server) Shutdown(ctx context.Context) error
 
 Shutdown stops the server: listeners close, sessions end, every connection is closed. It waits for the server's goroutines to end, the request handlers in progress included, until ctx ends. Past that bound it still waits for the library's own work, which ends once the sockets are closed, but no longer for the goroutines inside application code (a request handler, Object.ServeCIP, the Authorizer, a TLS handshake and its callbacks, an application listener's Accept, a security event, a metrics hook): they are counted (Abandoned), what they return is not used (no reply is sent, a decision refuses, a handshake fails), and no application code starts on the server's goroutines once Shutdown returned. It then returns an error that matches ethernetip.ErrClosed and ctx's error, with the number abandoned, and logs it.
 
-Shutdown called on a session goroutine, from a handler, does not wait for that goroutine, which ends when the handler returns. Nor does it wait for the Authorizer's decisions on UDP discovery requests, for the security events of the UDP socket, for the report of a Class 3 connection's timeout (security events, ServerMetrics, logging) or for a report of LimitTCPConnections in progress: they are counted until they return, what they decide is not answered, and no such report starts once Shutdown returned. Shutdown and Close are idempotent: a second call returns nil at once.
+Shutdown called on a session goroutine, from a handler, does not wait for that goroutine, which ends when the handler returns. Nor does it wait for the Authorizer's decisions on UDP discovery requests, for the security events of the UDP socket or for a report of LimitTCPConnections in progress: they are counted until they return, what they decide is not answered, and no such report starts once Shutdown returned. The reports of connections that timed out (security events, ServerMetrics, logging), which the server makes on a goroutine of its own, are made until ctx ends; those still waiting then are dropped and counted (DroppedReports), and one in progress is counted until it returns. Shutdown and Close are idempotent: a second call returns nil at once.
 
 #### func (Server) UDPAddr
 

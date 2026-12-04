@@ -448,7 +448,9 @@ type ServerMetrics interface {
 	// OnConnectionClosed is called when a connection ends: by Forward_Close
 	// (err nil), by timeout (ErrTimeout), with its session or its multicast
 	// production (ErrConnectionLost), on Close or Server.CloseConnection
-	// (ErrClosed).
+	// (ErrClosed). For a timeout it is called on the server's report lane,
+	// one call at a time, not on the goroutine that detected the timeout
+	// (see server.WithSecurityEvents and server.Server.DroppedReports).
 	OnConnectionClosed(remote net.Addr, info ConnectionInfo, err error)
 }
 ```
