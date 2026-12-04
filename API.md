@@ -25,7 +25,12 @@ timeout rules.
   client. A `Close` called from such a callback returns without waiting
   for the goroutine it runs on, which ends when the callback returns; it
   waits for the others. A `Close` on another goroutine waits for a
-  callback in progress, except `OnState` (see `IOConfig.OnState`). A
+  callback in progress, except `OnState` (see `IOConfig.OnState`), an I/O
+  `OnWrite` and `OnInput`. `OnWrite` for I/O data and `OnInput` run on a
+  delivery goroutine of their assembly or `IO`, with the latest data:
+  data that arrives meanwhile replaces data not yet delivered, which is
+  counted (`Assembly.Superseded`, `IO.Superseded`); `Close` does not wait
+  for such a call in progress, and nothing is delivered after it. A
   callback that does not return normally is logged at Error
   level with its stack ([OBSERVABILITY.md](OBSERVABILITY.md)), and the
   library goes on as the callback's documentation states; a request
@@ -80,7 +85,7 @@ timeout rules.
 | `New(opts...)` | a target with the standard objects |
 | `WithIdentity`, `WithIOAddress`, `WithSlot`, `WithMaxSessions`, `WithMaxConnections`, `WithMaxConnectionsPerOriginator`, `WithMaxPacket`, `WithInactivityTimeout`, `WithRPIRange`, `WithRunIdleHeader`, `WithDiscoveryDelay`, `WithInterface`, `WithResetHandler`, `WithTLS`, `WithLogger`, `WithMetrics` | options |
 | `ListenAndServe`, `Listen` + `Serve`, `UseListeners`, `Close`, `Addr`, `UDPAddr`, `IOAddr` | lifecycle |
-| `AddAssembly` → `*Assembly` (`SetData`, `Data`, `Run`, `OnWrite`, `Size`, `Kind`, `Instance`); `Assembly(instance)` | assemblies |
+| `AddAssembly` → `*Assembly` (`SetData`, `Data`, `Run`, `OnWrite`, `Superseded`, `Size`, `Kind`, `Instance`); `Assembly(instance)` | assemblies |
 | `RegisterObject`, `Object`, `Classes`, `HandleSymbols`, `Identity`, `SetIdentityStatus`, `Sessions`, `Connections`, `IOStats` | objects and state |
 | `WithAuthorizer(Authorizer)`, `Operation`, `OperationKind` (`OpConnection`, `OpRegisterSession`, `OpDiscovery`, `OpRequest`, `OpForwardOpen`, `OpForwardClose`), `ConnectionRequest`, `Ownership`, `RefusalError`, `ErrDecisionEnded`; `Peer`, `PeerOf`, `Request.Peer`; `Disconnect`, `CloseConnection` | application-defined decisions and ending what they granted ([SECURITY.md](SECURITY.md)) |
 | `WithSecurityEvents`, `SecurityEvent`, `SecurityEventKind`, `Limit` | security events ([OBSERVABILITY.md](OBSERVABILITY.md)) |

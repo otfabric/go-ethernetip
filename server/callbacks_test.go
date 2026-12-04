@@ -230,12 +230,13 @@ func TestIOOnWriteDoesNotReturnNormally(t *testing.T) {
 	})
 	sock := newIOSocket(t)
 	reply, _ := p.mustOpen(fwdOpen(1, cip.TriggerCyclic, ioPath(0, asmOut, asmIn)), sock.sockaddrTO())
-	for seq := uint32(1); seq <= 2; seq++ {
-		payload := implicit.AppendPayload(nil, 1, implicit.FormatHeader32,
-			implicit.Payload{SeqCount: uint16(seq), Header: implicit.RunBit, Data: []byte{byte(seq), 0, 0, 0, 0, 0, 0, 0}})
-		sock.sendIO(s, reply.OTConnID, seq, payload)
-	}
+	// One datagram at a time: data that arrives before the previous was
+	// delivered supersedes it.
 	for want := byte(1); want <= 2; want++ {
+		seq := uint32(want)
+		payload := implicit.AppendPayload(nil, 1, implicit.FormatHeader32,
+			implicit.Payload{SeqCount: uint16(seq), Header: implicit.RunBit, Data: []byte{want, 0, 0, 0, 0, 0, 0, 0}})
+		sock.sendIO(s, reply.OTConnID, seq, payload)
 		select {
 		case b := <-writes:
 			if b != want {

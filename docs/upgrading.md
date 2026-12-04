@@ -29,3 +29,28 @@ without the lock, as `CheckWrite` is.
 A check that only reads state of its own that does not change while the
 server runs (for example a map of access rights built before `Serve`)
 needs no change.
+
+### I/O `Assembly.OnWrite` and `IOConfig.OnInput` run on a delivery goroutine
+
+Before v0.13.0 these callbacks ran on the I/O endpoint's receiving
+goroutine, once per datagram with new data, and a slow one delayed every
+connection of the endpoint until they timed out. From v0.13.0 the data is
+stored when the datagram arrives (`Assembly.Data` and `Run`, `IO.Input`)
+and the callback runs on a goroutine of its assembly or connection with
+the latest data.
+
+- A callback no longer sees every value: data that arrives while earlier
+  data waits for delivery replaces it. `Assembly.Superseded` and
+  `IO.Superseded` count what was not delivered. An application that needs
+  every value reads it from the I/O stream it controls, not from the
+  callback; the protocol itself delivers the latest value.
+- The callback runs concurrently with the receiving goroutine: it gets
+  its own copy of the data, valid during the call, as before.
+- `Server.Close`, `Scanner.Close` and `IO.Close` do not wait for a call
+  in progress any more, from any goroutine. Nothing is delivered after
+  it. An application that must know its callback finished waits for that
+  itself.
+- `OnWrite` for Set_Attribute_Single and for a Forward_Open's
+  configuration data is unchanged: synchronous, on the request's session.
+- `implicit.Config.OnData`, for direct users of `implicit`, still runs on
+  the receiving goroutine and must only copy the data into state it owns.

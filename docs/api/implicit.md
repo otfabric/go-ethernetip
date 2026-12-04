@@ -137,8 +137,13 @@ type Config struct {
 	// OnData is called with the data of each consumed datagram that
 	// carries new data (a newer Class 1 sequence count; every datagram for
 	// Class 0), and whether it says run. It runs on the endpoint's
-	// receiving goroutine: it must not block. data is only valid during
-	// the call. OnData may call Close of the connection or of the
+	// receiving goroutine, which every connection of the endpoint shares,
+	// once per datagram: it is part of the cyclic engine, not an
+	// application callback. It must copy data into state it owns and
+	// return, never block, wait or call out; the server and the scanner
+	// store the data and deliver it to the application on goroutines of
+	// their own (Assembly.OnWrite, IOConfig.OnInput). data is only valid
+	// during the call. OnData may call Close of the connection or of the
 	// endpoint: Endpoint.Close then returns without waiting for the
 	// receiving goroutine, which ends when OnData returns. An
 	// Endpoint.Close on another goroutine waits for an OnData call in

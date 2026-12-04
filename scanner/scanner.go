@@ -38,6 +38,7 @@ import (
 	"github.com/otfabric/go-ethernetip/encap"
 	"github.com/otfabric/go-ethernetip/implicit"
 	"github.com/otfabric/go-ethernetip/internal/callback"
+	"github.com/otfabric/go-ethernetip/internal/latest"
 	"github.com/otfabric/go-ethernetip/internal/logx"
 )
 
@@ -242,12 +243,20 @@ type IOConfig struct {
 	// outputs before the application sets them and calls SetRun(true).
 	Output []byte
 	Idle   bool
-	// OnInput is called with each new input (T->O) data and its run
-	// state, on the endpoint's goroutine: it must not block. data is only
-	// valid during the call. It may call the methods of the IO and of its
-	// Scanner, Close included (see implicit.Config.OnData). When it does
-	// not return normally, the failure is logged with its stack and the
-	// connection goes on.
+	// OnInput is called with new input (T->O) data and its run state on a
+	// delivery goroutine of the IO, never on the endpoint's receiving
+	// goroutine: the input is stored (Input) when the datagram arrives,
+	// and OnInput is then called with the latest input. An input that
+	// arrives while an earlier one waits for delivery replaces it: that
+	// input is not delivered and is counted (Superseded). A slow OnInput
+	// therefore delays no I/O connection and no connection timeout; it
+	// only sees fewer inputs. data is only valid during the call. It may
+	// call the methods of the IO and of its Scanner, Close included; Close
+	// does not wait for an OnInput call in progress, on any goroutine, and
+	// nothing is delivered once that call returned. When it does not
+	// return normally, the failure is logged with its stack and the
+	// connection goes on; when it calls runtime.Goexit, a new delivery
+	// goroutine goes on.
 	OnInput func(data []byte, run bool)
 	// OnState is called when the connection's state changes, on the
 	// goroutine that changes it: the caller of Open (StateConnecting,
@@ -352,20 +361,24 @@ type IO struct {
 	s   *Scanner
 	cfg IOConfig
 
-	mu       sync.Mutex
-	conn     *implicit.Connection
-	info     ethernetip.ConnectionInfo
-	state    ethernetip.State
-	err      error
-	out      []byte
-	run      bool
-	in       []byte
-	inRun    bool
-	inAt     time.Time
-	closed   bool
-	done     chan struct{}
-	stopping chan struct{}
-	wg       sync.WaitGroup
+	mu    sync.Mutex
+	conn  *implicit.Connection
+	info  ethernetip.ConnectionInfo
+	state ethernetip.State
+	err   error
+	out   []byte
+	run   bool
+	in    []byte
+	inRun bool
+	inAt  time.Time
+	// lane delivers the input to OnInput (deliver); delivered is the copy
+	// it hands over, owned by the lane's goroutine.
+	lane      *latest.Lane
+	delivered []byte
+	closed    bool
+	done      chan struct{}
+	stopping  chan struct{}
+	wg        sync.WaitGroup
 }
 
 // Open opens an I/O connection with Forward_Open and starts exchanging
@@ -375,6 +388,7 @@ func (s *Scanner) Open(ctx context.Context, cfg IOConfig) (*IO, error) {
 		return nil, err
 	}
 	io := &IO{s: s, cfg: cfg, out: make([]byte, cfg.OutputSize), run: !cfg.Idle, done: make(chan struct{}), stopping: make(chan struct{})}
+	io.lane = latest.New(io.deliver)
 	copy(io.out, cfg.Output)
 	s.mu.Lock()
 	if s.closed {
@@ -646,16 +660,31 @@ func (io *IO) output() ([]byte, bool) {
 	return append([]byte(nil), io.out...), io.run
 }
 
+// input stores an input and signals its delivery to OnInput; on the
+// endpoint's receiving goroutine, which it never blocks.
 func (io *IO) input(data []byte, run bool) {
 	io.mu.Lock()
 	io.in = append(io.in[:0], data...)
 	io.inRun, io.inAt = run, time.Now()
-	f := io.cfg.OnInput
 	io.mu.Unlock()
-	if f != nil {
-		callback.Do(io.s.log, "OnInput", func() { f(data, run) })
+	if io.cfg.OnInput != nil {
+		io.lane.Signal()
 	}
 }
+
+// deliver calls OnInput with the latest input; on the lane's goroutine.
+func (io *IO) deliver() {
+	io.mu.Lock()
+	io.delivered = append(io.delivered[:0], io.in...)
+	data, run := io.delivered, io.inRun
+	io.mu.Unlock()
+	f := io.cfg.OnInput
+	callback.Do(io.s.log, "OnInput", func() { f(data, run) })
+}
+
+// Superseded returns the number of inputs OnInput was not called for
+// because a later input replaced them before they were delivered.
+func (io *IO) Superseded() uint64 { return io.lane.Superseded() }
 
 func (io *IO) timedOut() {
 	err := fmt.Errorf("%w: no input for the connection timeout", ethernetip.ErrTimeout)
@@ -813,6 +842,9 @@ func (io *IO) finish(err error) bool {
 	io.err = err
 	close(io.stopping)
 	io.mu.Unlock()
+	// Nothing is delivered from now on; an OnInput call in progress is not
+	// waited for.
+	io.lane.Close()
 	close(io.done)
 	io.s.mu.Lock()
 	delete(io.s.ios, io)

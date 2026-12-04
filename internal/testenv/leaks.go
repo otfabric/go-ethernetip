@@ -60,6 +60,39 @@ type reporterF interface {
 // such as "implicit.(*Connection).run").
 func NoGoroutine(t reporterF, frame string) { noGoroutine(t, frame, LeakWait) }
 
+// Abandoned fails t unless, within LeakWait, a goroutine of this module
+// other than the caller's has a stack that contains frame and every other
+// one has ended: the goroutine left after a Close is an abandoned
+// application callback, in the application's function frame names (a test
+// function's closure), and no library worker is left (engineering
+// standards/lifecycle.md, "Leaked workers and abandoned callbacks").
+func Abandoned(t reporterF, frame string) { abandoned(t, frame, LeakWait) }
+
+// abandoned is Abandoned with the wait given.
+func abandoned(t reporterF, frame string, wait time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(wait)
+	for {
+		left := running(stacks())
+		in, other := 0, []string(nil)
+		for _, s := range left {
+			if strings.Contains(s, frame) {
+				in++
+			} else {
+				other = append(other, s)
+			}
+		}
+		if in > 0 && len(other) == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d goroutine(s) in %s, %d other(s) left:\n%s", in, frame, len(other), strings.Join(other, "\n\n"))
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // noGoroutine is NoGoroutine with the wait given.
 func noGoroutine(t reporterF, frame string, wait time.Duration) {
 	t.Helper()

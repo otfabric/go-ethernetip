@@ -39,6 +39,10 @@ type Assembly struct {
 
 	// producers are the change-of-state productions of an input assembly.
 
+	// lane delivers I/O writes to onWrite off the I/O endpoint's
+	// receiving goroutine (writeIO); delivered is the copy it hands to
+	// onWrite, owned by the lane's goroutine.
+
 }
 ```
 
@@ -74,7 +78,11 @@ Kind returns the kind.
 func (a *Assembly) OnWrite(f func(data []byte, run bool))
 ```
 
-OnWrite sets a function called with the new data whenever an originator writes the assembly, by an I/O connection (with its run/idle state), by Set\_Attribute\_Single (run true) or, for a configuration assembly, by the configuration data of a Forward\_Open (run true). It is called on a server goroutine and must not block; data is only valid during the call. When it does not return normally, the failure is logged with its stack: the data stays written, a Set\_Attribute\_Single is answered with general status 0x10 (device state conflict), a Forward\_Open is refused with it, and an I/O connection goes on. When it calls runtime.Goexit, the data stays written too: on an I/O connection the I/O endpoint goes on with a new receiving goroutine; otherwise the request is not answered (see [Object](#type-object)).
+OnWrite sets a function called with the new data whenever an originator writes the assembly, by an I/O connection (with its run/idle state), by Set\_Attribute\_Single (run true) or, for a configuration assembly, by the configuration data of a Forward\_Open (run true); data is only valid during the call.
+
+For Set\_Attribute\_Single and configuration data it is called on the request's session goroutine, as a handler of the request. For I/O data it is called on a delivery goroutine of the assembly, never on the I/O endpoint's receiving goroutine: the data and run state are stored (Data, Run) when the datagram arrives, and OnWrite is then called with the latest of them. Data that arrives while an earlier write waits for delivery replaces it: that write is not delivered and is counted (Superseded). A slow OnWrite therefore delays no I/O connection and no connection timeout; it only sees fewer writes. Server.Close does not wait for an I/O OnWrite in progress, which then delivers nothing more once it returns.
+
+When it does not return normally, the failure is logged with its stack: the data stays written, a Set\_Attribute\_Single is answered with general status 0x10 (device state conflict), a Forward\_Open is refused with it, and I/O delivery goes on. When it calls runtime.Goexit, the data stays written too: I/O delivery goes on with a new delivery goroutine; otherwise the request is not answered (see [Object](#type-object)).
 
 #### func (Assembly) Run
 
@@ -99,6 +107,14 @@ func (a *Assembly) Size() int
 ```
 
 Size returns the size of the data in octets.
+
+#### func (Assembly) Superseded
+
+```go
+func (a *Assembly) Superseded() uint64
+```
+
+Superseded returns the number of I/O writes OnWrite was not called for because later data replaced them before they were delivered.
 
 ### type AssemblyKind
 

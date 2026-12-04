@@ -85,17 +85,27 @@ and of its `Scanner`, `Close` included, with or without `Reconnect`. A
 it runs on. Once the connection is closed, its own goroutines report no
 further state.
 
-`OnInput` (the endpoint's `OnData`) and `implicit.Config.Produce` may
-call `Close` too: `IO.Close`, `Scanner.Close` (which closes the scanner's
-own endpoint), `Connection.Close` and `Endpoint.Close` return without
-waiting for the goroutine they are called on, which ends when the
-callback returns, and wait for the other goroutines; what a `Produce`
-call that called `Close` returns is not sent. A `Close` on another
-goroutine waits for an `OnData`, `OnInput` or `Produce` call in progress.
+`OnInput` runs on a delivery goroutine of the `IO`, not on the endpoint's
+receiving goroutine: the endpoint's `OnData` stores the input (`Input`)
+and signals, and `OnInput` is called with the latest input. An input
+that arrives while an earlier one waits replaces it and is counted
+(`IO.Superseded`), so a slow `OnInput` delays no connection and no
+timeout. `IO.Close` and `Scanner.Close` do not wait for an `OnInput` call
+in progress, from any goroutine, and nothing is delivered after it.
+`implicit.Config.OnData` is part of the cyclic engine: it runs once per
+datagram on the receiving goroutine every connection of the endpoint
+shares, and must only copy the data into state it owns.
+
+`OnData` and `implicit.Config.Produce` may call `Close` too:
+`Connection.Close` and `Endpoint.Close` return without waiting for the
+goroutine they are called on, which ends when the callback returns, and
+wait for the other goroutines; what a `Produce` call that called `Close`
+returns is not sent. A `Close` on another goroutine waits for an `OnData`
+or `Produce` call in progress.
 A callback that does not return normally is logged at Error level with
 its stack: a `Produce` call sends nothing at that interval, the next one
-is called at the next; after `OnData` or `OnInput` the endpoint goes on
-with the next datagram; after `OnState` the state change stands.
+is called at the next; after `OnData` the endpoint goes on with the next
+datagram, after `OnInput` the delivery goes on; after `OnState` the state change stands.
 
 ## Sequence numbers
 
@@ -109,7 +119,9 @@ check that no older value is ever delivered.
 ## Server side
 
 A `server.Server` serves I/O connections to its assemblies. The output
-assembly gets the consumed data (`Assembly.OnWrite`, `Data`, `Run`);
+assembly gets the consumed data (`Data`, `Run`, and `Assembly.OnWrite`
+on a delivery goroutine of the assembly with the latest data;
+`Superseded` counts what it missed);
 `SetData` on an input assembly changes what is produced (and triggers
 change-of-state connections). Multicast productions are shared by every
 connection to the same input, at the CIP default multicast addresses of the

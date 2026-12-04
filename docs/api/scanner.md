@@ -25,7 +25,10 @@ The scanner's I/O endpoint listens on UDP port 2222 by default, the port targets
 
 ```go
 type IO struct {
-	// contains filtered or unexported fields
+
+	// lane delivers the input to OnInput (deliver); delivered is the copy
+	// it hands over, owned by the lane's goroutine.
+
 }
 ```
 
@@ -102,6 +105,14 @@ func (io *IO) Stats() implicit.Stats
 ```
 
 Stats returns the counters of the current implicit connection.
+
+#### func (IO) Superseded
+
+```go
+func (io *IO) Superseded() uint64
+```
+
+Superseded returns the number of inputs OnInput was not called for because a later input replaced them before they were delivered.
 
 ### type IOConfig
 
@@ -181,12 +192,20 @@ type IOConfig struct {
 	// outputs before the application sets them and calls SetRun(true).
 	Output []byte
 	Idle   bool
-	// OnInput is called with each new input (T->O) data and its run
-	// state, on the endpoint's goroutine: it must not block. data is only
-	// valid during the call. It may call the methods of the IO and of its
-	// Scanner, Close included (see implicit.Config.OnData). When it does
-	// not return normally, the failure is logged with its stack and the
-	// connection goes on.
+	// OnInput is called with new input (T->O) data and its run state on a
+	// delivery goroutine of the IO, never on the endpoint's receiving
+	// goroutine: the input is stored (Input) when the datagram arrives,
+	// and OnInput is then called with the latest input. An input that
+	// arrives while an earlier one waits for delivery replaces it: that
+	// input is not delivered and is counted (Superseded). A slow OnInput
+	// therefore delays no I/O connection and no connection timeout; it
+	// only sees fewer inputs. data is only valid during the call. It may
+	// call the methods of the IO and of its Scanner, Close included; Close
+	// does not wait for an OnInput call in progress, on any goroutine, and
+	// nothing is delivered once that call returned. When it does not
+	// return normally, the failure is logged with its stack and the
+	// connection goes on; when it calls runtime.Goexit, a new delivery
+	// goroutine goes on.
 	OnInput func(data []byte, run bool)
 	// OnState is called when the connection's state changes, on the
 	// goroutine that changes it: the caller of Open (StateConnecting,

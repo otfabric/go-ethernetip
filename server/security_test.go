@@ -1335,9 +1335,8 @@ func TestCallbackExitsConfiguration(t *testing.T) {
 	p.mustOpen(fo2, newIOSocket(t).sockaddrTO())
 }
 
-// TestCallbackExitsIO: an output's OnWrite that ends the I/O endpoint's
-// receiving goroutine: the endpoint goes on, and the next datagram is
-// written.
+// TestCallbackExitsIO: an output's OnWrite for I/O data that ends its
+// delivery goroutine: delivery goes on, and the next datagram is written.
 func TestCallbackExitsIO(t *testing.T) {
 	s := startIOServer(t)
 	writes := make(chan struct{}, 16)

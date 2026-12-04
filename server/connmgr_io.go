@@ -257,7 +257,7 @@ func (cm *connectionManager) openIO(ctx context.Context, ex *exchange, r *Reques
 		Source:        orig,
 		OnData: func(data []byte, run bool) {
 			if out.kind == AssemblyOutput {
-				out.write(data, run)
+				out.writeIO(data, run)
 			}
 		},
 		OnTimeout: func() { cm.remove(c, ethernetip.ErrTimeout) },

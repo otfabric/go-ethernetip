@@ -338,29 +338,57 @@ func TestOnInputCallsScannerClose(t *testing.T) {
 	eventually(t, 3*time.Second, "no connection at the target", func() bool { return len(a.srv.Connections()) == 0 })
 }
 
-// TestScannerCloseWaitsForOnInput (contract of Close): a Scanner.Close on
-// another goroutine waits for an OnInput call in progress on the scanner's
-// own endpoint. It returns only once the call returned, the connection is
-// closed at the target, and no goroutine of the endpoint is left.
-func TestScannerCloseWaitsForOnInput(t *testing.T) {
+// TestScannerCloseAbandonsOnInput (C4, C11): a Scanner.Close on another
+// goroutine does not wait for an OnInput call in progress: it returns, the
+// connection is closed at the target, and the call's goroutine is the
+// only one left. Once the call returns, nothing more is delivered and no
+// goroutine is left.
+func TestScannerCloseAbandonsOnInput(t *testing.T) {
 	a := startAdapter(t, "127.0.0.1:0")
 	s := newScanner(t, dial(t, a.addr))
-	b := testenv.NewBlocking()
+	entered, release := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
 	cfg := owner(5 * time.Millisecond)
-	cfg.OnInput = func([]byte, bool) { b.Call() }
-	if _, err := s.Open(ctxT(t), cfg); err != nil {
+	cfg.OnInput = func([]byte, bool) {
+		if calls.Add(1) == 1 {
+			close(entered)
+			<-release
+		}
+	}
+	io, err := s.Open(ctxT(t), cfg)
+	if err != nil {
 		t.Fatal(err)
 	}
-	b.Check(t, func() {
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			_ = s.Close(ctx)
-			b.Closed()
-		}()
-	}, "implicit.(*Endpoint).Close", "scanner.(*Scanner).Close")
-	eventually(t, 3*time.Second, "no connection at the target", func() bool { return len(a.srv.Connections()) == 0 })
-	// The target's endpoint too has a receiving goroutine.
-	_ = a.srv.Close()
-	testenv.NoGoroutine(t, "implicit.(*Endpoint).receive")
+	select {
+	case <-entered:
+	case <-time.After(testenv.LeakWait):
+		t.Fatal("OnInput not called")
+	}
+	closed := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		closed <- s.Close(ctx)
+	}()
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(testenv.LeakWait):
+		t.Fatal("Scanner.Close waits for OnInput")
+	}
+	if len(a.srv.Connections()) != 0 {
+		t.Error("the connection is open at the target after Close")
+	}
+	if !io.lane.Calling() {
+		t.Fatal("the OnInput call in progress is not counted")
+	}
+	a.stop(t)
+	testenv.Abandoned(t, "scanner.TestScannerCloseAbandonsOnInput")
+	close(release)
+	testenv.NoGoroutine(t, "latest.(*Lane).run")
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("%d OnInput calls, want 1: delivered after Close", n)
+	}
 }

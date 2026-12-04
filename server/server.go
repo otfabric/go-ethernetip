@@ -381,6 +381,9 @@ func (s *Server) Close() error {
 	if ep != nil && ownIO {
 		_ = ep.Close()
 	}
+	// No I/O connection writes an assembly any more: the deliveries to
+	// OnWrite stop, without waiting for one in progress.
+	s.assemblies.closeLanes()
 	if own != nil {
 		// Called from a handler on the session goroutine own: it no longer
 		// counts in s.wg, and reads no further request.

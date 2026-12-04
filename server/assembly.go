@@ -11,6 +11,7 @@ import (
 	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/implicit"
 	"github.com/otfabric/go-ethernetip/internal/callback"
+	"github.com/otfabric/go-ethernetip/internal/latest"
 	"github.com/otfabric/go-ethernetip/internal/logx"
 )
 
@@ -72,6 +73,12 @@ type Assembly struct {
 	onWrite func(data []byte, run bool)
 	// producers are the change-of-state productions of an input assembly.
 	producers map[*implicit.Connection]bool
+
+	// lane delivers I/O writes to onWrite off the I/O endpoint's
+	// receiving goroutine (writeIO); delivered is the copy it hands to
+	// onWrite, owned by the lane's goroutine.
+	lane      *latest.Lane
+	delivered []byte
 }
 
 // Instance returns the instance number.
@@ -124,19 +131,62 @@ func (a *Assembly) SetData(data []byte) error {
 // OnWrite sets a function called with the new data whenever an originator
 // writes the assembly, by an I/O connection (with its run/idle state), by
 // Set_Attribute_Single (run true) or, for a configuration assembly, by the
-// configuration data of a Forward_Open (run true). It is called on a
-// server goroutine and must not block; data is only valid during the call.
+// configuration data of a Forward_Open (run true); data is only valid
+// during the call.
+//
+// For Set_Attribute_Single and configuration data it is called on the
+// request's session goroutine, as a handler of the request. For I/O data
+// it is called on a delivery goroutine of the assembly, never on the I/O
+// endpoint's receiving goroutine: the data and run state are stored (Data,
+// Run) when the datagram arrives, and OnWrite is then called with the
+// latest of them. Data that arrives while an earlier write waits for
+// delivery replaces it: that write is not delivered and is counted
+// (Superseded). A slow OnWrite therefore delays no I/O connection and no
+// connection timeout; it only sees fewer writes. Server.Close does not
+// wait for an I/O OnWrite in progress, which then delivers nothing more
+// once it returns.
+//
 // When it does not return normally, the failure is logged with its stack:
 // the data stays written, a Set_Attribute_Single is answered with general
 // status 0x10 (device state conflict), a Forward_Open is refused with it,
-// and an I/O connection goes on. When it calls runtime.Goexit, the data
-// stays written too: on an I/O connection the I/O endpoint goes on with a
-// new receiving goroutine; otherwise the request is not answered (see
-// [Object]).
+// and I/O delivery goes on. When it calls runtime.Goexit, the data stays
+// written too: I/O delivery goes on with a new delivery goroutine;
+// otherwise the request is not answered (see [Object]).
 func (a *Assembly) OnWrite(f func(data []byte, run bool)) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.onWrite = f
+}
+
+// Superseded returns the number of I/O writes OnWrite was not called for
+// because later data replaced them before they were delivered.
+func (a *Assembly) Superseded() uint64 { return a.lane.Superseded() }
+
+// writeIO stores data an I/O connection consumed and signals the delivery
+// to OnWrite; on the I/O endpoint's receiving goroutine, which it never
+// blocks.
+func (a *Assembly) writeIO(data []byte, run bool) {
+	a.mu.Lock()
+	copy(a.data, data)
+	a.run = run
+	deliver := a.onWrite != nil
+	a.mu.Unlock()
+	if deliver {
+		a.lane.Signal()
+	}
+}
+
+// deliverIO calls OnWrite with the latest I/O write; on the lane's
+// goroutine.
+func (a *Assembly) deliverIO() {
+	a.mu.Lock()
+	a.delivered = append(a.delivered[:0], a.data...)
+	run, f := a.run, a.onWrite
+	a.mu.Unlock()
+	if f != nil {
+		data := a.delivered
+		callback.Do(a.log, "Assembly.OnWrite", func() { f(data, run) })
+	}
 }
 
 // write stores data written by an originator, and reports whether OnWrite
@@ -168,6 +218,19 @@ func (o *assemblyObject) get(inst uint32) *Assembly {
 	return o.insts[inst]
 }
 
+// closeLanes stops the I/O deliveries of every assembly (latest.Lane.Close).
+func (o *assemblyObject) closeLanes() {
+	o.mu.Lock()
+	lanes := make([]*latest.Lane, 0, len(o.insts))
+	for _, a := range o.insts {
+		lanes = append(lanes, a.lane)
+	}
+	o.mu.Unlock()
+	for _, l := range lanes {
+		l.Close()
+	}
+}
+
 // AddAssembly adds an assembly instance of size octets. Heartbeat kinds
 // have size 0.
 func (s *Server) AddAssembly(instance uint32, kind AssemblyKind, size int) (*Assembly, error) {
@@ -187,6 +250,7 @@ func (s *Server) AddAssembly(instance uint32, kind AssemblyKind, size int) (*Ass
 		return nil, invalidOption("assembly instance %d exists", instance)
 	}
 	a := &Assembly{instance: instance, kind: kind, size: size, data: make([]byte, size), log: s.log}
+	a.lane = latest.New(a.deliverIO)
 	o.insts[instance] = a
 	in := o.AddInstance(instance)
 	settable := kind == AssemblyOutput || kind == AssemblyConfig

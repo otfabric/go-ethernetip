@@ -92,6 +92,48 @@ func TestNoGoroutine(t *testing.T) {
 	}
 }
 
+func TestAbandoned(t *testing.T) {
+	var r fatalRec
+	abandoned(&r, "testenv.park", 50*time.Millisecond)
+	if r.msg == "" {
+		t.Fatal("no goroutine in the frame not reported")
+	}
+	r.msg = ""
+	stop := make(chan struct{})
+	park(stop)
+	abandoned(&r, "testenv.park", 50*time.Millisecond)
+	if r.msg != "" {
+		t.Fatalf("the goroutine in the frame reported: %s", r.msg)
+	}
+	other := make(chan struct{})
+	holdOther(other)
+	abandoned(&r, "testenv.park", 50*time.Millisecond)
+	close(other)
+	close(stop)
+	if r.msg == "" {
+		t.Fatal("a goroutine of another frame not reported")
+	}
+	r.msg = ""
+	stop = make(chan struct{})
+	park(stop)
+	Abandoned(&r, "testenv.park")
+	close(stop)
+	if r.msg != "" {
+		t.Fatalf("Abandoned: %s", r.msg)
+	}
+	NoGoroutine(t, "testenv.park")
+}
+
+// holdOther is park in another frame.
+func holdOther(stop <-chan struct{}) {
+	started := make(chan struct{})
+	go func() {
+		close(started)
+		<-stop
+	}()
+	<-started
+}
+
 func TestLeftOver(t *testing.T) {
 	stacks := []string{
 		"goroutine 1 [chan receive]:\n" + module + "client.(*session).read()",

@@ -65,6 +65,10 @@ connection owns them (0x0C).
 
 `OnWrite` is called with the data an originator writes: by an I/O
 connection, by Set_Attribute_Single, or as a Forward_Open's configuration
-data. When it does not return normally, the data stays written, it is
+data. For I/O data it runs on a delivery goroutine of the assembly with
+the latest data, never on the I/O endpoint's receiving goroutine; data
+that arrives meanwhile replaces data not yet delivered and is counted
+(`Superseded`). `Server.Close` does not wait for an I/O `OnWrite` in
+progress. When it does not return normally, the data stays written, it is
 logged, a Set_Attribute_Single is answered 0x10, a Forward_Open is refused
 with 0x10 and opens no connection, and an I/O connection goes on.

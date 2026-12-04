@@ -12,11 +12,14 @@ A minor release on v0.12.0 with the first fixes of engineering policy 1.8
 assessment in otfabric/engineering `audit/reviews/policy-1.8/go-ethernetip.md`.
 It closes ENIP-5 (a client metrics hook ran under the session's write
 lock), ENIP-6 (a) (`Client.Close` from code the session's reader runs
-waited for that reader) and ENIP-4 (`logix.TagServer.CheckRead` ran under the tag
-database's read lock). No exported identifier is added, removed or
-changed; `CheckRead` runs without the lock, which changes its documented
-contract (Breaking, docs/upgrading.md). The other findings of the
-assessment (ENIP-1 to ENIP-3, the rest of ENIP-6, ENIP-7 to ENIP-13) stay open, and the
+waited for that reader), ENIP-4 (`logix.TagServer.CheckRead` ran under
+the tag database's read lock) and ENIP-1 (the application's implicit I/O
+data callbacks ran on the I/O endpoint's receiving goroutine, which every
+connection shares). Two methods are added and none is removed or
+changed; `CheckRead`, `Assembly.OnWrite` for I/O data and
+`IOConfig.OnInput` change their documented execution (Breaking,
+docs/upgrading.md). The other findings of the assessment (ENIP-2,
+ENIP-3, the rest of ENIP-6, ENIP-7 to ENIP-13) stay open, and the
 repository stays on policy 1.7: this release claims no policy 1.8
 compliance.
 
@@ -35,11 +38,44 @@ compliance.
   check that waits for an access-control service no longer stops the
   reads and writes of other sessions or the application's `Set`. Closes
   ENIP-4.
+- **server, scanner**: `Assembly.OnWrite` for I/O data and
+  `IOConfig.OnInput` are no longer called on the I/O endpoint's receiving
+  goroutine. The receiving goroutine stores the data (`Assembly.Data` and
+  `Run`, `IO.Input`) and signals a delivery goroutine of the assembly or
+  connection, which calls the application with the latest data. Data
+  that arrives while earlier data waits for delivery replaces it: the
+  earlier data is not delivered, and is counted (`Superseded`). A slow
+  callback therefore no longer times out its own or any other connection
+  of the endpoint; it sees fewer values, as EtherNet/IP's latest-value
+  delivery allows. `Server.Close`, `Scanner.Close` and `IO.Close` do not
+  wait for such a call in progress, on any goroutine: it is counted until
+  it returns, and nothing is delivered after it. When it calls
+  `runtime.Goexit`, a new delivery goroutine goes on. `OnWrite` for
+  Set_Attribute_Single and configuration data is unchanged (synchronous,
+  on the request's session). The cyclic engine is unchanged: no executor
+  and no per-datagram scheduling; the receiving goroutine only copies and
+  signals, without allocating, and nothing changes without a callback.
+  `implicit.Config.OnData` stays on the receiving goroutine and is
+  documented as an engine hook that copies and returns. Closes ENIP-1.
 
 Consumers (engineering `audit/dependency-graph.md`): ethernetipctl's
 adapter sets a `CheckRead` that reads a map built before the server
 starts, which needs no lock; ethernetip-interop's own adapter sets none.
-No change is needed in lockstep.
+ethernetipctl's adapter emits an event per I/O `OnWrite` and echoes the
+data to an input assembly, and its `io` command samples each `OnInput`
+into a bounded queue; ethernetip-interop's own adapter echoes outputs to
+inputs, and its client records the first `OnInput`. Each keeps working
+with the latest value; ethernetipctl's events and samples then leave out
+superseded values, which `Superseded` counts (its sampler is quick, so
+this happens only when the receiving side is starved). No change is
+needed in lockstep.
+
+### Additions
+
+- **server**: `Assembly.Superseded()`, the I/O writes `OnWrite` was not
+  called for because later data replaced them.
+- **scanner**: `IO.Superseded()`, the inputs `OnInput` was not called for
+  because a later input replaced them.
 
 ### Fixes
 
@@ -68,12 +104,27 @@ No change is needed in lockstep.
   `TestTagServerCheckReadLateAllow` (C7); `TestTagServerHooksFail` (C10)
   now also shows that a `CheckRead` that panics or calls `runtime.Goexit`
   holds no lock.
+- server: `TestIOWriteDoesNotWaitForOnWrite` (C1, C5),
+  `TestCloseAbandonsIOOnWrite` (C4, C11: the abandoned call is the only
+  goroutine left, then none), `TestIOWriteAllocations` (C12: no
+  allocation per I/O write, with or without `OnWrite`);
+  `TestCallbackExitsIO` and `TestIOOnWriteDoesNotReturnNormally` (C10)
+  now run on the delivery goroutine.
+- scanner: `TestBlockedOnWriteTimesOutNothing` (C1, C5: a blocked target
+  `OnWrite` times out neither its connection nor another one for three
+  connection timeouts), `TestInputDoesNotWaitForOnInput` (C1, C5, C12),
+  `TestScannerCloseAbandonsOnInput` (C4, C11), which replaces
+  `TestScannerCloseWaitsForOnInput`.
+- internal/latest: the delivery lane, with C1, C4, C5, C10, C11 and C12
+  tests at 100% coverage. internal/testenv: `Abandoned`, which tells an
+  abandoned application callback apart from a leaked library worker.
 
 ### Documentation
 
 - docs/upgrading.md (new): what to check when moving to v0.13.0;
   docs/LOGIX.md and the `CheckRead` documentation; TESTING.md, rows L9,
-  L10 and L11.
+  L10 and L11; API.md, ARCHITECTURE.md, docs/IMPLICIT.md and
+  docs/OBJECTS.md for the delivery of I/O data.
 
 ---
 
