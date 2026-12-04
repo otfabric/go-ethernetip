@@ -93,6 +93,8 @@ func TestNoGoroutine(t *testing.T) {
 }
 
 func TestAbandoned(t *testing.T) {
+	// A goroutine parked by an earlier test may not have ended yet.
+	NoGoroutine(t, "testenv.park")
 	var r fatalRec
 	abandoned(&r, "testenv.park", 50*time.Millisecond)
 	if r.msg == "" {
