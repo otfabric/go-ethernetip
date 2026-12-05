@@ -4,10 +4,13 @@ package testenv
 
 import (
 	"bytes"
+	"context"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/otfabric/go-ethernetip/internal/workers"
 )
 
 // fakeM is a test run: run is called as m.Run.
@@ -62,6 +65,21 @@ func TestRunLeakChecked(t *testing.T) {
 	}), 5*time.Second, &out)
 	if code != 0 {
 		t.Fatalf("goroutine ending in time: code %d, output %q", code, out.String())
+	}
+	// A Wait that joins a worker in the library's code past its bound
+	// fails the run.
+	out.Reset()
+	code = runLeakChecked(fakeM(func() int {
+		var g workers.Group
+		w := g.Add()
+		time.AfterFunc(workers.OverrunAfter+50*time.Millisecond, func() { g.Done(w) })
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		g.Wait(ctx)
+		return 0
+	}), 50*time.Millisecond, &out)
+	if code != 1 || !strings.Contains(out.String(), "overrun: 1 wait(s)") {
+		t.Fatalf("overrun: code %d, output %q", code, out.String())
 	}
 }
 

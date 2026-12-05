@@ -16,15 +16,15 @@ import (
 	"github.com/otfabric/go-ethernetip/encap"
 )
 
-// heldRand is a tls.Config.Rand that, once armed, records the stack of
+// blockingRand is a tls.Config.Rand that, once armed, records the stack of
 // its caller and waits for the gate.
-type heldRand struct {
+type blockingRand struct {
 	armed   atomic.Bool
 	g       *releaseGate
 	entered chan string
 }
 
-func (r *heldRand) Read(b []byte) (int, error) {
+func (r *blockingRand) Read(b []byte) (int, error) {
 	if r.armed.Load() {
 		select {
 		case r.entered <- string(debug.Stack()):
@@ -68,7 +68,7 @@ func tlsRandAfterHandshake(t *testing.T, bad bool) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
-	r := &heldRand{g: newReleaseGate(t), entered: make(chan string, 1)}
+	r := &blockingRand{g: newReleaseGate(t), entered: make(chan string, 1)}
 	c, err := New(ln.Addr().String(), WithCloseTimeout(100e6), WithTLS(&tls.Config{RootCAs: pool, Rand: r}))
 	if errors.Is(err, ethernetip.ErrInvalidOption) {
 		// Refused: crypto/tls uses crypto/rand, never the application's.

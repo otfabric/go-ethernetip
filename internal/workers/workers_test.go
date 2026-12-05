@@ -308,3 +308,45 @@ func TestAbandonAfterWait(t *testing.T) {
 	close(release)
 	<-done
 }
+
+// TestOverrunReported: a Wait that joins a worker in the library's code
+// for OverrunAfter past its bound reports it once to the hook; without a
+// hook it reports nothing.
+func TestOverrunReported(t *testing.T) {
+	got := make(chan time.Duration, 4)
+	previous := SetOverrunHook(func(d time.Duration) { got <- d })
+	t.Cleanup(func() { SetOverrunHook(previous) })
+	var g Group
+	w := g.Add()
+	go func() {
+		time.Sleep(OverrunAfter + 50*time.Millisecond)
+		g.Done(w)
+	}()
+	if n := g.Wait(expired()); n != 0 {
+		t.Fatalf("Wait abandoned %d", n)
+	}
+	select {
+	case d := <-got:
+		if d < OverrunAfter {
+			t.Fatalf("reported after %v", d)
+		}
+	default:
+		t.Fatal("no overrun reported")
+	}
+	if len(got) != 0 {
+		t.Fatalf("%d more reports, want one per Wait", len(got))
+	}
+	if f := SetOverrunHook(nil); f == nil {
+		t.Fatal("SetOverrunHook returned no previous hook")
+	}
+	var g2 Group
+	w2 := g2.Add()
+	go func() {
+		time.Sleep(OverrunAfter + 50*time.Millisecond)
+		g2.Done(w2)
+	}()
+	g2.Wait(expired())
+	if len(got) != 0 {
+		t.Fatal("reported without a hook")
+	}
+}

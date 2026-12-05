@@ -20,9 +20,9 @@ import (
 	"github.com/otfabric/go-ethernetip/server"
 )
 
-// heldForwardClose is client RequestMetrics whose OnRequest for a
+// blockingForwardClose is client RequestMetrics whose OnRequest for a
 // Forward_Close, once armed, waits for release.
-type heldForwardClose struct {
+type blockingForwardClose struct {
 	ethernetip.NopMetrics
 	armed   atomic.Bool
 	entered chan struct{}
@@ -31,21 +31,21 @@ type heldForwardClose struct {
 	free    sync.Once
 }
 
-func newHeldForwardClose(t *testing.T) *heldForwardClose {
-	m := &heldForwardClose{entered: make(chan struct{}), release: make(chan struct{})}
+func newBlockingForwardClose(t *testing.T) *blockingForwardClose {
+	m := &blockingForwardClose{entered: make(chan struct{}), release: make(chan struct{})}
 	t.Cleanup(m.unblock)
 	return m
 }
 
-func (m *heldForwardClose) unblock() { m.free.Do(func() { close(m.release) }) }
+func (m *blockingForwardClose) unblock() { m.free.Do(func() { close(m.release) }) }
 
-func (m *heldForwardClose) OnRequest(_ net.Addr, s cip.Service) {
+func (m *blockingForwardClose) OnRequest(_ net.Addr, s cip.Service) {
 	if m.armed.Load() && s == cip.ServiceForwardClose {
 		m.once.Do(func() { close(m.entered) })
 		<-m.release
 	}
 }
-func (*heldForwardClose) OnRequestDone(net.Addr, cip.Service, time.Duration, error) {}
+func (*blockingForwardClose) OnRequestDone(net.Addr, cip.Service, time.Duration, error) {}
 
 // TestCloseRunsNoClientHookOnItsCaller (C7, C11): Scanner.Close and
 // IO.Close send the Forward_Close on a goroutine of the connection's, not
@@ -57,7 +57,7 @@ func TestCloseRunsNoClientHookOnItsCaller(t *testing.T) {
 		t.Run(fmt.Sprintf("Scanner.Close %v", scannerClose), func(t *testing.T) {
 			const bound = 100 * time.Millisecond
 			a := startAdapter(t, "127.0.0.1:0")
-			m := newHeldForwardClose(t)
+			m := newBlockingForwardClose(t)
 			c, err := client.Dial(ctxT(t), a.addr, client.WithMetrics(m))
 			if err != nil {
 				t.Fatal(err)

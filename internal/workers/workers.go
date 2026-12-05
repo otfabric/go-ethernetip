@@ -27,6 +27,14 @@
 // [Group.Abandoned] is cumulative; [Group.AbandonedRunning] is the number
 // of abandoned workers still inside application code.
 //
+// Past its bound, Wait still joins the workers in the library's code: that
+// code must end once the component closed its sockets and canceled its
+// contexts, and must not call application code outside App. A Wait that
+// joins them for longer than [OverrunAfter] past its bound reports it to
+// the hook set with [SetOverrunHook]; the module's tests set one that fails
+// the test binary, so that a counted worker that stays in the library's
+// code past the bound does not go unnoticed.
+//
 // [Worker.App] takes no lock and does not allocate: two atomic operations
 // on the worker and one load of the group, so that it fits cyclic paths.
 package workers
@@ -51,6 +59,28 @@ const (
 // pollInterval is how often Wait, past its bound, looks at the workers
 // still in the library's code: one of them may enter App without ending.
 const pollInterval = time.Millisecond
+
+// OverrunAfter is how long past its bound a Wait joins workers in the
+// library's code before it reports an overrun (SetOverrunHook).
+const OverrunAfter = time.Second
+
+// overrun is the hook SetOverrunHook sets; nil for none.
+var overrun atomic.Pointer[func(waited time.Duration)]
+
+// SetOverrunHook sets f to be called, once per Wait, when a Wait has joined
+// workers in the library's code for OverrunAfter past its bound, and
+// returns the hook it replaces; nil removes it. f is called on Wait's
+// goroutine, with no lock held. It is meant for the module's tests.
+func SetOverrunHook(f func(waited time.Duration)) (previous func(waited time.Duration)) {
+	var p *func(time.Duration)
+	if f != nil {
+		p = &f
+	}
+	if old := overrun.Swap(p); old != nil {
+		previous = *old
+	}
+	return previous
+}
 
 // Group is a set of goroutines that a shutdown waits for. The zero value is
 // ready to use.
@@ -188,6 +218,7 @@ func (g *Group) Wait(ctx context.Context) int {
 	}
 	// Past the bound: the library's own code is still joined.
 	n := 0
+	start, reported := time.Now(), false
 	for {
 		g.mu.Lock()
 		inLib := false
@@ -206,6 +237,12 @@ func (g *Group) Wait(ctx context.Context) int {
 			return n
 		}
 		g.mu.Unlock()
+		if waited := time.Since(start); !reported && waited >= OverrunAfter {
+			reported = true
+			if f := overrun.Load(); f != nil {
+				(*f)(waited)
+			}
+		}
 		time.Sleep(pollInterval)
 	}
 }

@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/otfabric/go-ethernetip/internal/workers"
 )
 
 // module is the import path prefix of the code whose goroutines are
@@ -36,11 +38,25 @@ var _ runner = (*testing.M)(nil)
 func RunLeakChecked(m runner) int { return runLeakChecked(m, LeakWait, os.Stderr) }
 
 // runLeakChecked is RunLeakChecked with the wait and the output given.
+//
+// It also fails the run when a Close or Shutdown joined a worker in the
+// library's code for workers.OverrunAfter past its bound: library code on
+// a counted worker must end once the component closed.
 func runLeakChecked(m runner, wait time.Duration, out io.Writer) int {
+	var overruns atomic.Int64
+	previous := workers.SetOverrunHook(func(waited time.Duration) {
+		overruns.Add(1)
+		_, _ = fmt.Fprintf(out, "overrun: a worker stayed in the library's code %v past the bound\n%s\n", waited.Round(time.Millisecond), strings.Join(stacks(), "\n\n"))
+	})
+	defer workers.SetOverrunHook(previous)
 	before := goroutineIDs(stacks())
 	code := m.Run()
 	if code != 0 {
 		return code
+	}
+	if n := overruns.Load(); n > 0 {
+		_, _ = fmt.Fprintf(out, "overrun: %d wait(s) joined library code past the bound\n", n)
+		return 1
 	}
 	if left := waitGone(before, "", wait); len(left) > 0 {
 		_, _ = fmt.Fprintf(out, "leak: %d goroutine(s) left after the tests\n%s\n", len(left), strings.Join(left, "\n\n"))
