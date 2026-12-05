@@ -4,6 +4,7 @@ package server
 
 import (
 	"errors"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -186,4 +187,43 @@ func (k *stalledClosed) observe(e SecurityEvent) {
 	k.all.Add(1)
 	<-k.release
 	k.now.Add(-1)
+}
+
+// TestReportLaneOutlivesGoexit: a consumer that ends the report lane's
+// goroutine (runtime.Goexit) while reports wait does not lose them: a new
+// goroutine reports them.
+func TestReportLaneOutlivesGoexit(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	got := make(chan uint32, 4)
+	var first atomic.Bool
+	s, err := New(WithSecurityEvents(func(e SecurityEvent) {
+		if e.Kind != EventCIPConnectionClosed {
+			return
+		}
+		if first.CompareAndSwap(false, true) {
+			close(entered)
+			<-release
+			runtime.Goexit()
+		}
+		got <- e.Connection.OTConnID
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	s.reports.push(closedReport{info: ethernetip.ConnectionInfo{Class: 3, OTConnID: 1}, err: ethernetip.ErrTimeout})
+	<-entered
+	s.reports.push(closedReport{info: ethernetip.ConnectionInfo{Class: 3, OTConnID: 2}, err: ethernetip.ErrTimeout})
+	close(release)
+	select {
+	case id := <-got:
+		if id != 2 {
+			t.Fatalf("reported connection %d, want 2", id)
+		}
+	case <-time.After(testenv.LeakWait):
+		t.Fatal("the report waiting behind a Goexit was not made")
+	}
+	if n := s.DroppedReports(); n != 0 {
+		t.Fatalf("DroppedReports = %d", n)
+	}
 }
