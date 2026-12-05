@@ -639,7 +639,7 @@ func ioOp(ctx context.Context, c *client.Client, res result, write func(int) int
 	defer func() { _ = s.Close(ctx) }()
 	var first []byte
 	received := 0
-	cfg.OnInput = func(data []byte, _ bool) {
+	cfg.OnInput = func(data []byte, _ bool, _ uint64) {
 		if first == nil {
 			first = append([]byte(nil), data...)
 		}
@@ -678,7 +678,7 @@ func ioOp(ctx context.Context, c *client.Client, res result, write func(int) int
 		// matches all three points), without configuration data.
 		lcfg.ConfigData = nil
 		lcfg.OutputInstance, lcfg.OutputSize = listenOnly, 0
-		lcfg.OnInput = func([]byte, bool) { lreceived.Add(1) }
+		lcfg.OnInput = func([]byte, bool, uint64) { lreceived.Add(1) }
 		lfo := map[string]any{"status": 0, "extendedStatus": []int{}}
 		lio, err = s.Open(ctx, lcfg)
 		if err != nil {

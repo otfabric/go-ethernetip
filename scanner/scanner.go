@@ -183,7 +183,7 @@ func New(c *client.Client, opts ...Option) (*Scanner, error) {
 func (s *Scanner) Endpoint() *implicit.Endpoint { return s.ep }
 
 // Close closes every connection of the scanner (with Forward_Close, within
-// ctx) and its own endpoint: Shutdown, except for the error. It returns
+// the bound of Shutdown) and its own endpoint: Shutdown, except for the error. It returns
 // nil, or the error of closing its endpoint's socket; Abandoned counts the
 // goroutines it stopped waiting for.
 func (s *Scanner) Close(ctx context.Context) error {
@@ -191,8 +191,8 @@ func (s *Scanner) Close(ctx context.Context) error {
 	return err
 }
 
-// Shutdown closes every connection of the scanner (with Forward_Close,
-// within ctx) and its own endpoint. It waits for the application code in
+// Shutdown closes every connection of the scanner (with Forward_Close) and
+// its own endpoint. It waits for the application code in
 // progress on the goroutines of the scanner, of its connections and of its
 // own endpoint (OnState and the logger on a connection's own goroutines,
 // OnInput, the client's Dialer and TLS callbacks and metrics in a reopen
@@ -201,18 +201,22 @@ func (s *Scanner) Close(ctx context.Context) error {
 // all of them, and a ctx without a deadline is bounded too. Past it,
 // Shutdown still waits for the library's own work, but no longer for
 // application code: its goroutine is counted (Abandoned,
-// AbandonedRunning), what it returns is not used (a connection an
-// abandoned reopen attempt opens is closed again), nothing is delivered
+// AbandonedRunning), what it returns is not used (an abandoned reopen
+// attempt opens no connection once it returns, and closes the target's
+// again), nothing is delivered
 // once Shutdown returned, and Shutdown returns an error that matches
 // ethernetip.ErrClosed and the error of the bound that ended, when one
 // did, with their number. Called from application code (OnState,
 // OnInput), Shutdown does not wait for the one goroutine of a connection
 // left inside application code, which may be its caller: it counts it as
 // abandoned at once. Each connection reports StateDisconnected to OnState
-// on a goroutine of its own, which Shutdown waits for within the same
-// deadline: Shutdown runs no application code on its caller but the
-// client's request code of the Forward_Close (see client.Client).
-// Shutdown and Close are idempotent.
+// on a goroutine of its own, and sends its Forward_Close on another (the
+// client's request code runs the client's hooks: its metrics, its Dialer
+// and TLS callbacks); the Forward_Closes of all connections go out at
+// once, and Shutdown waits for them and for the reports within the same
+// deadline, past which it counts them as abandoned too, and the
+// Forward_Closes are canceled. Shutdown runs no application code on its
+// caller. Shutdown and Close are idempotent.
 func (s *Scanner) Shutdown(ctx context.Context) error {
 	n, cause, err := s.shutdown(ctx)
 	if n > 0 {
@@ -224,8 +228,8 @@ func (s *Scanner) Shutdown(ctx context.Context) error {
 	return err
 }
 
-// shutdown closes the scanner: Forward_Close within ctx, waits within
-// ctx and the close timeout. It returns the number of goroutines
+// shutdown closes the scanner: it waits, and sends the Forward_Closes,
+// within ctx and the close timeout. It returns the number of goroutines
 // abandoned, the error of the bound that ended (nil when none did) and the
 // error of closing its endpoint's socket.
 func (s *Scanner) shutdown(ctx context.Context) (n uint64, cause, err error) {
@@ -248,13 +252,18 @@ func (s *Scanner) shutdown(ctx context.Context) (n uint64, cause, err error) {
 	if s.ownEP {
 		before = s.ep.Abandoned()
 	}
-	// Every connection reports StateDisconnected while the others close.
+	// Every connection reports StateDisconnected while the others close;
+	// their Forward_Closes go out together, and one deadline bounds them
+	// all.
 	ks := make([]closing, len(ios))
 	for i, io := range ios {
 		ks[i] = io.beginClose()
 	}
 	for i, io := range ios {
-		m, _ := io.endClose(ks[i], ctx, wctx)
+		ks[i] = io.stopClose(ks[i], wctx)
+	}
+	for i, io := range ios {
+		m, _ := io.finishClose(ks[i], wctx)
 		n += m
 	}
 	s.logLane.Close()
@@ -318,6 +327,12 @@ func (s *Scanner) AbandonedRunning() uint64 {
 	}
 	return n
 }
+
+// DroppedLogEntries returns the number of the scanner's log entries that
+// were not written: the failures of OnInput, which its log lane writes off
+// the delivery goroutines, when 256 entries waited for the logger, or when
+// Close or Shutdown stopped the lane first. It is cumulative.
+func (s *Scanner) DroppedLogEntries() uint64 { return s.logLane.Dropped() }
 
 // Reconnect configures the reopening of a connection that timed out or
 // whose Forward_Open failed transiently. Before each attempt the
@@ -412,21 +427,27 @@ type IOConfig struct {
 	// delivery goroutine of the IO, never on the endpoint's receiving
 	// goroutine: the input is stored (Input) when the datagram arrives,
 	// and OnInput is then called with the latest input. An input that
-	// arrives while an earlier one waits for delivery replaces it: that
-	// input is not delivered and is counted (Superseded). A slow OnInput
-	// therefore delays no I/O connection and no connection timeout; it
-	// only sees fewer inputs. data is only valid during the call. Close
-	// and Shutdown, of the IO or of its Scanner, wait for an OnInput call
-	// in progress within their bound (WithCloseTimeout) and past it count
-	// it as abandoned (Scanner.Abandoned); nothing is delivered once they
-	// returned. OnInput may call the methods of the IO and of its Scanner,
+	// arrives while an earlier one waits for delivery replaces it: the
+	// cyclic I/O it carries is a state, of which the latest is the one to
+	// act on. The input replaced is not delivered: missed is the number of
+	// such inputs since the previous call, so that each one is accounted
+	// for at the delivery that follows it, and IO.Superseded counts them
+	// all. A slow OnInput therefore delays no I/O connection and no
+	// connection timeout; it only sees fewer inputs, and is told how many
+	// it did not see. data is only valid during the call. Close and
+	// Shutdown, of the IO or of its Scanner, still deliver an input that
+	// waits when they begin, and wait for that call and for one in
+	// progress within their bound (WithCloseTimeout); past it they count
+	// the call as abandoned (Scanner.Abandoned), and an input not
+	// delivered by then is counted (IO.Discarded). Nothing is delivered
+	// once they returned. OnInput may call the methods of the IO and of its Scanner,
 	// Close included: called from OnInput, Close counts its goroutine as
 	// abandoned instead of waiting for it. When it does not return
 	// normally, the failure is logged with its stack, off the delivery
 	// goroutine (the logger never delays the next delivery), and the
 	// connection goes on; when it calls runtime.Goexit, a new delivery
 	// goroutine goes on.
-	OnInput func(data []byte, run bool)
+	OnInput func(data []byte, run bool, missed uint64)
 	// OnState is called when the connection's state changes, on the
 	// goroutine that changes it: the caller of Open (StateConnecting,
 	// StateConnected, and StateDisconnected when Open fails), and the
@@ -545,20 +566,26 @@ type IO struct {
 	in    []byte
 	inRun bool
 	inAt  time.Time
+	// inWaiting is set while an input waits for OnInput; missed counts the
+	// inputs it replaced since the previous call, superseded all of them.
+	inWaiting  bool
+	missed     uint64
+	superseded uint64
 	// lane delivers the input to OnInput (deliver) on a worker of wg;
 	// delivered is the copy it hands over, owned by the lane's goroutine.
 	lane      *latest.Lane
 	delivered []byte
-	// delivering is set while an OnInput call that started before the
-	// connection ended runs: a connection that ended by a timeout stays
-	// among those Scanner.Close closes until it returned.
+	// delivering is set while an OnInput call runs: a connection that
+	// ended by a timeout stays among those Scanner.Close closes until it
+	// returned, and until an input that waited then was delivered.
 	delivering bool
 	closed     bool
 	done       chan struct{}
 	stopping   chan struct{}
 	// wg counts the reopen goroutine and the lane's goroutine, and the
 	// application code they run (internal/workers); rg counts the
-	// goroutine that reports StateDisconnected for Close.
+	// goroutines of Close's report of StateDisconnected and of its
+	// Forward_Close.
 	wg, rg workers.Group
 }
 
@@ -657,6 +684,10 @@ func (io *IO) open(ctx context.Context) error {
 	if err := c.Connect(ctx); err != nil {
 		return err
 	}
+	if io.isClosed() {
+		// A reopen attempt that Close abandoned: it opens nothing.
+		return ethernetip.ErrClosed
+	}
 	toID := client.NewConnectionID()
 	fo := cip.ForwardOpen{
 		Large:             large,
@@ -680,6 +711,10 @@ func (io *IO) open(ctx context.Context) error {
 	reply, rItems, err := c.ForwardOpen(ctx, fo, items...)
 	if err != nil {
 		return err
+	}
+	if io.isClosed() {
+		_ = c.ForwardClose(ctx, cip.ForwardClose{Triad: fo.Triad, Path: path})
+		return ethernetip.ErrClosed
 	}
 	if err := checkAPIs(reply, otRPI, cfg.otAPIFloor(otRPI)); err != nil {
 		_ = c.ForwardClose(ctx, cip.ForwardClose{Triad: fo.Triad, Path: path})
@@ -759,6 +794,14 @@ func (io *IO) open(ctx context.Context) error {
 		return err
 	}
 	io.mu.Lock()
+	if io.closed {
+		// Closed while the connection was being opened: Close did not see
+		// this one.
+		io.mu.Unlock()
+		conn.Close()
+		_ = c.ForwardClose(ctx, cip.ForwardClose{Triad: fo.Triad, Path: path})
+		return ethernetip.ErrClosed
+	}
 	io.conn = conn
 	io.info = ethernetip.ConnectionInfo{
 		Class: class, OTConnID: reply.OTConnID, TOConnID: reply.TOConnID,
@@ -769,6 +812,13 @@ func (io *IO) open(ctx context.Context) error {
 	io.mu.Unlock()
 	io.s.log.Info("I/O connection opened", "ot", reply.OTConnID, "to", reply.TOConnID, "rpi", otRPI)
 	return nil
+}
+
+// isClosed reports whether the connection was closed.
+func (io *IO) isClosed() bool {
+	io.mu.Lock()
+	defer io.mu.Unlock()
+	return io.closed
 }
 
 // The defaults of the two floors on the O->T actual packet interval the
@@ -839,30 +889,41 @@ func (io *IO) output() ([]byte, bool) {
 // input stores an input and signals its delivery to OnInput; on the
 // endpoint's receiving goroutine, which it never blocks.
 func (io *IO) input(data []byte, run bool) {
+	signal := io.cfg.OnInput != nil
 	io.mu.Lock()
 	io.in = append(io.in[:0], data...)
 	io.inRun, io.inAt = run, time.Now()
+	// After the connection ended, the lane counts the input as discarded.
+	if signal && !io.closed {
+		if io.inWaiting {
+			io.missed++
+			io.superseded++
+		}
+		io.inWaiting = true
+	}
 	io.mu.Unlock()
-	if io.cfg.OnInput != nil {
+	if signal {
 		io.lane.Signal()
 	}
 }
 
-// deliver calls OnInput with the latest input, unless the connection
-// ended; on the lane's goroutine, inside its worker's App.
+// deliver calls OnInput with the latest input; on the lane's goroutine,
+// inside its worker's App. Once the connection ended, it delivers only the
+// input that waited then (latest.Lane.Close), within the bound of Close.
 func (io *IO) deliver() {
 	io.mu.Lock()
-	if io.closed {
+	if io.closed && !io.inWaiting {
 		io.mu.Unlock()
 		return
 	}
 	io.delivering = true
 	io.delivered = append(io.delivered[:0], io.in...)
-	data, run := io.delivered, io.inRun
+	data, run, missed := io.delivered, io.inRun, io.missed
+	io.inWaiting, io.missed = false, 0
 	io.mu.Unlock()
 	defer io.endDelivery()
 	f := io.cfg.OnInput
-	callback.Do(io.s.laneLog, "OnInput", func() { f(data, run) })
+	callback.Do(io.s.laneLog, "OnInput", func() { f(data, run, missed) })
 }
 
 // endDelivery is deferred by deliver, also when OnInput ends the goroutine
@@ -886,8 +947,20 @@ func (io *IO) unlist() {
 }
 
 // Superseded returns the number of inputs OnInput was not called for
-// because a later input replaced them before they were delivered.
-func (io *IO) Superseded() uint64 { return io.lane.Superseded() }
+// because a later input replaced them before they were delivered: the sum
+// of the missed counts OnInput was called with, and of those of an input
+// not delivered (Discarded). It is cumulative.
+func (io *IO) Superseded() uint64 {
+	io.mu.Lock()
+	defer io.mu.Unlock()
+	return io.superseded
+}
+
+// Discarded returns the number of inputs OnInput was not called for
+// because the connection closed first: an input that waited when Close or
+// Shutdown began and was not delivered within their bound, or that
+// arrived after the connection ended. It is cumulative.
+func (io *IO) Discarded() uint64 { return io.lane.Discarded() }
 
 func (io *IO) timedOut() {
 	err := fmt.Errorf("%w: no input for the connection timeout", ethernetip.ErrTimeout)
@@ -970,11 +1043,9 @@ func (io *IO) reopen(w *workers.Worker) {
 		valid := w.App(func() { err = io.open(ctx) })
 		cancel()
 		if !valid {
-			// Abandoned by Close past its bound, or after it: what the
-			// attempt opened is closed again.
-			if err == nil {
-				io.discard()
-			}
+			// Abandoned by Close past its bound, or after it: the attempt
+			// opened nothing once the connection was closed (open), and
+			// Close closed what it opened before.
 			returned = true
 			io.wg.Done(w)
 			return
@@ -993,21 +1064,6 @@ func (io *IO) reopen(w *workers.Worker) {
 			return
 		}
 	}
-}
-
-// discard closes the connection a reopen attempt opened after Close
-// abandoned it, with Forward_Close.
-func (io *IO) discard() {
-	io.mu.Lock()
-	c, info := io.conn, io.info
-	io.mu.Unlock()
-	c.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_ = io.s.c.ForwardClose(ctx, cip.ForwardClose{
-		Triad: cip.Triad{Serial: info.Serial, VendorID: info.VendorID, OriginatorSerial: info.OriginatorSerial},
-		Path:  info.Path,
-	})
 }
 
 // report reports a state of the reopen loop on its worker w, counted in
@@ -1064,13 +1120,14 @@ func (io *IO) finish(err error) bool {
 	io.closed = true
 	io.err = err
 	close(io.stopping)
-	delivering := io.delivering
+	busy := io.delivering || io.inWaiting
 	io.mu.Unlock()
-	// Nothing is delivered from now on; an OnInput call in progress is
-	// waited for by Close, within its bound, which it stays listed for.
+	// Nothing is delivered from now on but an input that waits; that
+	// delivery and an OnInput call in progress are waited for by Close,
+	// within its bound, which the connection stays listed for.
 	io.lane.Close()
 	close(io.done)
-	if !delivering {
+	if !busy {
 		io.unlist()
 	}
 	return true
@@ -1140,36 +1197,35 @@ func (io *IO) Stats() implicit.Stats {
 	return c.Stats()
 }
 
-// Close stops the exchange and closes the connection with Forward_Close
-// (bounded by ctx). It waits for the application code in progress on the
-// connection's goroutines (a reopen attempt, OnInput, OnState) within ctx
-// and the scanner's WithCloseTimeout, whichever ends first: past that it
-// abandons and counts it (see Scanner.Shutdown). It reports
-// StateDisconnected to OnState on a goroutine of the connection's, which
-// it waits for within the same bound: Close runs no application code on
-// its caller but the client's request code of the Forward_Close. On a
-// connection that ended by a timeout, Close only waits for an OnInput
-// call still in progress, likewise. Close is idempotent: of concurrent
-// calls, one closes the connection and the others return nil.
+// Close stops the exchange and closes the connection with Forward_Close.
+// It waits for the application code in progress on the connection's
+// goroutines (a reopen attempt, OnInput, OnState) within ctx and the
+// scanner's WithCloseTimeout, whichever ends first: past that it abandons
+// and counts it (see Scanner.Shutdown). It reports StateDisconnected to
+// OnState on a goroutine of the connection's, and sends the Forward_Close
+// on another (the client's request code runs the client's hooks), which
+// it waits for within the same bound; past it, it counts them as
+// abandoned too, and the Forward_Close is canceled. Close runs no
+// application code on its caller. On a connection that ended by a
+// timeout, Close only waits for an OnInput call still in progress,
+// likewise. Close is idempotent: of concurrent calls, one closes the
+// connection and the others return nil.
 func (io *IO) Close(ctx context.Context) error {
 	wctx, cancel := context.WithTimeout(ctx, io.s.closeTimeout)
 	defer cancel()
-	_, err := io.close(ctx, wctx)
+	_, err := io.finishClose(io.stopClose(io.beginClose(), wctx), wctx)
 	return err
 }
 
-// close is Close with Forward_Close bounded by ctx and the waits for
-// application code bounded by wctx; it returns the number of goroutines it
-// abandoned, which it counts in the scanner.
-func (io *IO) close(ctx, wctx context.Context) (uint64, error) {
-	return io.endClose(io.beginClose(), ctx, wctx)
-}
-
-// closing is what beginClose hands to endClose: whether it ended the
-// connection, and the state the connection had then.
+// closing is what beginClose hands to stopClose, and stopClose to
+// finishClose: whether this call ended the connection, the state the
+// connection had then, the goroutines abandoned so far and the outcome of
+// the Forward_Close, nil when none was sent.
 type closing struct {
 	ended bool
 	state ethernetip.State
+	n     uint64
+	fc    <-chan error
 }
 
 // beginClose ends the connection, unless it already ended, and starts
@@ -1186,55 +1242,96 @@ func (io *IO) beginClose() closing {
 	f := io.cfg.OnState
 	io.mu.Unlock()
 	if k.state != ethernetip.StateDisconnected && f != nil {
-		w := io.rg.Add()
-		go func() {
-			defer io.rg.Done(w)
-			w.App(func() { callback.Do(io.s.log, "OnState", func() { f(ethernetip.StateDisconnected, nil) }) })
-		}()
+		io.goReport(func() { callback.Do(io.s.log, "OnState", func() { f(ethernetip.StateDisconnected, nil) }) })
 	}
 	return k
 }
 
-// endClose finishes what beginClose began: it waits for the application
+// goReport runs f, application code, on a goroutine of rg.
+func (io *IO) goReport(f func()) {
+	w := io.rg.Add()
+	go func() {
+		defer io.rg.Done(w)
+		w.App(f)
+	}()
+}
+
+// stopClose continues what beginClose began: it waits for the application
 // code of the connection's goroutines within wctx, closes the implicit
-// connection and, with Forward_Close within ctx, the target's.
-func (io *IO) endClose(k closing, ctx, wctx context.Context) (uint64, error) {
+// connection and starts the Forward_Close of the target's on a goroutine
+// of rg, bounded by wctx. A connection that was connected has its
+// connection and triad settled: its Forward_Close goes out first, so that
+// application code that takes the whole bound does not keep it from the
+// target.
+func (io *IO) stopClose(k closing, wctx context.Context) closing {
 	if !k.ended {
 		// Ended by a timeout, or closed by another call: an OnInput call
 		// still in progress is waited for, once.
-		if io.wg.Stopped() {
-			return 0, nil
+		if !io.wg.Stopped() {
+			k.n = io.s.count(&io.wg, io.wg.Wait(wctx))
 		}
-		return io.s.count(&io.wg, io.wg.Wait(wctx)), nil
+		return k
+	}
+	if k.state == ethernetip.StateConnected {
+		k = io.sendClose(k, wctx)
+		k.n += io.s.count(&io.wg, io.wg.Wait(wctx))
+		return k
 	}
 	// A reopen attempt in progress ends first; what it opened is closed
-	// below, or by the attempt itself when it is abandoned.
-	n := io.s.count(&io.wg, io.wg.Wait(wctx))
+	// below, or by the attempt itself when it is abandoned (open).
+	k.n = io.s.count(&io.wg, io.wg.Wait(wctx))
+	return io.sendClose(k, wctx)
+}
+
+// sendClose closes the implicit connection, and starts the Forward_Close
+// of the target's on a goroutine of rg, bounded by wctx, when the target
+// holds it.
+func (io *IO) sendClose(k closing, wctx context.Context) closing {
 	io.mu.Lock()
-	c, info := io.conn, io.info
+	c, info := io.conn, io.info // set: Open returns no IO without it
 	io.mu.Unlock()
-	var err error
-	if c != nil {
-		_ = c.Shutdown(wctx)
-		if !io.s.ownEP {
-			// The endpoint is another's: the OnState calls of the
-			// connection's goroutine it abandoned are counted here too.
-			n += io.s.count(c, int(c.Abandoned()))
-		}
-		// The target holds the connection when it was reported connected,
-		// or when a reopen attempt opened it just before Close.
-		if k.state == ethernetip.StateConnected || !c.TimedOut() {
-			err = io.s.c.ForwardClose(ctx, cip.ForwardClose{
+	_ = c.Shutdown(wctx)
+	if !io.s.ownEP {
+		// The endpoint is another's: the OnState calls of the
+		// connection's goroutine it abandoned are counted here too.
+		k.n += io.s.count(c, int(c.Abandoned()))
+	}
+	// The target holds the connection when it was reported connected, or
+	// when a reopen attempt opened it just before Close.
+	if k.state == ethernetip.StateConnected || !c.TimedOut() {
+		fc := make(chan error, 1)
+		k.fc = fc
+		io.goReport(func() {
+			fc <- io.s.c.ForwardClose(wctx, cip.ForwardClose{
 				Triad: cip.Triad{Serial: info.Serial, VendorID: info.VendorID, OriginatorSerial: info.OriginatorSerial},
 				Path:  info.Path,
 			})
-		}
+		})
 	}
-	// The report of StateDisconnected is waited for on a goroutine of the
-	// library's: the reporting goroutine is never the caller's, also when
-	// the caller runs application code, for which Wait would not wait for
-	// the one goroutine left inside it.
+	return k
+}
+
+// finishClose waits for the goroutines of rg (the report of
+// StateDisconnected and the Forward_Close) within wctx, and returns the
+// number of goroutines the close abandoned, which it counts in the
+// scanner, and the outcome of the Forward_Close.
+func (io *IO) finishClose(k closing, wctx context.Context) (uint64, error) {
+	if !k.ended {
+		return k.n, nil
+	}
+	// Waited for on a goroutine of the library's: the reporting goroutine
+	// is never the caller's, also when the caller runs application code,
+	// for which Wait would not wait for the one goroutine left inside it.
 	got := make(chan int, 1)
 	go func() { got <- io.rg.Wait(wctx) }()
-	return n + io.s.count(&io.rg, <-got), err
+	n := k.n + io.s.count(&io.rg, <-got)
+	var err error
+	if k.fc != nil {
+		select {
+		case err = <-k.fc:
+		default:
+			err = fmt.Errorf("Forward_Close: %w", context.Cause(wctx))
+		}
+	}
+	return n, err
 }

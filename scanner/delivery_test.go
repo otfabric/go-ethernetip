@@ -120,7 +120,7 @@ func TestInputDoesNotWaitForOnInput(t *testing.T) {
 	got := make(chan []byte, 4)
 	first := true
 	cfg := owner(5 * time.Millisecond)
-	cfg.OnInput = func(data []byte, _ bool) {
+	cfg.OnInput = func(data []byte, _ bool, _ uint64) {
 		if first {
 			first = false
 			close(entered)

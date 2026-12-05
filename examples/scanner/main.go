@@ -40,8 +40,8 @@ func main() {
 		ConfigInstance: 151, OutputInstance: 150, InputInstance: 100,
 		OutputSize: 32, InputSize: 32, RPI: 50 * time.Millisecond,
 		Reconnect: &scanner.Reconnect{},
-		OnInput: func(data []byte, run bool) {
-			fmt.Printf("%s input % x (run %v)\n", time.Now().Format(time.StampMilli), data[:8], run)
+		OnInput: func(data []byte, run bool, missed uint64) {
+			fmt.Printf("%s input % x (run %v, %d missed)\n", time.Now().Format(time.StampMilli), data[:8], run, missed)
 		},
 	})
 	if err != nil {
