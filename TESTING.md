@@ -169,7 +169,7 @@ Letters as above; `logix.TagServer` (TS) runs inside a server.
 | C8 observer blocks | C `TestStateOrderAtImmediateLoss`, `TestCloseDuringConnect`, `TestStateHandlerDoesNotReturnNormally` |
 | C9 store | n/a: no store |
 | C10 panic, Goexit | C `TestStateHandlerDoesNotReturnNormally`, `TestMetricsDoNotReturnNormally`, `TestReaderHookExits`, `TestDecodeErrorHookExits`, `TestStateHandlerExitsAtConnect`, `TestStateHandlerExitsAtLoss`, `TestConnectHookExits`, `TestRequestHooksExit`, `TestDisconnectHookExits` |
-| C11 abandoned at shutdown | C `TestShutdownAbandonsDropReport`, `TestShutdownAbandonsPacketReport`, `TestShutdownAbandonsLossReport` (counted past the bound, nothing reported after), `TestCloseWaitsForDropReport`, `TestCloseWaitsForLossReport` (within the bound), `TestBlockedPacketHookKeepsReplies` (`Close` returns while `OnPacketReceived` blocks) |
+| C11 abandoned at shutdown | C `TestShutdownAbandonsDropReport`, `TestShutdownAbandonsPacketReport`, `TestShutdownAbandonsLossReport` (counted past the bound, nothing reported after), `TestNoReportAfterClose` (no report starts after Close), `TestCloseWaitsForDropReport`, `TestCloseWaitsForLossReport` (within the bound), `TestBlockedPacketHookKeepsReplies` (`Close` returns while `OnPacketReceived` blocks) |
 | C12 nothing configured | C `TestPacketReportAllocations` (a packet read allocates nothing for its report). Not covered: no allocation test of the client's request path |
 
 ## Benchmarks

@@ -299,3 +299,34 @@ func TestShutdownAbandonsPacketReport(t *testing.T) {
 		t.Fatalf("%d reported + %d dropped, want 4", m.calls.Load(), c.Drops().ReportsDropped)
 	}
 }
+
+// reportCounter counts the calls of the hooks the client's report lanes
+// make.
+type reportCounter struct {
+	ethernetip.NopMetrics
+	calls atomic.Int64
+}
+
+func (m *reportCounter) OnDecodeError(net.Addr, error)                 { m.calls.Add(1) }
+func (m *reportCounter) OnPacketReceived(net.Addr, encap.Command, int) { m.calls.Add(1) }
+
+// TestNoReportAfterClose (C11): a report whose delivery starts after Close
+// stopped the reports runs no application code.
+func TestNoReportAfterClose(t *testing.T) {
+	m := &reportCounter{}
+	c, err := New("127.0.0.1", WithMetrics(m))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	remote := &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 44818}
+	c.drops.add(dropMalformed, remote, errors.New("malformed"))
+	c.drops.deliver()
+	c.packets.add(remote, encap.CommandSendRRData, 40)
+	c.packets.deliver()
+	if n := m.calls.Load(); n != 0 {
+		t.Fatalf("%d hook calls after Close", n)
+	}
+}

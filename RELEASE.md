@@ -28,10 +28,11 @@ API change.
 
 ### Tests
 
-- **client**: `TestCloseWaitsForDropReport`, `TestShutdownAbandonsDropReport`
-  (replacing `TestCloseAbandonsDropReport`) and
-  `TestShutdownAbandonsPacketReport` (C11); `TestReaderHookCallsClose`
-  (C4) bounds `Close` from `OnPacketReceived` at one second.
+- **client**: `TestCloseWaitsForDropReport`,
+  `TestShutdownAbandonsDropReport` (replacing
+  `TestCloseAbandonsDropReport`), `TestShutdownAbandonsPacketReport` and
+  `TestNoReportAfterClose` (C11); `TestReaderHookCallsClose` (C4) bounds
+  `Close` from `OnPacketReceived` at one second.
 
 ### Documentation
 
