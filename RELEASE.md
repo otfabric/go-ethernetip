@@ -2,7 +2,7 @@
 
 ## v0.15.0
 
-**Date:** 2026-12-04
+**Date:** 2026-12-05
 **Previous release:** v0.14.0
 
 ## Summary
@@ -12,8 +12,7 @@ the library's shared goroutines (engineering policy CONC-R01 and
 CONC-R02): the reports of connections that end on a timer or watchdog of
 the server, `IOMetrics`, the client's session reader, the implicit
 connections' `OnData` and production, the scanner's reopening goroutine,
-and the logging of socket errors on the cyclic goroutines. It closes two
-advisories, both incomplete fixes of earlier ones, and adds
+and the logging of socket errors on the cyclic goroutines. It adds
 `Client.Shutdown(ctx)` with a bounded `Client.Close`.
 
 Breaking for applications that use `implicit` directly (`Config.Produce`
@@ -29,25 +28,6 @@ client and the scanner need no change. ethernetip-interop
 is now bounded, and needs no change.
 
 ## Changes
-
-### Security
-
-- **server**: GHSA-xg99-j827-c3p9, completing GHSA-7hv6-7q96-x928. The
-  report of a connection that ends on a goroutine of the server (a Class 3
-  connection's inactivity timer, an I/O connection's watchdog, the
-  listen-only connections a multicast production's owner ends) — the log
-  entry, `SecurityEvents` and `ServerMetrics.OnConnectionClosed` — is made
-  on a report goroutine of the server: at most one goroutine runs this
-  application code, whatever the number of connections that end, 64
-  reports wait, and those beyond are counted (`Server.DroppedReports`).
-  Before, each such goroutine ran its report itself.
-- **implicit, server, scanner**: GHSA-g976-hchc-fq4v, completing
-  GHSA-xqrx-qj65-2v79. `IOMetrics.OnIOSent` and `OnIOReceived` are called
-  on a goroutine of the endpoint's, one call per datagram, in order, never
-  on the receiving goroutine every connection of an endpoint shares or on
-  a connection's production goroutine (shared by every listener of a
-  multicast production); at most 1024 datagrams wait, and those beyond are
-  counted (`implicit.EndpointStats.IOReportsDropped`).
 
 ### Breaking
 
@@ -85,6 +65,20 @@ is now bounded, and needs no change.
 
 ### Fixes
 
+- **server**: the report of a connection that ends on a goroutine of the
+  server (a Class 3 connection's inactivity timer, an I/O connection's watchdog, the
+  listen-only connections a multicast production's owner ends) — the log
+  entry, `SecurityEvents` and `ServerMetrics.OnConnectionClosed` — is made
+  on a report goroutine of the server: at most one goroutine runs this
+  application code, whatever the number of connections that end, 64
+  reports wait, and those beyond are counted (`Server.DroppedReports`).
+  Before, each such goroutine ran its report itself.
+- **implicit, server, scanner**: `IOMetrics.OnIOSent` and `OnIOReceived`
+  are called on a goroutine of the endpoint's, one call per datagram, in order, never
+  on the receiving goroutine every connection of an endpoint shares or on
+  a connection's production goroutine (shared by every listener of a
+  multicast production); at most 1024 datagrams wait, and those beyond are
+  counted (`implicit.EndpointStats.IOReportsDropped`).
 - **server**: `Shutdown` makes the reports of the connections it ends, and
   of those that timed out before, on its report goroutine until its
   context ends, never on its caller; those still waiting then are counted
