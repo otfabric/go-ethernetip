@@ -98,6 +98,8 @@ func TestSetProduced(t *testing.T) {
 	}
 	c.Trigger()
 	p.recv()
+	// The peer can read the datagram before the connection has counted it.
+	waitFor(t, "the third datagram counted", func() bool { return c.Stats().Sent == 3 })
 	if st := c.Stats(); st.Repeated != 2 || st.Sent != 3 {
 		t.Fatalf("stats %+v, want 2 repeated of 3 sent: the first and the last", st)
 	}
