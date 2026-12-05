@@ -78,9 +78,7 @@ func (c *ioConn) shutdown(error) {
 // It is called with cm.mu held when c leaves the registry (detach), so that
 // a Forward_Open that no longer finds c finds its output free.
 func (c *ioConn) releaseOutput() {
-	if c.out == nil {
-		return
-	}
+	// out is never nil: Forward_Open refuses a connection without one.
 	c.out.mu.Lock()
 	if c.out.owner == c {
 		c.out.owner = nil
