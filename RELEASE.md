@@ -1,5 +1,37 @@
 # go-ethernetip Releases
 
+## v0.15.2
+
+**Date:** 2026-12-05
+**Previous release:** v0.15.1
+
+## Summary
+
+A patch release: a server frees the output assembly of an exclusive owner
+I/O connection in the same step as the connection leaves its connections,
+and only the connection that owns an output assembly stores data in it. No
+API change.
+
+## Changes
+
+### Fixes
+
+- **server**: the output assembly of an exclusive owner I/O connection is
+  freed together with the connection's registry entry, under the same
+  lock, so that a Forward_Open that no longer finds the connection finds
+  its output free; before, a Forward_Open made just after the connection
+  ended could be refused with an ownership conflict (0x0106).
+- **server**: data an I/O connection consumed is stored in its output
+  assembly, and delivered to `OnWrite`, only while that connection owns
+  the assembly.
+
+### Tests
+
+- **server**: `TestOutputFreedWithRegistryEntry`,
+  `TestEndedConnectionWritesNothing` and `TestOwnerChangeKeepsStaleData`.
+
+---
+
 ## v0.15.1
 
 **Date:** 2026-12-05
