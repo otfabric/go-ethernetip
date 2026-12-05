@@ -361,14 +361,18 @@ func TestMetricsDoNotReturnNormally(t *testing.T) {
 	// The originator ends the session.
 	_ = p.c.Close()
 	waitFor(t, "the end of the session", func() bool { return s.Sessions() == 0 })
-	// OnDisconnect is the session goroutine's last call, logged before the
-	// goroutine ends: every hook of the session has been called and logged
-	// once it has ended.
 	testenv.NoGoroutine(t, "server.(*Server).serveConn")
 	// IOMetrics.OnIOSent and OnIOReceived are reported off the cyclic
 	// goroutines, by the endpoint: wait for them.
 	for _, name := range []string{"IOMetrics.OnIOSent", "IOMetrics.OnIOReceived"} {
 		waitFor(t, name+" reported and logged", func() bool { return m.called(name) > 0 && log.failed(name) == m.called(name) })
+	}
+	// OnDisconnect is made on the report lane after the session ended, and
+	// the server writes its entries on its logging goroutine: Close makes
+	// the reports still queued and then writes the entries made before it,
+	// within its bound.
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
 	}
 	for _, name := range []string{
 		"Metrics.OnConnect", "Metrics.OnPacketReceived", "Metrics.OnPacketSent", "Metrics.OnDecodeError",
