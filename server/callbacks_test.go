@@ -337,6 +337,11 @@ func TestMetricsDoNotReturnNormally(t *testing.T) {
 	// goroutine ends: every hook of the session has been called and logged
 	// once it has ended.
 	testenv.NoGoroutine(t, "server.(*Server).serveConn")
+	// IOMetrics.OnIOSent and OnIOReceived are reported off the cyclic
+	// goroutines, by the endpoint: wait for them.
+	for _, name := range []string{"IOMetrics.OnIOSent", "IOMetrics.OnIOReceived"} {
+		waitFor(t, name+" reported and logged", func() bool { return m.called(name) > 0 && log.failed(name) == m.called(name) })
+	}
 	for _, name := range []string{
 		"Metrics.OnConnect", "Metrics.OnPacketReceived", "Metrics.OnPacketSent", "Metrics.OnDecodeError",
 		"Metrics.OnDisconnect", "ServerMetrics.OnHandled", "ServerMetrics.OnConnectionOpened",
