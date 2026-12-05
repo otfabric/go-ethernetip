@@ -131,7 +131,7 @@ func TestScannerCloseCountsAbandonedOnInput(t *testing.T) {
 	entered := make(chan struct{})
 	var calls atomic.Int32
 	cfg := owner(5 * time.Millisecond)
-	cfg.OnInput = func([]byte, bool) {
+	cfg.OnInput = func([]byte, bool, uint64) {
 		if calls.Add(1) == 1 {
 			close(entered)
 			<-release
@@ -360,7 +360,7 @@ func TestFailureLogDoesNotDelayOnInput(t *testing.T) {
 	var calls atomic.Int32
 	again := make(chan struct{})
 	cfg := owner(5 * time.Millisecond)
-	cfg.OnInput = func([]byte, bool) {
+	cfg.OnInput = func([]byte, bool, uint64) {
 		switch calls.Add(1) {
 		case 1:
 			_ = a.in.SetData([]byte{1, 0, 0, 0, 0, 0, 0, 0})
@@ -396,7 +396,7 @@ func TestCloseCountsOnInputOfTimedOutConnection(t *testing.T) {
 	var once sync.Once
 	cfg := owner(5 * time.Millisecond)
 	cfg.TimeoutMultiplier = 0
-	cfg.OnInput = func([]byte, bool) { once.Do(func() { close(entered); <-release }) }
+	cfg.OnInput = func([]byte, bool, uint64) { once.Do(func() { close(entered); <-release }) }
 	io, err := s.Open(ctxT(t), cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -434,7 +434,7 @@ func TestNothingDeliveredAfterIOClose(t *testing.T) {
 	s := newScanner(t, dial(t, a.addr))
 	var calls atomic.Int32
 	cfg := owner(time.Second)
-	cfg.OnInput = func([]byte, bool) { calls.Add(1) }
+	cfg.OnInput = func([]byte, bool, uint64) { calls.Add(1) }
 	ctx := ctxT(t)
 	io, err := s.Open(ctx, cfg)
 	if err != nil {

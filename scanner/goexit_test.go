@@ -29,7 +29,7 @@ func TestOnInputExits(t *testing.T) {
 	var calls atomic.Int32
 	again := make(chan struct{})
 	cfg := owner(5 * time.Millisecond)
-	cfg.OnInput = func([]byte, bool) {
+	cfg.OnInput = func([]byte, bool, uint64) {
 		switch calls.Add(1) {
 		case 1:
 			_ = a.in.SetData([]byte{1, 0, 0, 0, 0, 0, 0, 0})

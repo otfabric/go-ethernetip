@@ -288,7 +288,7 @@ func TestExchangeAndAPI(t *testing.T) {
 	cfg := owner(5 * time.Millisecond)
 	cfg.ConfigData = []byte{1, 2, 3, 4}
 	cfg.OnState = st.on
-	cfg.OnInput = func(d []byte, _ bool) {
+	cfg.OnInput = func(d []byte, _ bool, _ uint64) {
 		select {
 		case inputs <- append([]byte(nil), d...):
 		default:

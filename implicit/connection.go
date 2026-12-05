@@ -84,10 +84,13 @@ type Config struct {
 	// datagram replaced before it was delivered is not delivered: missed
 	// is the number of such datagrams since the previous call, and
 	// Stats.Overwritten counts them all. data is only valid during the
-	// call. Close and Shutdown, of the connection or of the endpoint, wait
-	// for an OnData call in progress within their bound (WithCloseTimeout)
-	// and past it count it as abandoned (Endpoint.Abandoned); nothing is
-	// delivered once they returned. OnData may call them: called from
+	// call. Close and Shutdown, of the connection or of the endpoint,
+	// still deliver data that waits when they begin, and wait for that
+	// call and for one in progress within their bound (WithCloseTimeout);
+	// past it they count the call as abandoned (Endpoint.Abandoned), and
+	// data not delivered by then is counted (Stats.Discarded). A
+	// connection that times out delivers the data that waits too. Nothing
+	// is delivered once they returned. OnData may call them: called from
 	// OnData, they count its goroutine as abandoned instead of waiting for
 	// it. When OnData does not return normally, the failure is logged with
 	// its stack, off the delivery goroutine (the logger never delays the
@@ -125,6 +128,11 @@ type Stats struct {
 	// at zero, and its growth shows late or absent updates. To tell the
 	// consumer that the data is stale, give it with run false (idle).
 	Repeated uint64
+	// Discarded counts the new data consumed that OnData was not called
+	// with because the connection closed first: data that waited when
+	// Close or Shutdown began, or when the connection timed out, and was
+	// not delivered within their bound.
+	Discarded uint64
 }
 
 // Connection is one open I/O connection on an [Endpoint].
@@ -158,10 +166,10 @@ type Connection struct {
 	consumed  bool   // a datagram was consumed
 	closed    bool
 	timedOut  bool
-	// delivering is set while an OnData call that started before the
-	// connection closed runs; timeoutEnded once OnTimeout returned. A
-	// connection that timed out stays among those Endpoint.Close closes
-	// until both are over.
+	// delivering is set while an OnData call runs; timeoutEnded once
+	// OnTimeout returned. A connection that timed out stays among those
+	// Endpoint.Close closes until both are over, and until data that
+	// waited then was delivered (inWaiting).
 	delivering   bool
 	timeoutEnded bool
 	// out and outRun are the data and run/idle of the next production
@@ -390,8 +398,12 @@ func (c *Connection) TimedOut() bool {
 // Stats returns the connection's counters.
 func (c *Connection) Stats() Stats {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.stats
+	st := c.stats
+	c.mu.Unlock()
+	if c.lane != nil {
+		st.Discarded = c.lane.Discarded()
+	}
+	return st
 }
 
 // Trigger produces a datagram now, in addition to the cyclic ones: a
@@ -529,18 +541,20 @@ func (c *Connection) produce() {
 func (c *Connection) endTimeout() {
 	c.mu.Lock()
 	c.timeoutEnded = true
-	leave := !c.delivering
+	leave := !c.delivering && !c.inWaiting
 	c.mu.Unlock()
 	if leave {
 		c.leaveEndpoint()
 	}
 }
 
-// deliver calls OnData with the latest data consumed, unless the
-// connection is closed; on the lane's goroutine, inside its worker's App.
+// deliver calls OnData with the latest data consumed; on the lane's
+// goroutine, inside its worker's App. Once the connection closed, it
+// delivers only the data that waited then (latest.Lane.Close), within the
+// bound of Close.
 func (c *Connection) deliver() {
 	c.mu.Lock()
-	if c.closed {
+	if c.closed && !c.inWaiting {
 		c.mu.Unlock()
 		return
 	}
@@ -567,8 +581,9 @@ func (c *Connection) endDelivery() {
 	}
 }
 
-// closeLane stops the delivery to OnData, without waiting for a call in
-// progress: the wait of the connection's group does, within its bound.
+// closeLane stops the delivery to OnData, but for the data that waits,
+// without waiting for a call in progress: the wait of the connection's
+// group waits for both, within its bound.
 func (c *Connection) closeLane() {
 	if c.lane != nil {
 		c.lane.Close()

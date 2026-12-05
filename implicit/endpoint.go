@@ -110,6 +110,12 @@ type EndpointStats struct {
 	// waited for the calls before them, or because the endpoint closed
 	// first. The connections' counters (Connection.Stats) count them.
 	IOReportsDropped uint64
+	// DroppedLogEntries are the endpoint's log entries that were not
+	// written: the failures of OnData and of the IOMetrics calls, which
+	// its log lane writes off the delivery goroutines, when 256 entries
+	// waited for the logger, or when Close or Shutdown stopped the lane
+	// first.
+	DroppedLogEntries uint64
 	// ReceiveErrors are reads from the socket that failed (such as an ICMP
 	// error the system reports on it); SendErrors are datagrams of the
 	// endpoint's connections that were not sent. Both are logged at Debug
@@ -129,6 +135,7 @@ func (e *Endpoint) Stats() EndpointStats {
 	if e.io != nil {
 		st.IOReportsDropped = e.io.droppedReports()
 	}
+	st.DroppedLogEntries = e.logLane.Dropped()
 	f := e.errs.counts()
 	st.ReceiveErrors, st.SendErrors = f[faultReceive], f[faultSend]
 	return st

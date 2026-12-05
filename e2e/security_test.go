@@ -103,7 +103,7 @@ func TestAuthorizerEndToEnd(t *testing.T) {
 	s := newScanner(t, op)
 	input := make(chan struct{}, 1)
 	cfg := exclusiveOwner(10 * time.Millisecond)
-	cfg.OnInput = func([]byte, bool) {
+	cfg.OnInput = func([]byte, bool, uint64) {
 		select {
 		case input <- struct{}{}:
 		default:

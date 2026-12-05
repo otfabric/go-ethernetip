@@ -185,7 +185,8 @@ func TestCloseFromOnData(t *testing.T) {
 // (WithCloseTimeout): one that returns in time is not abandoned; past the
 // bound they return, the blocked call is counted (Abandoned,
 // AbandonedRunning) and is the only goroutine left until it returns, and
-// nothing is delivered after it.
+// nothing is delivered after it. The data that waits behind the call is
+// delivered within the bound, and counted (Stats.Discarded) past it.
 func TestCloseWaitsForOnDataWithinBound(t *testing.T) {
 	const bound = 200 * time.Millisecond
 	for _, endpoint := range []bool{false, true} {
@@ -241,8 +242,14 @@ func TestCloseWaitsForOnDataWithinBound(t *testing.T) {
 				unblock()
 				testenv.NoGoroutine(t, "latest.(*Lane)")
 				waitFor(t, "AbandonedRunning 0", func() bool { return e.AbandonedRunning() == 0 && c.AbandonedRunning() == 0 })
-				if n := calls.Load(); n != 1 {
-					t.Errorf("OnData called %d times, want 1: nothing after Close", n)
+				// Within the bound, Close delivers the data that waited;
+				// past it, that data is counted, never delivered.
+				wantCalls, wantDiscarded := int32(1), uint64(1)
+				if inTime {
+					wantCalls, wantDiscarded = 2, 0
+				}
+				if n, d := calls.Load(), c.Stats().Discarded; n != wantCalls || d != wantDiscarded {
+					t.Errorf("OnData called %d times, %d discarded; want %d and %d", n, d, wantCalls, wantDiscarded)
 				}
 			})
 		}

@@ -267,7 +267,7 @@ func TestCallbacksCallMethods(t *testing.T) {
 			_, _, _ = io.State(), io.Info(), io.Err()
 		}
 	}
-	cfg.OnInput = func([]byte, bool) {
+	cfg.OnInput = func([]byte, bool, uint64) {
 		io := cur.Load()
 		if io == nil {
 			return
@@ -308,7 +308,7 @@ func TestOnInputCallsScannerClose(t *testing.T) {
 	returned := make(chan error, 1)
 	var once sync.Once
 	cfg := owner(5 * time.Millisecond)
-	cfg.OnInput = func([]byte, bool) {
+	cfg.OnInput = func([]byte, bool, uint64) {
 		once.Do(func() {
 			<-ready
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -356,7 +356,7 @@ func TestScannerCloseAbandonsOnInput(t *testing.T) {
 	t.Cleanup(unblock)
 	var calls atomic.Int32
 	cfg := owner(5 * time.Millisecond)
-	cfg.OnInput = func([]byte, bool) {
+	cfg.OnInput = func([]byte, bool, uint64) {
 		if calls.Add(1) == 1 {
 			close(entered)
 			<-release
