@@ -201,8 +201,9 @@ func (s *Scanner) Close(ctx context.Context) error {
 // all of them, and a ctx without a deadline is bounded too. Past it,
 // Shutdown still waits for the library's own work, but no longer for
 // application code: its goroutine is counted (Abandoned,
-// AbandonedRunning), what it returns is not used (a connection an
-// abandoned reopen attempt opens is closed again), nothing is delivered
+// AbandonedRunning), what it returns is not used (an abandoned reopen
+// attempt opens no connection once it returns, and closes the target's
+// again), nothing is delivered
 // once Shutdown returned, and Shutdown returns an error that matches
 // ethernetip.ErrClosed and the error of the bound that ended, when one
 // did, with their number. Called from application code (OnState,
