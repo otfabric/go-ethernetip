@@ -162,11 +162,16 @@ func (a *Assembly) OnWrite(f func(data []byte, run bool)) {
 // because later data replaced them before they were delivered.
 func (a *Assembly) Superseded() uint64 { return a.lane.Superseded() }
 
-// writeIO stores data an I/O connection consumed and signals the delivery
-// to OnWrite; on the I/O endpoint's receiving goroutine, which it never
-// blocks.
-func (a *Assembly) writeIO(data []byte, run bool) {
+// writeIO stores data the I/O connection c consumed and signals the
+// delivery to OnWrite; on the I/O endpoint's receiving goroutine, which it
+// never blocks. Data of a connection that no longer owns the assembly (it
+// ended) is not stored.
+func (a *Assembly) writeIO(c *ioConn, data []byte, run bool) {
 	a.mu.Lock()
+	if a.owner != c {
+		a.mu.Unlock()
+		return
+	}
 	copy(a.data, data)
 	a.run = run
 	deliver := a.onWrite != nil

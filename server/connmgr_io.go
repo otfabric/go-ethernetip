@@ -64,20 +64,29 @@ func (c *ioConn) shutdown(error) {
 	if consumer != nil {
 		consumer.Close()
 	}
-	if c.out != nil {
-		c.out.mu.Lock()
-		if c.out.owner == c {
-			c.out.owner = nil
-			c.out.run = false
-		}
-		c.out.mu.Unlock()
-	}
+	c.releaseOutput()
 	if c.in != nil {
 		c.in.removeProducer(consumer)
 	}
 	if c.prod != nil {
 		c.cm.leaveProduction(c)
 	}
+}
+
+// releaseOutput frees the output assembly c owns, if any: another
+// connection may own it next, and what c consumes later is not stored.
+// It is called with cm.mu held when c leaves the registry (detach), so that
+// a Forward_Open that no longer finds c finds its output free.
+func (c *ioConn) releaseOutput() {
+	if c.out == nil {
+		return
+	}
+	c.out.mu.Lock()
+	if c.out.owner == c {
+		c.out.owner = nil
+		c.out.run = false
+	}
+	c.out.mu.Unlock()
 }
 
 // formats returns the real-time formats the server uses for an O->T point
@@ -262,7 +271,7 @@ func (cm *connectionManager) openIO(ctx context.Context, ex *exchange, r *Reques
 	// and signals the assembly's delivery lane (OnWrite).
 	iohook.SetConsumer(&cfgIO, func(data []byte, run bool) {
 		if out.kind == AssemblyOutput {
-			out.writeIO(data, run)
+			out.writeIO(c, data, run)
 		}
 	})
 	if !multicast {

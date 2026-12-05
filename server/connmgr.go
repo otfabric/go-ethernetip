@@ -264,6 +264,11 @@ func (cm *connectionManager) detach(c conn, err error) (closedReport, bool) {
 		delete(cm.explicit, ec.info.OTConnID)
 	}
 	delete(cm.ids, info.OTConnID)
+	if ic, ok := c.(*ioConn); ok {
+		// Freed with the registry entry: a Forward_Open that no longer
+		// finds c finds its output free.
+		ic.releaseOutput()
+	}
 	cm.mu.Unlock()
 	c.shutdown(err)
 	if errors.Is(err, ethernetip.ErrTimeout) {

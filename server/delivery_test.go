@@ -49,10 +49,10 @@ func TestIOWriteDoesNotWaitForOnWrite(t *testing.T) {
 		}
 		got <- append([]byte(nil), data...)
 	})
-	a.writeIO([]byte{1, 0, 0, 0}, true)
+	a.writeIO(nil, []byte{1, 0, 0, 0}, true)
 	within(t, entered, "OnWrite")
 	for v := byte(2); v <= 9; v++ {
-		a.writeIO([]byte{v, 0, 0, 0}, v%2 == 0) // returns while OnWrite blocks
+		a.writeIO(nil, []byte{v, 0, 0, 0}, v%2 == 0) // returns while OnWrite blocks
 	}
 	if d, run := a.Data(), a.Run(); d[0] != 9 || run {
 		t.Fatalf("stored %x run %v, want the latest", d, run)
@@ -100,9 +100,9 @@ func TestCloseAbandonsIOOnWrite(t *testing.T) {
 			}
 			<-release
 		})
-		a.writeIO([]byte{1, 0, 0, 0}, true)
+		a.writeIO(nil, []byte{1, 0, 0, 0}, true)
 		within(t, entered, "OnWrite")
-		a.writeIO([]byte{2, 0, 0, 0}, true) // waits behind the call
+		a.writeIO(nil, []byte{2, 0, 0, 0}, true) // waits behind the call
 		if !fromOnWrite {
 			go func() { closed <- s.Close() }()
 		}
@@ -134,7 +134,7 @@ func TestIOWriteAllocations(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := []byte{1, 2, 3, 4}
-	if n := testing.AllocsPerRun(100, func() { a.writeIO(data, true) }); n != 0 {
+	if n := testing.AllocsPerRun(100, func() { a.writeIO(nil, data, true) }); n != 0 {
 		t.Errorf("without OnWrite: %v allocations", n)
 	}
 	entered, release := make(chan struct{}), make(chan struct{})
@@ -146,9 +146,9 @@ func TestIOWriteAllocations(t *testing.T) {
 			<-release
 		}
 	})
-	a.writeIO(data, true)
+	a.writeIO(nil, data, true)
 	within(t, entered, "OnWrite")
-	if n := testing.AllocsPerRun(100, func() { a.writeIO(data, true) }); n != 0 {
+	if n := testing.AllocsPerRun(100, func() { a.writeIO(nil, data, true) }); n != 0 {
 		t.Errorf("with OnWrite: %v allocations", n)
 	}
 	close(release)
