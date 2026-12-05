@@ -183,11 +183,12 @@ func (a *Assembly) writeIO(c *ioConn, data []byte, run bool) {
 	}
 	copy(a.data, data)
 	a.run = run
-	deliver := a.onWrite != nil
-	a.mu.Unlock()
-	if deliver {
+	if a.onWrite != nil {
+		// Under a.mu, with the data: a Close after this delivers it or
+		// counts it.
 		a.lane.Signal()
 	}
+	a.mu.Unlock()
 }
 
 // deliverIO calls OnWrite with the latest I/O write; on the lane's

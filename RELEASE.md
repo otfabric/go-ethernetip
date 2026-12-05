@@ -154,6 +154,8 @@ New regression and coverage tests, by package:
   module's tests now fail when a `Close` or `Shutdown` joins a goroutine
   in the library's own code for 1 s past its bound.
 
+---
+
 ## v0.16.0
 
 **Date:** 2026-12-05

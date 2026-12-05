@@ -636,6 +636,9 @@ func (c *Connection) consume(from netip.AddrPort, m Message) {
 		}
 		c.in = append(c.in[:0], p.Data...)
 		c.inRun, c.inWaiting = p.Run(c.cfg.ConsumeFormat), true
+		// Under c.mu: a Close that set closed after this sees the
+		// signal, and delivers the data or counts it.
+		c.lane.Signal()
 	}
 	c.mu.Unlock()
 	select {
@@ -644,9 +647,6 @@ func (c *Connection) consume(from netip.AddrPort, m Message) {
 	}
 	if r := c.e.io; r != nil {
 		r.add(m.ConnID, len(m.Payload), false)
-	}
-	if signal {
-		c.lane.Signal()
 	}
 	if f := c.cfg.consume; fresh && f != nil {
 		f(p.Data, p.Run(c.cfg.ConsumeFormat))

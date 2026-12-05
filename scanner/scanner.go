@@ -901,10 +901,12 @@ func (io *IO) input(data []byte, run bool) {
 		}
 		io.inWaiting = true
 	}
-	io.mu.Unlock()
 	if signal {
+		// Under io.mu, with the input: a Close after this delivers it or
+		// counts it.
 		io.lane.Signal()
 	}
+	io.mu.Unlock()
 }
 
 // deliver calls OnInput with the latest input; on the lane's goroutine,
