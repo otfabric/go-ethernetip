@@ -137,10 +137,11 @@ func TestLossHandlerCallsClose(t *testing.T) {
 	f := newFakeTarget(t, nil)
 	h := newLossHandler()
 	m := &recMetrics{}
-	var c *Client
+	var cp atomic.Pointer[Client]
 	closed := make(chan error, 1)
-	h.f = func() { closed <- c.Close() }
-	c = dialT(t, f.addr(), WithStateHandler(h.handle), WithMetrics(m))
+	h.f = func() { closed <- cp.Load().Close() }
+	c := dialT(t, f.addr(), WithStateHandler(h.handle), WithMetrics(m))
+	cp.Store(c)
 	f.close()
 	if err := returnsWithin(t, time.Second, "Close from the state handler", closed); err != nil {
 		t.Fatal(err)

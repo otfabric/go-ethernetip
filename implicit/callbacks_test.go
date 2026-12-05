@@ -142,10 +142,9 @@ func TestIOMetricsDoNotReturnNormally(t *testing.T) {
 	}
 	// OnIODropped is called off the receiving goroutine.
 	waitFor(t, "the OnIODropped failure logged", func() bool { return failed(log, "IOMetrics.OnIODropped") })
+	// OnIOSent and OnIOReceived are called off the cyclic goroutines too.
 	for _, name := range []string{"IOMetrics.OnIOSent", "IOMetrics.OnIOReceived"} {
-		if !failed(log, name) {
-			t.Errorf("no Error entry for %s", name)
-		}
+		waitFor(t, "the "+name+" failure logged", func() bool { return failed(log, name) })
 	}
 	if st := c.Stats(); st.Sent != 2 || st.Received != 1 {
 		t.Errorf("stats %+v, want 2 sent and 1 received", st)
