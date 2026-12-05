@@ -9,21 +9,41 @@
 
 A patch release: a server reports the end of a TCP connection on its
 report lane, as it already did for connections that time out. No API
-change.
+change; breaking in behaviour for code that depends on when, or whether,
+these reports arrive (below).
+
+Consumers in the organisation (go.mod search of otfabric, 2026-12-05):
+ethernetipctl (pins v0.15.2) implements `Metrics.OnDisconnect` and
+`ServerMetrics.OnConnectionClosed` in its adapter
+(`internal/adapter/run.go:205` and `:230`) only to write a `disconnected` or `connection-closed` event to its
+own bounded event queue. It does not order them against the next
+connection or count them against `OnConnect`; its tests count `OnConnect`
+only (`cmd/helper_test.go:172`). Its event stream may now show a peer's
+`disconnected` after that peer's next `connected`. ethernetip-interop
+(`own/go-ethernetip`, pins v0.15.2) sets no metrics and no security
+events on its server. Neither needs a change.
 
 ## Changes
 
-### Fixes
+### Breaking
 
 - **server**: while the server serves, the end of a TCP connection
   (`EventConnectionClosed`, `EventConnectionRefused`,
-  `EventHandshakeFailed`, `Metrics.OnDisconnect`) and the
-  `EventCIPConnectionClosed` reports of the Class 3 connections it closes
-  are made on the server's report lane, one call at a time, instead of on
-  the connection's own goroutine after it gave its TCP place back. At most
-  64 wait; those beyond are dropped and counted (`DroppedReports`). Once
-  `Shutdown` began, they are made on the connection's goroutine, within
-  `Shutdown`'s bound, as before.
+  `EventHandshakeFailed`, `Metrics.OnDisconnect`) and the reports of the
+  Class 3 connections it closes (`EventCIPConnectionClosed`,
+  `ServerMetrics.OnConnectionClosed`, their log entry) are made
+  asynchronously on the server's report lane, one call at a time, instead
+  of on the connection's own goroutine. They can arrive after the
+  connection gave its TCP place back and after the server accepted a new
+  connection, from the same peer too. At most 64 wait; those beyond are
+  dropped and counted (`Server.DroppedReports`). Once `Shutdown` began,
+  they are made on the connection's goroutine, within `Shutdown`'s bound,
+  as before. Who notices: code that expects `OnDisconnect` or
+  `EventConnectionClosed` before the next connection of the same peer is
+  accepted (match security events by `SecurityEvent.Peer.Conn` rather
+  than by order), and code that counts every end report, such as a gauge
+  of open connections kept from `OnConnect` and `OnDisconnect` (read
+  `DroppedReports`: a report counted there never comes).
 
 ### Tests
 
