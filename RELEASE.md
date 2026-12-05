@@ -1,5 +1,36 @@
 # go-ethernetip Releases
 
+## v0.15.3
+
+**Date:** 2026-12-05
+**Previous release:** v0.15.2
+
+## Summary
+
+A patch release: a server reports the end of a TCP connection on its
+report lane, as it already did for connections that time out. No API
+change.
+
+## Changes
+
+### Fixes
+
+- **server**: while the server serves, the end of a TCP connection
+  (`EventConnectionClosed`, `EventConnectionRefused`,
+  `EventHandshakeFailed`, `Metrics.OnDisconnect`) and the
+  `EventCIPConnectionClosed` reports of the Class 3 connections it closes
+  are made on the server's report lane, one call at a time, instead of on
+  the connection's own goroutine after it gave its TCP place back. At most
+  64 wait; those beyond are dropped and counted (`DroppedReports`). Once
+  `Shutdown` began, they are made on the connection's goroutine, within
+  `Shutdown`'s bound, as before.
+
+### Tests
+
+- **server**: `TestConnectionEndReportsBounded`.
+
+---
+
 ## v0.15.2
 
 **Date:** 2026-12-05

@@ -292,7 +292,10 @@ func (cm *connectionManager) reportClosed(r closedReport) {
 	}
 }
 
-// sessionClosed closes the Class 3 connections of a session.
+// sessionClosed closes the Class 3 connections of a session. Their reports
+// go to the report lane: the session goroutine has given its TCP place
+// back, so a consumer that blocks holds the lane, not one goroutine per
+// TCP connection that ends.
 func (cm *connectionManager) sessionClosed(ss *session) {
 	cm.mu.Lock()
 	var mine []conn
@@ -302,7 +305,9 @@ func (cm *connectionManager) sessionClosed(ss *session) {
 		}
 	}
 	cm.mu.Unlock()
-	cm.removeAll(mine, ethernetip.ErrConnectionLost)
+	for _, c := range mine {
+		cm.removeLater(c, ethernetip.ErrConnectionLost)
+	}
 }
 
 // explicitConn returns the Class 3 connection with O->T ID id opened on

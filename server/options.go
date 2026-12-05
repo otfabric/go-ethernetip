@@ -126,7 +126,10 @@ func WithLogger(l ethernetip.Logger) Option {
 
 // WithMetrics sets the metrics callbacks; a value that also implements
 // [ethernetip.ServerMetrics] or [ethernetip.IOMetrics] receives those
-// events too.
+// events too. OnDisconnect of a TCP connection that ended while the server
+// serves is called on the server's report lane, after the connection's
+// security event, as WithSecurityEvents describes; at most 64 such reports
+// wait, and those beyond are dropped and counted (Server.DroppedReports).
 func WithMetrics(m ethernetip.Metrics) Option {
 	return func(o *options) error { o.metrics = m; return nil }
 }

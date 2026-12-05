@@ -568,7 +568,7 @@ WithMaxSessions limits the registered sessions; RegisterSession beyond it is ref
 func WithMetrics(m ethernetip.Metrics) Option
 ```
 
-WithMetrics sets the metrics callbacks; a value that also implements [ethernetip.ServerMetrics](https://pkg.go.dev/github.com/otfabric/go-ethernetip#ServerMetrics) or [ethernetip.IOMetrics](https://pkg.go.dev/github.com/otfabric/go-ethernetip#IOMetrics) receives those events too.
+WithMetrics sets the metrics callbacks; a value that also implements [ethernetip.ServerMetrics](https://pkg.go.dev/github.com/otfabric/go-ethernetip#ServerMetrics) or [ethernetip.IOMetrics](https://pkg.go.dev/github.com/otfabric/go-ethernetip#IOMetrics) receives those events too. OnDisconnect of a TCP connection that ended while the server serves is called on the server's report lane, after the connection's security event, as WithSecurityEvents describes; at most 64 such reports wait, and those beyond are dropped and counted (Server.DroppedReports).
 
 #### func WithRPIRange
 
@@ -600,7 +600,7 @@ WithRunIdleHeader sets the real-time formats of I/O connections: whether consume
 func WithSecurityEvents(f func(SecurityEvent)) Option
 ```
 
-WithSecurityEvents makes the server report the security events of [SecurityEventKind](#type-securityeventkind) to f. f is called synchronously on the goroutine that detected the event: the TCP connection's for most (while it runs, that connection waits), a goroutine of its own for the events of the UDP socket (malformed datagrams, discovery limits; at most 64 wait, and those beyond are dropped and counted, Server.DroppedEvents; Close does not wait for a call in progress), the decision's goroutine for the EventDecision of a UDP discovery request, the goroutine of a connection refused at LimitTCPConnections, after that connection closed and without Close waiting for it (one report at a time, see SecurityEvent.Count), the server's report lane for the EventCIPConnectionClosed of a connection that timed out or that Close or Shutdown ended (one call at a time, never on the timer or the I/O connection that detected the timeout, nor on the caller of Close; at most 64 wait, and those beyond are dropped and counted, Server.DroppedReports), and the caller's for Disconnect and CloseConnection. It must return at once; an application that forwards the events owns the queue, its bound and the count of what it drops. A panic in f is logged and changes nothing the server does; a call of runtime.Goexit ends the handling of the packet in hand, as in any callback. The event is a copy.
+WithSecurityEvents makes the server report the security events of [SecurityEventKind](#type-securityeventkind) to f. f is called synchronously on the goroutine that detected the event: the TCP connection's for most (while it runs, that connection waits), a goroutine of its own for the events of the UDP socket (malformed datagrams, discovery limits; at most 64 wait, and those beyond are dropped and counted, Server.DroppedEvents; Close does not wait for a call in progress), the decision's goroutine for the EventDecision of a UDP discovery request, the goroutine of a connection refused at LimitTCPConnections, after that connection closed and without Close waiting for it (one report at a time, see SecurityEvent.Count), the server's report lane for the EventCIPConnectionClosed of a connection that timed out, that ended with its TCP connection or that Close or Shutdown ended, and for the EventConnectionClosed, EventConnectionRefused and EventHandshakeFailed of a TCP connection that ended while the server serves (one call at a time, never on the timer, the I/O connection or the TCP connection that ended, nor on the caller of Close; at most 64 wait, and those beyond are dropped and counted, Server.DroppedReports), and the caller's for Disconnect and CloseConnection. It must return at once; an application that forwards the events owns the queue, its bound and the count of what it drops. A panic in f is logged and changes nothing the server does; a call of runtime.Goexit ends the handling of the packet in hand, as in any callback. The event is a copy.
 
 #### func WithSlot
 
@@ -1046,7 +1046,7 @@ DroppedEvents returns the number of security events of the UDP socket (malformed
 func (s *Server) DroppedReports() uint64
 ```
 
-DroppedReports returns the number of ended connections whose report (the log entry, the security event EventCIPConnectionClosed and ServerMetrics.OnConnectionClosed) was not made: because 64 reports waited for the ones before them, or because the server closed first. Only the reports of connections that end on a goroutine of the server's (by timeout) wait in that queue; see WithSecurityEvents.
+DroppedReports returns the number of ended connections whose report (the log entry, the security event EventCIPConnectionClosed and ServerMetrics.OnConnectionClosed), or TCP connections whose end (the security event that reports it and Metrics.OnDisconnect), was not reported: because 64 reports waited for the ones before them, or because the server closed first. The reports of CIP connections that end on a goroutine of the server's (by timeout) or with their TCP connection, and those of TCP connections that end while the server serves, wait in that queue; see WithSecurityEvents.
 
 #### func (Server) HandleSymbols
 

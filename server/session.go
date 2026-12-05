@@ -129,10 +129,7 @@ func (s *Server) serveConn(c net.Conn, w *workers.Worker) {
 			s.log.Warn("TLS handshake failed", "remote", ss.remote.String(), "error", err)
 			// The connection's slot is released with it.
 			ss.close()
-			ss.observe(SecurityEvent{Kind: EventHandshakeFailed, Peer: Peer{Conn: ss.id, Remote: ss.remote}, Err: err})
-			if m := s.opts.metrics; m != nil {
-				ss.call("Metrics.OnDisconnect", func() { m.OnDisconnect(ss.remote, err) })
-			}
+			ss.reportEnd(EventHandshakeFailed, Peer{Conn: ss.id, Remote: ss.remote}, err)
 			return
 		}
 		_ = tc.SetDeadline(time.Time{})
@@ -141,10 +138,7 @@ func (s *Server) serveConn(c net.Conn, w *workers.Worker) {
 	}
 	if err := s.authorize(ss.ctx, &Operation{Kind: OpConnection, Peer: ss.peer()}); err != nil {
 		ss.close()
-		ss.observe(SecurityEvent{Kind: EventConnectionRefused, Peer: ss.peer(), Err: err})
-		if m := s.opts.metrics; m != nil {
-			ss.call("Metrics.OnDisconnect", func() { m.OnDisconnect(ss.remote, err) })
-		}
+		ss.reportEnd(EventConnectionRefused, ss.peer(), err)
 		return
 	}
 	ss.observe(SecurityEvent{Kind: EventConnectionOpened, Peer: ss.peer()})
@@ -245,9 +239,37 @@ func (ss *session) finish(err error) {
 	if errors.Is(err, io.EOF) || s.ctx.Err() != nil || ss.byApp.Load() {
 		err = nil
 	}
-	ss.observe(SecurityEvent{Kind: EventConnectionClosed, Peer: ss.peer(), Err: err})
+	ss.reportEnd(EventConnectionClosed, ss.peer(), err)
+}
+
+// reportEnd reports the end of the TCP connection, which has given its
+// place back (s.conns): the security event kind and Metrics.OnDisconnect.
+// While the server serves, they go to the report lane, so that a consumer
+// that blocks holds the lane, not one goroutine per TCP connection that
+// ends. Once Shutdown began, no connection is accepted any more: they are
+// reported on the session goroutine, which Shutdown waits for within its
+// bound.
+func (ss *session) reportEnd(kind SecurityEventKind, p Peer, err error) {
+	s := ss.s
+	if s.opts.events == nil && s.opts.metrics == nil {
+		return
+	}
+	if s.ctx.Err() == nil {
+		s.reports.push(closedReport{end: kind, peer: p, remote: ss.remote, err: err})
+		return
+	}
+	ss.observe(SecurityEvent{Kind: kind, Peer: p, Err: err})
 	if m := s.opts.metrics; m != nil {
 		ss.call("Metrics.OnDisconnect", func() { m.OnDisconnect(ss.remote, err) })
+	}
+}
+
+// reportEnd makes the report r of a TCP connection's end on the report
+// lane.
+func (s *Server) reportEnd(r closedReport) {
+	s.observe(SecurityEvent{Kind: r.end, Peer: r.peer, Err: r.err})
+	if m := s.opts.metrics; m != nil {
+		s.call("Metrics.OnDisconnect", func() { m.OnDisconnect(r.remote, r.err) })
 	}
 }
 

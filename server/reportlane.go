@@ -14,19 +14,22 @@ import (
 // report lane; reports beyond it are dropped and counted.
 const maxQueuedReports = 64
 
-// closedReport is the report of a connection that ended: a log entry, a
-// security event and ServerMetrics.OnConnectionClosed.
+// closedReport is the report of a connection that ended. For a CIP
+// connection: a log entry, a security event and
+// ServerMetrics.OnConnectionClosed. For a TCP connection (end set): the
+// security event end and Metrics.OnDisconnect.
 type closedReport struct {
 	peer   Peer
 	remote net.Addr
 	info   ethernetip.ConnectionInfo
 	err    error
+	end    SecurityEventKind
 }
 
 // reportLane reports ended connections on a goroutine of its own, so that
 // the goroutine that ended them (a Class 3 inactivity timer, an I/O
-// connection's watchdog) runs no application code and holds nothing while
-// that code runs. It holds at most maxQueuedReports; a report that finds it
+// connection's watchdog, the session goroutine of a TCP connection that
+// ended) runs no application code and holds nothing while that code runs. It holds at most maxQueuedReports; a report that finds it
 // full is dropped and counted (Server.DroppedReports). At most one goroutine
 // runs the application's code, whatever the number of connections that end.
 // close stops it: it waits for an idle goroutine, which ends at once, never
@@ -107,7 +110,11 @@ func (l *reportLane) run(exited chan struct{}) {
 		l.queue = append(l.queue[:0], l.queue[1:]...)
 		l.calling = true
 		l.mu.Unlock()
-		l.s.cm.reportClosed(r)
+		if r.end != 0 {
+			l.s.reportEnd(r)
+		} else {
+			l.s.cm.reportClosed(r)
+		}
 	}
 }
 
@@ -164,10 +171,13 @@ func (l *reportLane) inProgress() bool {
 
 // DroppedReports returns the number of ended connections whose report (the
 // log entry, the security event EventCIPConnectionClosed and
-// ServerMetrics.OnConnectionClosed) was not made: because 64 reports
-// waited for the ones before them, or because the server closed first.
-// Only the reports of connections that end on a goroutine of the server's
-// (by timeout) wait in that queue; see WithSecurityEvents.
+// ServerMetrics.OnConnectionClosed), or TCP connections whose end (the
+// security event that reports it and Metrics.OnDisconnect), was not
+// reported: because 64 reports waited for the ones before them, or because
+// the server closed first. The reports of CIP connections that end on a
+// goroutine of the server's (by timeout) or with their TCP connection, and
+// those of TCP connections that end while the server serves, wait in that
+// queue; see WithSecurityEvents.
 func (s *Server) DroppedReports() uint64 {
 	s.reports.mu.Lock()
 	defer s.reports.mu.Unlock()
