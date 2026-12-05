@@ -84,8 +84,11 @@ func TestSupersede(t *testing.T) {
 	}
 	l.Close()
 	testenv.NoGoroutine(t, "latest.(*Lane).run")
-	l.Signal() // after Close: nothing
+	l.Signal() // after Close: counted, not delivered
 	l.Close()  // idempotent
+	if n := l.Discarded(); n != 1 {
+		t.Fatalf("discarded %d, want 1 (the signal after Close)", n)
+	}
 	select {
 	case v := <-g.got:
 		t.Fatalf("%d delivered after Close", v)
@@ -108,6 +111,9 @@ func TestCloseAbandons(t *testing.T) {
 	recv(t, done, "Close")
 	if !l.Calling() {
 		t.Fatal("the abandoned call is not counted")
+	}
+	if n := l.Discarded(); n != 1 {
+		t.Fatalf("discarded %d, want 1 (the value waiting at Close)", n)
 	}
 	testenv.Abandoned(t, "latest.(*gate).deliver")
 	g.hold.Store(false)
@@ -261,6 +267,46 @@ func TestAccountedLane(t *testing.T) {
 	if n := calls.Load(); n != 1 {
 		t.Fatalf("%d deliveries, want 1", n)
 	}
+	waitDiscarded(t, l, 1)
+}
+
+func waitDiscarded(t *testing.T, l *Lane, want uint64) {
+	t.Helper()
+	deadline := time.Now().Add(testenv.LeakWait)
+	for l.Discarded() != want {
+		if time.Now().After(deadline) {
+			t.Fatalf("discarded %d, want %d", l.Discarded(), want)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// TestAccountedLaneDrains (C6, graceful drain): Close of an accounted lane
+// still delivers the value waiting behind the call in progress, within the
+// group's bound; nothing is discarded.
+func TestAccountedLaneDrains(t *testing.T) {
+	var g workers.Group
+	g1 := newGate()
+	l := NewIn(&g, g1.deliver)
+	g1.hold.Store(true)
+	g1.value.Store(1)
+	l.Signal()
+	recv(t, g1.entered, "the first delivery")
+	g1.value.Store(2)
+	l.Signal()
+	l.Close()
+	g1.hold.Store(false)
+	close(g1.release)
+	if n := g.Wait(context.Background()); n != 0 {
+		t.Fatalf("Wait abandoned %d", n)
+	}
+	if a, b := recv(t, g1.got, "the first value"), recv(t, g1.got, "the waiting value"); a != 1 || b != 2 {
+		t.Fatalf("delivered %d, %d; want 1, 2", a, b)
+	}
+	if n := l.Discarded(); n != 0 {
+		t.Fatalf("discarded %d", n)
+	}
+	testenv.NoGoroutine(t, "latest.(*Lane).run")
 }
 
 // TestAccountedLaneIdle: an idle accounted lane's goroutine ends at Close,
@@ -278,4 +324,5 @@ func TestAccountedLaneIdle(t *testing.T) {
 	l2 := NewIn(&g, func() { t.Error("delivered after the group stopped") })
 	l2.Signal()
 	l2.Close()
+	waitDiscarded(t, l2, 1)
 }

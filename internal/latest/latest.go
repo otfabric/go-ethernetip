@@ -15,16 +15,25 @@
 // [Lane.Close] stops the lane. It waits for the lane's goroutine only when
 // that goroutine is idle, which ends at once; a goroutine inside the
 // application's code is not waited for: it is counted ([Lane.Calling])
-// until that code returns, then it ends and delivers nothing more. A Close
-// called from the application's code, on the lane's goroutine or on
-// another one it waits for, therefore never waits for itself.
+// until that code returns. A Close called from the application's code, on
+// the lane's goroutine or on another one it waits for, therefore never
+// waits for itself.
 //
 // A lane made with [NewIn] belongs to its owner's [workers.Group]: its
 // goroutine is a worker of the group and calls deliver inside
-// [workers.Worker.App]. The owner closes the lane before it waits for the
-// group, which then waits for a call in progress within its bound and
-// counts it as abandoned past it (Abandoned, AbandonedRunning); nothing is
-// delivered once the group stopped.
+// [workers.Worker.App]. Its Close is a graceful drain: a value that waits
+// when Close is called is still delivered, after the call in progress, if
+// any. The owner closes the lane before it waits for the group, which then
+// waits for that delivery within its bound and counts it as abandoned past
+// it (Abandoned, AbandonedRunning). A value that is not delivered because
+// the group stopped, or because its worker was abandoned first, is counted
+// ([Lane.Discarded]).
+//
+// A lane made with [New] has no bound to drain within: its Close discards
+// a value that waits, and counts it ([Lane.Discarded]).
+//
+// A value signalled after Close is not delivered either, and is counted
+// the same way.
 package latest
 
 import (
@@ -46,6 +55,9 @@ type Lane struct {
 	closed     bool          // Close was called
 	exited     chan struct{} // closed when the goroutine ends; nil without one
 	superseded uint64
+	discarded  uint64
+	entered    bool   // deliver was entered; owned by the lane's goroutine
+	call       func() // deliver, recording entered
 }
 
 // New returns a lane whose goroutine calls deliver for the latest signal.
@@ -55,7 +67,9 @@ type Lane struct {
 // that goroutine (runtime.Goexit), a new goroutine takes over the signals
 // that wait.
 func New(deliver func()) *Lane {
-	return &Lane{deliver: deliver, wake: make(chan struct{}, 1)}
+	l := &Lane{deliver: deliver, wake: make(chan struct{}, 1)}
+	l.call = func() { l.entered = true; l.deliver() }
+	return l
 }
 
 // NewIn is New for a lane whose goroutine is a worker of g, the owner's
@@ -67,12 +81,13 @@ func NewIn(g *workers.Group, deliver func()) *Lane {
 }
 
 // Signal reports that a new value is stored. When the previous one was not
-// taken yet, it is superseded and counted. Signal does nothing after
-// Close.
+// taken yet, it is superseded and counted. After Close the value is not
+// delivered; it is counted (Discarded).
 func (l *Lane) Signal() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.closed {
+		l.discarded++
 		return
 	}
 	if l.waiting {
@@ -113,9 +128,9 @@ func (l *Lane) run(exited chan struct{}, w *workers.Worker) {
 		l.calling = false
 		close(exited)
 		l.exited = nil
-		if !returned && l.waiting && !l.closed {
+		if !returned && l.waiting {
 			// Ended by the application's code (runtime.Goexit): a
-			// value waits.
+			// value waits, to deliver or, past Close, to drain.
 			l.start()
 		}
 	}()
@@ -126,7 +141,8 @@ func (l *Lane) run(exited chan struct{}, w *workers.Worker) {
 			<-l.wake
 			l.mu.Lock()
 		}
-		if l.closed {
+		if !l.waiting {
+			// Closed, and nothing to drain.
 			l.mu.Unlock()
 			returned = true
 			return
@@ -135,13 +151,24 @@ func (l *Lane) run(exited chan struct{}, w *workers.Worker) {
 		l.mu.Unlock()
 		if w == nil {
 			l.deliver()
-		} else if !w.App(l.deliver) {
-			// The group stopped: nothing more is delivered.
-			l.mu.Lock()
-			l.calling = false
-			l.mu.Unlock()
-			returned = true
-			return
+		} else {
+			l.entered = false
+			if !w.App(l.call) {
+				// The group stopped, or w was abandoned: nothing more
+				// is delivered, and what waits is counted.
+				l.mu.Lock()
+				l.calling = false
+				if !l.entered {
+					l.discarded++
+				}
+				if l.waiting {
+					l.waiting = false
+					l.discarded++
+				}
+				l.mu.Unlock()
+				returned = true
+				return
+			}
 		}
 		l.mu.Lock()
 		l.calling = false
@@ -149,19 +176,25 @@ func (l *Lane) run(exited chan struct{}, w *workers.Worker) {
 	}
 }
 
-// Close stops the lane: nothing is delivered after the call in progress,
-// if any. It waits for an idle goroutine to end, never for one inside
-// deliver (see [Lane.Calling]). Close is idempotent.
+// Close stops the lane. A lane made with NewIn still delivers the value
+// that waits, if any, within its group's bound; a lane made with New
+// discards it and counts it (Discarded). Close waits for an idle goroutine
+// to end, never for one inside deliver or about to enter it (see
+// [Lane.Calling]). Close is idempotent.
 func (l *Lane) Close() {
 	l.mu.Lock()
 	l.closed = true
-	exited, calling := l.exited, l.calling
+	if l.waiting && l.group == nil {
+		l.waiting = false
+		l.discarded++
+	}
+	exited, busy := l.exited, l.calling || l.waiting
 	l.mu.Unlock()
 	select {
 	case l.wake <- struct{}{}:
 	default:
 	}
-	if exited != nil && !calling {
+	if exited != nil && !busy {
 		<-exited
 	}
 }
@@ -172,6 +205,16 @@ func (l *Lane) Superseded() uint64 {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.superseded
+}
+
+// Discarded returns the number of values that were not delivered because
+// the lane closed first (see [Lane.Close]): a value that waited when the
+// group stopped or when its worker was abandoned, a value that waited at
+// Close of a lane without a group, and a value signalled after Close.
+func (l *Lane) Discarded() uint64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.discarded
 }
 
 // Calling reports whether the lane's goroutine is inside the application's
