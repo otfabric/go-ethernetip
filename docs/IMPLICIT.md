@@ -94,10 +94,14 @@ report no further state.
 `OnInput` runs on a delivery goroutine of the `IO`, not on the endpoint's
 receiving goroutine: the endpoint's `OnData` stores the input (`Input`)
 and signals, and `OnInput` is called with the latest input. An input
-that arrives while an earlier one waits replaces it and is counted
-(`IO.Superseded`), so a slow `OnInput` delays no connection and no
-timeout. `IO.Close` and `Scanner.Close` do not wait for an `OnInput` call
-in progress, from any goroutine, and nothing is delivered after it.
+that arrives while an earlier one waits replaces it, so a slow `OnInput`
+delays no connection and no timeout; the next call reports how many were
+replaced (`missed`; `IO.Superseded` counts them all). `IO.Close` and
+`Scanner.Close` wait for an `OnInput` call in progress, and for the input
+that waits behind it, within their bound; past it the call is counted
+(`Abandoned`) and the input not delivered too (`IO.Discarded`). Called
+from `OnInput`, they do not wait for its goroutine. Nothing is delivered
+after them.
 Direct users of `implicit` get the same model. `implicit.Config.OnData` is
 called from the connection's mailbox on a delivery goroutine of the
 connection's, never on the receiving goroutine every connection of the
@@ -109,8 +113,11 @@ run before the first); no application code runs at production.
 `Stats.Repeated` counts the productions without new data since the
 previous one: an application that falls behind its RPI sees it grow, and
 signals stale data to the consumer with idle (`run` false).
-`Connection.Close` and `Endpoint.Close` do not wait for an `OnData` call
-in progress, called from it or not, and nothing is delivered after it.
+`Connection.Close` and `Endpoint.Close` wait for an `OnData` call in
+progress, and for the data that waits behind it, within their bound; past
+it the call is counted (`Abandoned`) and the data not delivered too
+(`Stats.Discarded`). Called from `OnData`, they do not wait for its
+goroutine. Nothing is delivered after them.
 A callback that does not return normally is logged at Error level with
 its stack: after `OnData` and `OnInput` the delivery goes on; after
 `OnState` the state change stands.

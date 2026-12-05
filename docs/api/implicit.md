@@ -144,10 +144,13 @@ type Config struct {
 	// datagram replaced before it was delivered is not delivered: missed
 	// is the number of such datagrams since the previous call, and
 	// Stats.Overwritten counts them all. data is only valid during the
-	// call. Close and Shutdown, of the connection or of the endpoint, wait
-	// for an OnData call in progress within their bound (WithCloseTimeout)
-	// and past it count it as abandoned (Endpoint.Abandoned); nothing is
-	// delivered once they returned. OnData may call them: called from
+	// call. Close and Shutdown, of the connection or of the endpoint,
+	// still deliver data that waits when they begin, and wait for that
+	// call and for one in progress within their bound (WithCloseTimeout);
+	// past it they count the call as abandoned (Endpoint.Abandoned), and
+	// data not delivered by then is counted (Stats.Discarded). A
+	// connection that times out delivers the data that waits too. Nothing
+	// is delivered once they returned. OnData may call them: called from
 	// OnData, they count its goroutine as abandoned instead of waiting for
 	// it. When OnData does not return normally, the failure is logged with
 	// its stack, off the delivery goroutine (the logger never delays the
@@ -198,10 +201,10 @@ type Connection struct {
 	// last consumed
 	// a datagram was consumed
 
-	// delivering is set while an OnData call that started before the
-	// connection closed runs; timeoutEnded once OnTimeout returned. A
-	// connection that timed out stays among those Endpoint.Close closes
-	// until both are over.
+	// delivering is set while an OnData call runs; timeoutEnded once
+	// OnTimeout returned. A connection that timed out stays among those
+	// Endpoint.Close closes until both are over, and until data that
+	// waited then was delivered (inWaiting).
 
 	// out and outRun are the data and run/idle of the next production
 	// (SetProduced); outSet reports SetProduced since the previous one.
@@ -474,6 +477,12 @@ type EndpointStats struct {
 	// waited for the calls before them, or because the endpoint closed
 	// first. The connections' counters (Connection.Stats) count them.
 	IOReportsDropped uint64
+	// DroppedLogEntries are the endpoint's log entries that were not
+	// written: the failures of OnData and of the IOMetrics calls, which
+	// its log lane writes off the delivery goroutines, when 256 entries
+	// waited for the logger, or when Close or Shutdown stopped the lane
+	// first.
+	DroppedLogEntries uint64
 	// ReceiveErrors are reads from the socket that failed (such as an ICMP
 	// error the system reports on it); SendErrors are datagrams of the
 	// endpoint's connections that were not sent. Both are logged at Debug
@@ -610,6 +619,11 @@ type Stats struct {
 	// at zero, and its growth shows late or absent updates. To tell the
 	// consumer that the data is stale, give it with run false (idle).
 	Repeated uint64
+	// Discarded counts the new data consumed that OnData was not called
+	// with because the connection closed first: data that waited when
+	// Close or Shutdown began, or when the connection timed out, and was
+	// not delivered within their bound.
+	Discarded uint64
 }
 ```
 

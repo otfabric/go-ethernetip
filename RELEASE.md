@@ -1,5 +1,159 @@
 # go-ethernetip Releases
 
+## v0.17.0
+
+**Date:** 2026-12-05
+**Previous release:** v0.16.0
+
+## Summary
+
+A minor release on v0.16.0 that closes the remaining unbounded or
+unaccounted paths of the CONC-R01 and CONC-R02 remediation (engineering
+policy 1.10):
+
+- `server.WithTLS` and `client.WithTLS` refuse a `tls.Config.Rand`, which
+  crypto/tls reads after the handshake on the library's goroutines and on
+  the caller of `Close`.
+- The scanner sends its Forward_Close requests on goroutines of its IOs,
+  all under one deadline, so `Close` and `Shutdown` run no client hook on
+  their caller and stay within their bound.
+- `Close` and `Shutdown` deliver a value that waits (`OnWrite`, `OnData`,
+  `OnInput`, the server's UDP security events) within their bound and
+  count what they discard past it.
+- The client allows one abandoned connection attempt and one abandoned
+  session reader of a `WithDialer` transport at a time, and `Close` from
+  that transport's `Read` no longer waits for its own goroutine.
+- `scanner.IOConfig.OnInput` reports the inputs superseded before each
+  call.
+
+Breaking in API and behaviour (docs/upgrading.md has code for each
+change).
+
+Consumers in the organisation (go.mod search of otfabric, 2026-12-05):
+ethernetipctl (v0.11.0) and ethernetip-interop (`own/go-ethernetip`), both
+pinning v0.16.0. Both set `scanner.IOConfig.OnInput`
+(ethernetipctl `internal/eip/io.go`, ethernetip-interop
+`own/go-ethernetip/main.go`) and need the added `missed` parameter in their
+bumps. Neither sets a `tls.Config.Rand` or a server `WithTLS`.
+ethernetipctl's `WithDialer` dialer wraps `net.Dialer` and returns its
+`*net.TCPConn`, which honours its context and `Close`, so the new refusals
+of the client do not apply to it. Neither reads `Abandoned` or
+`DroppedEvents`.
+
+## Changes
+
+### Breaking
+
+- **scanner**: `IOConfig.OnInput` is `func(data []byte, run bool, missed
+  uint64)` (was `func(data []byte, run bool)`). `missed` is the number of
+  inputs that a later one replaced since the previous call; delivery stays
+  latest-value, and `IO.Superseded()` stays the cumulative total. Who
+  notices: every application that sets `OnInput`; it does not compile until
+  the parameter is added.
+- **server, client**: `WithTLS` refuses a configuration with a non-nil
+  `Rand` (`ErrInvalidOption`); before, crypto/tls read it after the
+  handshake for each record it wrote with some cipher suites (TLS 1.2 CBC),
+  alerts and close_notify included, on the server's session goroutines and
+  the client's reader, and on the caller of `Close` and `Shutdown`, with no
+  bound. A server configuration returned by `GetConfigForClient` with a
+  `Rand` now fails that handshake (`EventHandshakeFailed`). Who notices: an
+  application that sets `tls.Config.Rand`; leave it unset, and crypto/tls
+  uses crypto/rand.
+- **scanner**: `Close`, `Shutdown` and `IO.Close` send each Forward_Close on
+  a goroutine of the IO, all at once, within min(ctx, `WithCloseTimeout`);
+  past it the call is counted (`Abandoned`, `AbandonedRunning`) and
+  canceled, and `IO.Close` returns an error naming the Forward_Close.
+  Before, they were sent on the caller one after another, each bounded by
+  ctx and the client's timeout only, and the client's request hooks ran on
+  the caller. Who notices: a caller that relied on a slow target's
+  Forward_Close finishing past the close timeout, and an application whose
+  client metrics hooks block, which now sees `Abandoned` rise instead of a
+  blocked `Close`.
+- **server, implicit, scanner**: a value that waits behind a call in
+  progress of `Assembly.OnWrite`, `implicit.Config.OnData` or
+  `scanner.IOConfig.OnInput` when `Close` or `Shutdown` begins is delivered
+  within the bound, and counted past it (`Assembly.Discarded`,
+  `implicit.Stats.Discarded`, `IO.Discarded`). Before, it was dropped and
+  not counted. Who notices: those callbacks may get one more call while
+  `Close` runs.
+- **server**: the UDP security events still queued at `Shutdown` are
+  reported within the bound, and the rest, with any event made after
+  `Shutdown`, are counted in `DroppedEvents`. Before, they were discarded
+  and not counted. Who notices: a `WithSecurityEvents` consumer that sees
+  events during `Shutdown`, or monitoring that expects `DroppedEvents` to
+  stay unchanged at `Shutdown`.
+- **server**: an I/O connection timeout no longer raises `Abandoned` (of
+  the server and of its I/O endpoint); before, each timeout counted one.
+  Who notices: monitoring that reads `Abandoned`.
+- **client**: while a connection attempt abandoned past its bound (a
+  `WithDialer` `Dialer` or a TLS callback that ignores its context) has not
+  returned, `Connect` and reconnects (`WithAutoReconnect`) fail at once
+  with `ErrConnectFailed` and `ErrBusy` and dial nothing. Before, each
+  attempt started a new dial, and abandoned dials could pile up. Who
+  notices: an application whose transport ignores its context; a retry
+  loop sees `ErrBusy` instead of another timeout.
+- **client**: the reader of a `WithDialer` session that ended other than
+  by `Close` is abandoned and counted (`Abandoned`, `AbandonedRunning` until
+  its `Read` returns) when it is still inside the connection's `Read`
+  100 ms after the connection's `Close`; `Connect` waits for it within its
+  own context and fails with `ErrConnectFailed` and `ErrBusy` while it is
+  abandoned. Before, each reconnect left one more reader inside `Read`,
+  uncounted. Who notices: a `WithDialer` transport whose `Read` does not
+  return once `Close` is called.
+- **client**: `Close` called from a `WithDialer` connection's `Read`
+  returns at once and counts the reader, its own goroutine, as abandoned;
+  before, it waited for it until `WithCloseTimeout`. Who notices: code that
+  calls `Close` from `Read`.
+
+### Additions
+
+- `server.Assembly.Discarded() uint64`, `implicit.Stats.Discarded`,
+  `scanner.IO.Discarded() uint64`: values not delivered because the
+  connection closed first.
+- `implicit.EndpointStats.DroppedLogEntries`,
+  `scanner.Scanner.DroppedLogEntries() uint64`: the log entries the
+  endpoint's and the scanner's logging goroutines dropped.
+
+### Fixes
+
+- **scanner**: a reopen attempt that `Close` abandoned opens nothing once
+  `Close` began; before, it could still open the I/O connection and the
+  target's connection, then close them again outside the accounting.
+
+### Corrections to v0.16.0
+
+The v0.16.0 summary said that no type calls application code on the caller
+of `Close` or `Shutdown` past its bound, and that application-supplied
+connections and TLS session caches are bounded. That did not hold for the
+scanner's Forward_Close hooks, for `tls.Config.Rand`, or across repeated
+abandoned `WithDialer` attempts and readers; v0.17.0 makes it hold. The
+client `WithTLS` documentation ("after the handshake no application code
+runs on the session's reader") and the server `Shutdown` documentation
+("calls no application code on its caller") are corrected the same way.
+
+### Tests
+
+New regression and coverage tests, by package:
+
+- **server**: `TestTLSApplicationRandNotUsedAfterHandshake`,
+  `TestWithTLSRefusesRand`, `TestTLSConfigForClientWithRandFailsHandshake`,
+  `TestShutdownAccountsForUDPEvents`, `TestEventsAfterCloseCounted`,
+  `TestShutdownEventLaneFromConsumer`, `TestShutdownAccountsForPendingOnWrite`,
+  `TestIOTimeoutIsNotAbandoned`, `TestBlockingHandlerHoldsItsSession`.
+- **implicit**: `TestEndpointLogDropsCounted`;
+  `TestCloseWaitsForOnDataWithinBound` now expects the waiting value.
+- **scanner**: `TestCloseRunsNoClientHookOnItsCaller`,
+  `TestShutdownForwardClosesWithinOneBound`, `TestCloseDeliversWaitingInput`,
+  `TestOnInputReportsMissed`, `TestClosedReopenOpensNothing`,
+  `TestLogDropsCounted`.
+- **client**: `TestTLSApplicationRandNotUsedAfterHandshake`,
+  `TestAbandonedDialsBounded`, `TestReadersBoundedAcrossReconnects`,
+  `TestCloseFromDialerConnReadNoSelfWait`,
+  `TestReconnectWaitsForReaderWithinContext`.
+- **internal**: `TestAccountedLaneDrains`, `TestOverrunReported`; the
+  module's tests now fail when a `Close` or `Shutdown` joins a goroutine
+  in the library's own code for 1 s past its bound.
+
 ## v0.16.0
 
 **Date:** 2026-12-05

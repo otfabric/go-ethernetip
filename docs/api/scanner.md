@@ -34,16 +34,20 @@ DefaultCloseTimeout is how long Scanner.Close and IO.Close wait for application 
 ```go
 type IO struct {
 
+	// inWaiting is set while an input waits for OnInput; missed counts the
+	// inputs it replaced since the previous call, superseded all of them.
+
 	// lane delivers the input to OnInput (deliver) on a worker of wg;
 	// delivered is the copy it hands over, owned by the lane's goroutine.
 
-	// delivering is set while an OnInput call that started before the
-	// connection ended runs: a connection that ended by a timeout stays
-	// among those Scanner.Close closes until it returned.
+	// delivering is set while an OnInput call runs: a connection that
+	// ended by a timeout stays among those Scanner.Close closes until it
+	// returned, and until an input that waited then was delivered.
 
 	// wg counts the reopen goroutine and the lane's goroutine, and the
 	// application code they run (internal/workers); rg counts the
-	// goroutine that reports StateDisconnected for Close.
+	// goroutines of Close's report of StateDisconnected and of its
+	// Forward_Close.
 
 }
 ```
@@ -56,7 +60,15 @@ IO is an open I/O connection. It is safe for concurrent use.
 func (io *IO) Close(ctx context.Context) error
 ```
 
-Close stops the exchange and closes the connection with Forward\_Close (bounded by ctx). It waits for the application code in progress on the connection's goroutines (a reopen attempt, OnInput, OnState) within ctx and the scanner's WithCloseTimeout, whichever ends first: past that it abandons and counts it (see Scanner.Shutdown). It reports StateDisconnected to OnState on a goroutine of the connection's, which it waits for within the same bound: Close runs no application code on its caller but the client's request code of the Forward\_Close. On a connection that ended by a timeout, Close only waits for an OnInput call still in progress, likewise. Close is idempotent: of concurrent calls, one closes the connection and the others return nil.
+Close stops the exchange and closes the connection with Forward\_Close. It waits for the application code in progress on the connection's goroutines (a reopen attempt, OnInput, OnState) within ctx and the scanner's WithCloseTimeout, whichever ends first: past that it abandons and counts it (see Scanner.Shutdown). It reports StateDisconnected to OnState on a goroutine of the connection's, and sends the Forward\_Close on another (the client's request code runs the client's hooks), which it waits for within the same bound; past it, it counts them as abandoned too, and the Forward\_Close is canceled. Close runs no application code on its caller. On a connection that ended by a timeout, Close only waits for an OnInput call still in progress, likewise. Close is idempotent: of concurrent calls, one closes the connection and the others return nil.
+
+#### func (IO) Discarded
+
+```go
+func (io *IO) Discarded() uint64
+```
+
+Discarded returns the number of inputs OnInput was not called for because the connection closed first: an input that waited when Close or Shutdown began and was not delivered within their bound, or that arrived after the connection ended. It is cumulative.
 
 #### func (IO) Done
 
@@ -128,7 +140,7 @@ Stats returns the counters of the current implicit connection.
 func (io *IO) Superseded() uint64
 ```
 
-Superseded returns the number of inputs OnInput was not called for because a later input replaced them before they were delivered.
+Superseded returns the number of inputs OnInput was not called for because a later input replaced them before they were delivered: the sum of the missed counts OnInput was called with, and of those of an input not delivered (Discarded). It is cumulative.
 
 ### type IOConfig
 
@@ -212,21 +224,27 @@ type IOConfig struct {
 	// delivery goroutine of the IO, never on the endpoint's receiving
 	// goroutine: the input is stored (Input) when the datagram arrives,
 	// and OnInput is then called with the latest input. An input that
-	// arrives while an earlier one waits for delivery replaces it: that
-	// input is not delivered and is counted (Superseded). A slow OnInput
-	// therefore delays no I/O connection and no connection timeout; it
-	// only sees fewer inputs. data is only valid during the call. Close
-	// and Shutdown, of the IO or of its Scanner, wait for an OnInput call
-	// in progress within their bound (WithCloseTimeout) and past it count
-	// it as abandoned (Scanner.Abandoned); nothing is delivered once they
-	// returned. OnInput may call the methods of the IO and of its Scanner,
+	// arrives while an earlier one waits for delivery replaces it: the
+	// cyclic I/O it carries is a state, of which the latest is the one to
+	// act on. The input replaced is not delivered: missed is the number of
+	// such inputs since the previous call, so that each one is accounted
+	// for at the delivery that follows it, and IO.Superseded counts them
+	// all. A slow OnInput therefore delays no I/O connection and no
+	// connection timeout; it only sees fewer inputs, and is told how many
+	// it did not see. data is only valid during the call. Close and
+	// Shutdown, of the IO or of its Scanner, still deliver an input that
+	// waits when they begin, and wait for that call and for one in
+	// progress within their bound (WithCloseTimeout); past it they count
+	// the call as abandoned (Scanner.Abandoned), and an input not
+	// delivered by then is counted (IO.Discarded). Nothing is delivered
+	// once they returned. OnInput may call the methods of the IO and of its Scanner,
 	// Close included: called from OnInput, Close counts its goroutine as
 	// abandoned instead of waiting for it. When it does not return
 	// normally, the failure is logged with its stack, off the delivery
 	// goroutine (the logger never delays the next delivery), and the
 	// connection goes on; when it calls runtime.Goexit, a new delivery
 	// goroutine goes on.
-	OnInput func(data []byte, run bool)
+	OnInput func(data []byte, run bool, missed uint64)
 	// OnState is called when the connection's state changes, on the
 	// goroutine that changes it: the caller of Open (StateConnecting,
 	// StateConnected, and StateDisconnected when Open fails), and the
@@ -367,7 +385,15 @@ AbandonedRunning returns the number of the goroutines Abandoned counts whose app
 func (s *Scanner) Close(ctx context.Context) error
 ```
 
-Close closes every connection of the scanner (with Forward\_Close, within ctx) and its own endpoint: Shutdown, except for the error. It returns nil, or the error of closing its endpoint's socket; Abandoned counts the goroutines it stopped waiting for.
+Close closes every connection of the scanner (with Forward\_Close, within the bound of Shutdown) and its own endpoint: Shutdown, except for the error. It returns nil, or the error of closing its endpoint's socket; Abandoned counts the goroutines it stopped waiting for.
+
+#### func (Scanner) DroppedLogEntries
+
+```go
+func (s *Scanner) DroppedLogEntries() uint64
+```
+
+DroppedLogEntries returns the number of the scanner's log entries that were not written: the failures of OnInput, which its log lane writes off the delivery goroutines, when 256 entries waited for the logger, or when Close or Shutdown stopped the lane first. It is cumulative.
 
 #### func (Scanner) Endpoint
 
@@ -391,4 +417,4 @@ Open opens an I/O connection with Forward\_Open and starts exchanging data: the 
 func (s *Scanner) Shutdown(ctx context.Context) error
 ```
 
-Shutdown closes every connection of the scanner (with Forward\_Close, within ctx) and its own endpoint. It waits for the application code in progress on the goroutines of the scanner, of its connections and of its own endpoint (OnState and the logger on a connection's own goroutines, OnInput, the client's Dialer and TLS callbacks and metrics in a reopen attempt, the application code of the endpoint's other users) until ctx ends or WithCloseTimeout passed, whichever comes first: one deadline for all of them, and a ctx without a deadline is bounded too. Past it, Shutdown still waits for the library's own work, but no longer for application code: its goroutine is counted (Abandoned, AbandonedRunning), what it returns is not used (a connection an abandoned reopen attempt opens is closed again), nothing is delivered once Shutdown returned, and Shutdown returns an error that matches ethernetip.ErrClosed and the error of the bound that ended, when one did, with their number. Called from application code (OnState, OnInput), Shutdown does not wait for the one goroutine of a connection left inside application code, which may be its caller: it counts it as abandoned at once. Each connection reports StateDisconnected to OnState on a goroutine of its own, which Shutdown waits for within the same deadline: Shutdown runs no application code on its caller but the client's request code of the Forward\_Close (see client.Client). Shutdown and Close are idempotent.
+Shutdown closes every connection of the scanner (with Forward\_Close) and its own endpoint. It waits for the application code in progress on the goroutines of the scanner, of its connections and of its own endpoint (OnState and the logger on a connection's own goroutines, OnInput, the client's Dialer and TLS callbacks and metrics in a reopen attempt, the application code of the endpoint's other users) until ctx ends or WithCloseTimeout passed, whichever comes first: one deadline for all of them, and a ctx without a deadline is bounded too. Past it, Shutdown still waits for the library's own work, but no longer for application code: its goroutine is counted (Abandoned, AbandonedRunning), what it returns is not used (an abandoned reopen attempt opens no connection once it returns, and closes the target's again), nothing is delivered once Shutdown returned, and Shutdown returns an error that matches ethernetip.ErrClosed and the error of the bound that ended, when one did, with their number. Called from application code (OnState, OnInput), Shutdown does not wait for the one goroutine of a connection left inside application code, which may be its caller: it counts it as abandoned at once. Each connection reports StateDisconnected to OnState on a goroutine of its own, and sends its Forward\_Close on another (the client's request code runs the client's hooks: its metrics, its Dialer and TLS callbacks); the Forward\_Closes of all connections go out at once, and Shutdown waits for them and for the reports within the same deadline, past which it counts them as abandoned too, and the Forward\_Closes are canceled. Shutdown runs no application code on its caller. Shutdown and Close are idempotent.

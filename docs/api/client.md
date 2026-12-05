@@ -112,11 +112,20 @@ type Client struct {
 	// lateAbandoned counts the application code that runs after Shutdown
 	// stopped waiting (goApp); lateRunning those still running.
 
+	// dialing is set from the start of a connection attempt's transport
+	// until it returned, also past the bound Connect waits for it: one
+	// attempt's application code runs at a time (dial).
+
 	// turn admits WithMaxPending unconnected requests at a time.
 
 	// attempt is the connection attempt in progress, if any: Connect is
 	// single-flight, and its other callers wait for it within their own
 	// context.
+
+	// ended is the last session over a WithDialer connection that was
+	// lost, until its reader ended: a new attempt waits for that reader
+	// within its context, and fails while it is abandoned inside the
+	// connection's Read (Connect).
 
 	// queued holds the state changes to report to the state handler, in
 	// the order they happened; announcing is set while a goroutine reports
@@ -152,7 +161,7 @@ New returns a client for the target at addr ("host:port"; the port defaults to 4
 func (c *Client) Abandoned() uint64
 ```
 
-Abandoned returns the number of the client's goroutines abandoned inside application code, over the life of the client: those Close and Shutdown stopped waiting for past their bound (the state handler, a metrics hook, a security event, the logger, the ClientSessionCache, a connection attempt, a WithDialer connection's method), the goroutine of the application code that called them, a connection attempt or a WithDialer connection's Write that did not return within its bound and 100 ms more, and a WithDialer connection's Close that runs after Shutdown returned. It is cumulative; AbandonedRunning says how many still run.
+Abandoned returns the number of the client's goroutines abandoned inside application code, over the life of the client: those Close and Shutdown stopped waiting for past their bound (the state handler, a metrics hook, a security event, the logger, the ClientSessionCache, a connection attempt, a WithDialer connection's method), the goroutine of the application code that called them, a connection attempt or a WithDialer connection's Write that did not return within its bound and 100 ms more, the reader of an ended session still inside a WithDialer connection's Read 100 ms after the connection's Close started, and a WithDialer connection's Close that runs after Shutdown returned. It is cumulative; AbandonedRunning says how many still run.
 
 #### func (Client) AbandonedRunning
 
@@ -187,6 +196,8 @@ func (c *Client) Connect(ctx context.Context) error
 Connect dials the target and registers a session. It does nothing when the client is connected. It fails with an error that matches ErrConnectFailed and wraps the cause.
 
 Connect is single-flight: while one attempt is in progress, other calls wait for it, each within its own context bounded by WithTimeout, and return its result. The attempt's transport runs on a goroutine of the client's: the Dialer, the methods of the connection it returns, the TLS handshake with the configuration's callbacks, and the RegisterSession exchange. Connect waits for it until its context, bounded by WithTimeout, ends, and 100 ms more; past that the attempt fails with an error that also matches ErrTimeout, its goroutine is abandoned and counted (Abandoned, AbandonedRunning until it returns), and a connection it returns later is closed there. Shutdown waits for that goroutine within its bound. Then, on Connect's caller and with no lock held, the client reports a failed TLS handshake (WithSecurityEvents) and calls Metrics.OnConnect and, for RegisterSession, Metrics.OnPacketSent and OnPacketReceived. The state handler is called on a goroutine of the client's, never on Connect's caller, which may return before: StateConnecting, then StateConnected or StateDisconnected. The session's reader runs before StateConnected is reported, so the state handler may send requests; a session lost at once is reported after StateConnected.
+
+The application code of one connection attempt runs at a time: while the transport of an abandoned attempt has not returned, Connect, and a reconnect (WithAutoReconnect), fail at once with an error that matches ErrConnectFailed and ErrBusy, and dial nothing. Likewise, when a session over a WithDialer connection ended, Connect waits within its context for that session's reader to leave the connection's Read; a reader still inside Read 100 ms after the connection's Close started is abandoned and counted (Abandoned, AbandonedRunning until Read returns), and Connect fails with the same error until that Read returns.
 
 #### func (Client) Do
 
@@ -737,7 +748,9 @@ func WithTLS(cfg *tls.Config) Option
 
 WithTLS runs the session over TLS: EtherNet/IP over TLS, the encapsulation protocol inside a TLS stream (port 2221 by default). This is TLS support, not CIP Security: the I/O connections of a scanner on this client still run on UDP in the clear, and the configuration is not checked against CIP Security's versions or cipher suites. The certificate is verified against ServerName or, when it is empty, the host dialed (as tls.Dial does), with RootCAs or the system's roots.
 
-Each connection uses a copy of cfg. Its callbacks (VerifyConnection, VerifyPeerCertificate, GetClientCertificate, Time, KeyLogWriter, the ClientSessionCache's Get) run during the handshake, on the goroutine of the connection attempt, which Connect and Shutdown bound (see Client.Connect). After the handshake no application code runs on the session's reader: a ClientSessionCache's Put is handed to a goroutine of the client's, at most 16 waiting (those beyond are dropped and counted, DropStats.TLSSessionsDropped), and Time is not called any more: a session ticket's time is the time Time gave at the end of the handshake plus the time elapsed since. Renegotiation is never accepted: a cfg whose Renegotiation is not tls.RenegotiateNever is refused with ErrInvalidOption.
+Each connection uses a copy of cfg. Its callbacks (VerifyConnection, VerifyPeerCertificate, GetClientCertificate, Time, KeyLogWriter, the ClientSessionCache's Get) run during the handshake, on the goroutine of the connection attempt, which Connect and Shutdown bound (see Client.Connect). After the handshake none of these callbacks runs on the session's reader or on Close's caller: a ClientSessionCache's Put is handed to a goroutine of the client's, at most 16 waiting (those beyond are dropped and counted, DropStats.TLSSessionsDropped), and Time is not called any more: a session ticket's time is the time Time gave at the end of the handshake plus the time elapsed since. A KeyLogWriter is written only during the handshake.
+
+cfg.Rand must be nil: crypto/tls reads it for every record it writes with some cipher suites, alerts and close\_notify included, on the session's reader and on Close's caller, where no bound applies. A cfg with a Rand is refused with ErrInvalidOption; crypto/tls then uses crypto/rand. Renegotiation is never accepted: a cfg whose Renegotiation is not tls.RenegotiateNever is refused with ErrInvalidOption.
 
 #### func WithTimeout
 

@@ -4,6 +4,84 @@ What to check in an application when it moves to a release with changes
 under "### Breaking" in RELEASE.md. Releases that are not listed need no
 change.
 
+## v0.17.0
+
+### `WithTLS` refuses `tls.Config.Rand`
+
+`server.WithTLS` and `client.WithTLS` refuse a configuration with a `Rand`
+(`ErrInvalidOption`); a server configuration that `GetConfigForClient`
+returns with a `Rand` fails that handshake (`EventHandshakeFailed`).
+crypto/tls reads `Rand` for records it writes after the handshake (with
+TLS 1.2 CBC suites, alerts and close_notify included), on the library's
+goroutines and on the caller of `Close`. Leave it unset; crypto/tls then
+uses crypto/rand:
+
+```go
+cfg := &tls.Config{Certificates: []tls.Certificate{cert}} // Rand unset
+s, err := server.New(server.WithTLS(cfg))
+```
+
+### `scanner.IOConfig.OnInput` reports missed inputs
+
+`OnInput` carries cyclic I/O and keeps its latest-value delivery. It now
+gets the number of inputs a later one replaced since its previous call,
+the way `implicit.Config.OnData` does; `IO.Superseded()` stays the
+cumulative total:
+
+```go
+// v0.16.0
+cfg.OnInput = func(data []byte, run bool) { use(data, run) }
+
+// v0.17.0
+cfg.OnInput = func(data []byte, run bool, missed uint64) {
+	if missed > 0 {
+		log.Printf("%d inputs superseded before this one", missed)
+	}
+	use(data, run)
+}
+```
+
+### A value that waits at `Close` is delivered within the bound
+
+`Assembly.OnWrite`, `implicit.Config.OnData` and `scanner.IOConfig.OnInput`
+may get one more call while `Close` or `Shutdown` runs: the value that
+waited behind the call in progress. Past the bound it is counted instead:
+
+```go
+_ = s.Shutdown(ctx)
+log.Printf("OnWrite values not delivered: %d", asm.Discarded())
+// implicit: conn.Stats().Discarded; scanner: io.Discarded()
+```
+
+The server's UDP security events still queued at `Shutdown` are reported
+within the bound too, and the rest are counted in `DroppedEvents()`.
+
+### The scanner's Forward_Close runs off the caller of `Close`
+
+`Scanner.Close`, `Scanner.Shutdown` and `IO.Close` send each Forward_Close
+on a goroutine of the IO, all at once, within min(ctx, `WithCloseTimeout`);
+past it the call is counted (`Abandoned`, `AbandonedRunning`) and
+`IO.Close` returns an error naming the Forward_Close. A slow target that
+must see its Forward_Close needs a larger close timeout:
+
+```go
+s, err := scanner.New(c, scanner.WithCloseTimeout(10*time.Second))
+```
+
+### The client refuses a connection attempt while an abandoned one runs
+
+While a `WithDialer` `Dialer` (or TLS callback) abandoned past its bound
+has not returned, or the reader of an ended session is still inside a
+`WithDialer` connection's `Read` 100 ms after its `Close`, `Connect` and
+reconnects fail at once with `ErrConnectFailed` and `ErrBusy`. Retry
+later, and make the transport honour its context and `Close`:
+
+```go
+if err := c.Connect(ctx); errors.Is(err, ethernetip.ErrBusy) {
+	time.Sleep(time.Second) // the abandoned attempt still runs; retry later
+}
+```
+
 ## v0.16.0
 
 ### `Shutdown(ctx)` is bounded by the close timeout
@@ -53,6 +131,12 @@ o.HandleService(0x4B, func(ctx context.Context, r *server.Request) cip.Response 
 Read the number from the error of `Shutdown`, or from `Abandoned()` and
 `AbandonedRunning()`.
 
+```go
+if err := s.Shutdown(ctx); err != nil {
+	log.Printf("shutdown: %v; abandoned %d, still running %d", err, s.Abandoned(), s.AbandonedRunning())
+}
+```
+
 ### The server writes its log entries on a goroutine of its own
 
 Entries reach the logger after the call that made them returned, one at a
@@ -76,7 +160,12 @@ for !rec.has("connection accepted") {
 of `Assembly.OnWrite`, `implicit.Config.OnData`, `scanner.IOConfig.OnInput`,
 `IOMetrics`, the server's `WithSecurityEvents` and `ServerMetrics` reports
 and its UDP discovery decisions, and count it in `Abandoned` past the bound.
-No code change; a callback that blocks makes `Close` take up to its bound.
+A callback that blocks makes `Close` take up to its bound; to shorten it,
+lower the bound:
+
+```go
+s, err := server.New(server.WithCloseTimeout(500 * time.Millisecond))
+```
 
 ### The scanner reports `StateDisconnected` on the IO's goroutine
 

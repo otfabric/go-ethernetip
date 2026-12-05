@@ -48,7 +48,7 @@ func runLeakChecked(m runner, wait time.Duration, out io.Writer) int {
 		overruns.Add(1)
 		_, _ = fmt.Fprintf(out, "overrun: a worker stayed in the library's code %v past the bound\n%s\n", waited.Round(time.Millisecond), strings.Join(stacks(), "\n\n"))
 	})
-	defer workers.SetOverrunHook(previous)
+	defer func() { _ = workers.SetOverrunHook(previous) }()
 	before := goroutineIDs(stacks())
 	code := m.Run()
 	if code != 0 {

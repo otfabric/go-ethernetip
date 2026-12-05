@@ -65,6 +65,14 @@ func (a *Assembly) Data() []byte
 
 Data returns a copy of the data.
 
+#### func (Assembly) Discarded
+
+```go
+func (a *Assembly) Discarded() uint64
+```
+
+Discarded returns the number of I/O writes OnWrite was not called for because the server closed first: a write still waiting when Close or Shutdown reached its bound, or one stored after them.
+
 #### func (Assembly) Instance
 
 ```go
@@ -89,7 +97,7 @@ func (a *Assembly) OnWrite(f func(data []byte, run bool))
 
 OnWrite sets a function called with the new data whenever an originator writes the assembly, by an I/O connection (with its run/idle state), by Set\_Attribute\_Single (run true) or, for a configuration assembly, by the configuration data of a Forward\_Open (run true); data is only valid during the call.
 
-For Set\_Attribute\_Single and configuration data it is called on the request's session goroutine, as a handler of the request. For I/O data it is called on a delivery goroutine of the assembly, never on the I/O endpoint's receiving goroutine: the data and run state are stored (Data, Run) when the datagram arrives, and OnWrite is then called with the latest of them. Data that arrives while an earlier write waits for delivery replaces it: that write is not delivered and is counted (Superseded). A slow OnWrite therefore delays no I/O connection and no connection timeout; it only sees fewer writes. Server.Close and Server.Shutdown wait for an I/O OnWrite in progress within their bound; past it they count it (Server.Abandoned), and nothing more is delivered once it returns.
+For Set\_Attribute\_Single and configuration data it is called on the request's session goroutine, as a handler of the request. For I/O data it is called on a delivery goroutine of the assembly, never on the I/O endpoint's receiving goroutine: the data and run state are stored (Data, Run) when the datagram arrives, and OnWrite is then called with the latest of them. Data that arrives while an earlier write waits for delivery replaces it: that write is not delivered and is counted (Superseded). A slow OnWrite therefore delays no I/O connection and no connection timeout; it only sees fewer writes. Server.Close and Server.Shutdown still deliver the I/O write that waits when they are called, after the OnWrite call in progress, and wait for both within their bound; past it they count the call in progress (Server.Abandoned), nothing more is delivered once it returns, and a write that is then not delivered is counted (Discarded).
 
 When it does not return normally, the failure is logged with its stack: the data stays written, a Set\_Attribute\_Single is answered with general status 0x10 (device state conflict), a Forward\_Open is refused with it, and I/O delivery goes on. When it calls runtime.Goexit, the data stays written too: I/O delivery goes on with a new delivery goroutine; otherwise the request is not answered (see [Object](#type-object)).
 
@@ -619,6 +627,8 @@ func WithTLS(cfg *tls.Config) Option
 
 WithTLS serves explicit messages over TLS: EtherNet/IP over TLS, the encapsulation protocol inside a TLS stream (port 2221). This is TLS support, not CIP Security, and it turns nothing else off: Listen still opens the I/O endpoint, the Class 0/1 connections a Forward\_Open over TLS opens run on it unprotected (refuse them with [WithAuthorizer](#func-withauthorizer) for secure-only operation), and another server of the application's may serve plain EtherNet/IP. The configuration is used as given; require client certificates with ClientAuth, and the peer's verified certificate is in Peer.TLS ([Peer.Verified](#func-peer-verified)). Listen opens no UDP socket on the TLS port (its UDP side is EtherNet/IP over DTLS, not implemented). A handshake that has not ended after 10 seconds fails.
 
+The application's TLS callbacks run during the handshake, which the server accounts as application code (see Server.Shutdown). A random source of the application's (tls.Config.Rand) would also run after it: crypto/tls reads it for records it writes (with some cipher suites) and for the close\_notify of a connection's Close, on the server's goroutines and on Shutdown's caller. WithTLS therefore refuses a configuration with a Rand (ErrInvalidOption); crypto/tls then uses crypto/rand. When GetConfigForClient is set, the server uses a copy of cfg whose GetConfigForClient fails the handshake when the configuration the application's returns has a Rand; the handshake is reported as EventHandshakeFailed.
+
 ### type Ownership
 
 ```go
@@ -1055,7 +1065,7 @@ DiscoveryRefusals returns the counts of the UDP discovery requests the server di
 func (s *Server) DroppedEvents() uint64
 ```
 
-DroppedEvents returns the number of security events of the UDP socket (malformed datagrams, discovery limits, discovery decisions that did not return normally) that were not reported, because WithSecurityEvents had not yet taken the 64 before them. Those still waiting when Shutdown stops the UDP socket's events are not reported and not counted.
+DroppedEvents returns the number of security events of the UDP socket (malformed datagrams, discovery limits, discovery decisions that did not return normally) that were not reported: because WithSecurityEvents had not yet taken the 64 before them, or because the server closed first. Shutdown reports those that wait within its bound; it drops and counts those still waiting then, and those made after it.
 
 #### func (Server) DroppedLogEntries
 
@@ -1167,7 +1177,7 @@ SetIdentityStatus sets the status word of the Identity object.
 func (s *Server) Shutdown(ctx context.Context) error
 ```
 
-Shutdown stops the server: listeners close, sessions end, every connection is closed. It waits for the server's goroutines to end, the application code in progress on them included, until ctx ends or WithCloseTimeout elapses, whichever comes first: context.Background() waits for WithCloseTimeout. Past that bound it still waits for the library's own work, which ends once the sockets are closed, but no longer for the goroutines inside application code (a request handler, Object.ServeCIP, the Authorizer, also for UDP discovery, a TLS handshake and its callbacks, an application listener's Accept and Close, the methods of the connections it accepted (UseListeners), a security event, a metrics hook, an I/O Assembly.OnWrite, a report of LimitTCPConnections, the application's logger): they are counted (Abandoned, AbandonedRunning), what they return is not used (no reply is sent, a decision refuses, a handshake fails), and no application code starts on the server's goroutines once Shutdown returned, apart from the Close of an application's connection that is due then (see UseListeners). It then returns an error that matches ethernetip.ErrClosed, and ctx's error when the bound was reached, with the number abandoned. Shutdown calls no application code on its caller; nothing is logged about the abandoned goroutines.
+Shutdown stops the server: listeners close, sessions end, every connection is closed. It waits for the server's goroutines to end, the application code in progress on them included, until ctx ends or WithCloseTimeout elapses, whichever comes first: context.Background() waits for WithCloseTimeout. Past that bound it still waits for the library's own work, which ends once the sockets are closed, but no longer for the goroutines inside application code (a request handler, Object.ServeCIP, the Authorizer, also for UDP discovery, a TLS handshake and its callbacks, an application listener's Accept and Close, the methods of the connections it accepted (UseListeners), a security event, a metrics hook, an I/O Assembly.OnWrite, a report of LimitTCPConnections, the application's logger): they are counted (Abandoned, AbandonedRunning), what they return is not used (no reply is sent, a decision refuses, a handshake fails), and no application code starts on the server's goroutines once Shutdown returned, apart from the Close of an application's connection that is due then (see UseListeners). It then returns an error that matches ethernetip.ErrClosed, and ctx's error when the bound was reached, with the number abandoned. Shutdown calls no application code on its caller (the close\_notify of a TLS connection reads crypto/rand: WithTLS refuses a tls.Config.Rand); nothing is logged about the abandoned goroutines.
 
 Shutdown called from application code that the library runs (a handler, a callback, a hook, the logger, of this server or of another component) does not wait for one goroutine of the server's inside application code once it is the only one left: it may be the caller's own. That goroutine is counted as abandoned (Abandoned), and Shutdown's error reports it.
 
