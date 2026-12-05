@@ -212,3 +212,51 @@ func TestPacketReportAllocations(t *testing.T) {
 		t.Fatalf("%v allocations per packet", a)
 	}
 }
+
+// TestWriteFailureReportedOnCaller: a session lost to a failed write is
+// reported on the goroutine of the request that saw the failure, before
+// the request returns; the session's reader runs nothing of it.
+func TestWriteFailureReportedOnCaller(t *testing.T) {
+	_, addr := startServer(t)
+	fail := &atomic.Bool{}
+	var reported atomic.Bool
+	c := dialT(t, addr, WithDialer(failDialer{fail}), WithStateHandler(func(s ethernetip.State, err error) {
+		if s == ethernetip.StateDisconnected && errors.Is(err, ethernetip.ErrConnectionLost) {
+			reported.Store(true)
+		}
+	}))
+	fail.Store(true)
+	if _, err := c.Identity(ctxT(t)); !errors.Is(err, ethernetip.ErrConnectionLost) {
+		t.Fatalf("request = %v, want ErrConnectionLost", err)
+	}
+	if !reported.Load() {
+		t.Fatal("the lost session was not reported before the request returned")
+	}
+}
+
+// TestWithCloseTimeout: Close waits for the state handler as long as
+// WithCloseTimeout says, then abandons it and counts it; a timeout that is not positive
+// is refused.
+func TestWithCloseTimeout(t *testing.T) {
+	for _, d := range []time.Duration{0, -time.Second} {
+		if _, err := New("127.0.0.1", WithCloseTimeout(d)); !errors.Is(err, ethernetip.ErrInvalidOption) {
+			t.Errorf("WithCloseTimeout(%v) = %v, want ErrInvalidOption", d, err)
+		}
+	}
+	f := newFakeTarget(t, nil)
+	h := newLossHandler()
+	defer close(h.release)
+	c := dialT(t, f.addr(), WithStateHandler(h.handle), WithCloseTimeout(50*time.Millisecond))
+	f.close()
+	<-h.entered
+	start := time.Now()
+	if err := c.Close(); err != nil {
+		t.Fatalf("Close = %v", err)
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("Close took %v with a close timeout of 50ms", d)
+	}
+	if n := c.Abandoned(); n != 1 {
+		t.Fatalf("Abandoned = %d, want 1", n)
+	}
+}
