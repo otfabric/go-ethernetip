@@ -23,7 +23,6 @@ import (
 	"github.com/otfabric/go-ethernetip/encap"
 	"github.com/otfabric/go-ethernetip/implicit"
 	"github.com/otfabric/go-ethernetip/internal/callback"
-	"github.com/otfabric/go-ethernetip/internal/goid"
 	"github.com/otfabric/go-ethernetip/internal/logx"
 	"github.com/otfabric/go-ethernetip/internal/workers"
 )
@@ -39,7 +38,10 @@ import (
 // it serves.
 type Server struct {
 	opts options
+	// log writes the server's entries on logs, a goroutine of s.wg: no
+	// goroutine of the server calls the application's logger otherwise.
 	log  *logx.Logger
+	logs *logx.Lane
 	sm   ethernetip.ServerMetrics
 
 	jitterState atomic.Uint64 // see jitter
@@ -54,6 +56,7 @@ type Server struct {
 	sessions  map[uint32]*session
 	conns     map[*session]bool // every TCP connection, registered or not
 	tcp       net.Listener
+	tcpAddr   net.Addr // tcp's address, taken when it was given (serveOn)
 	udp       *net.UDPConn
 	io        *implicit.Endpoint
 	ownIO     bool
@@ -62,6 +65,10 @@ type Server struct {
 	// wg counts the server's goroutines and the application code they
 	// run: Shutdown joins them within its bound (internal/workers).
 	wg workers.Group
+	// lateAbandoned counts the application code that runs after Shutdown
+	// stopped waiting (goApp); lateRunning those still running.
+	lateAbandoned atomic.Uint64
+	lateRunning   atomic.Int64
 
 	identity   *identityObject
 	assemblies *assemblyObject
@@ -80,10 +87,10 @@ type Server struct {
 	limitReporting atomic.Bool
 	limitRemote    atomic.Pointer[net.Addr]
 	// udpDecisions counts the Authorizer's decisions on UDP discovery
-	// requests in progress, each on a goroutine of its own, at most
-	// maxUDPDecisions, and udpPlaces their senders' shares; udpEvents
+	// requests in progress, each on a goroutine of its own in s.wg, at
+	// most maxUDPDecisions, and udpPlaces their senders' shares; udpEvents
 	// reports the security events of the UDP socket and udpRefused logs
-	// its refusals, both off its goroutine.
+	// its refusals, both off its goroutine, on goroutines of s.wg.
 	udpDecisions atomic.Int32
 	udpPlaces    udpDecisionPlaces
 	udpEvents    *eventLane
@@ -112,7 +119,6 @@ func New(opts ...Option) (*Server, error) {
 	_, _ = rand.Read(seed[:])
 	s := &Server{
 		opts:       o,
-		log:        logx.New(o.logger, "server"),
 		ctx:        ctx,
 		cancel:     cancel,
 		objects:    map[cip.Class]Object{},
@@ -121,6 +127,8 @@ func New(opts ...Option) (*Server, error) {
 		ttl:        1,
 		inactivity: o.inactivity,
 	}
+	s.logs = logx.NewLane(&s.wg)
+	s.log = logx.New(o.logger, "server").OnLane(s.logs)
 	s.sm, _ = o.metrics.(ethernetip.ServerMetrics)
 	s.udpEvents = &eventLane{s: s, wake: make(chan struct{}, 1)}
 	s.reports = newReportLane(s)
@@ -256,6 +264,22 @@ func (s *Server) Listen(addr string) error {
 // I/O endpoint, which the server shares with others (it is not closed by
 // the server). Call Serve next. The server calls the listener's methods
 // without holding its own lock: they may call the server.
+//
+// The listener and the connections it accepts are the application's code.
+// UseListeners asks the listener's address once, on its caller (Addr
+// returns that address). Accept runs on Serve's goroutine, and each
+// connection's methods (RemoteAddr and LocalAddr once, then Read, Write,
+// the deadlines) on that connection's goroutine, inside the server's
+// accounting: Close and Shutdown wait for a call in progress within their
+// bound and count it as abandoned past it (Abandoned, AbandonedRunning);
+// a method that does not return normally ends the connection. The
+// listener's and the connections' Close run on goroutines of the server's,
+// never on the caller of Shutdown or Disconnect: Shutdown waits for them
+// within its bound and counts those it abandons. A connection whose Close
+// is due after Shutdown stopped waiting is still closed, on a goroutine of
+// its own, and counted as abandoned at once. An address that is not a
+// *net.TCPAddr is kept as its network and text, taken inside the
+// accounting.
 func (s *Server) UseListeners(l net.Listener, udp *net.UDPConn, io *implicit.Endpoint) error {
 	if l == nil || io == nil {
 		return invalidOption("nil listener or I/O endpoint")
@@ -264,9 +288,12 @@ func (s *Server) UseListeners(l net.Listener, udp *net.UDPConn, io *implicit.End
 }
 
 func (s *Server) serveOn(l net.Listener, udp *net.UDPConn, ep *implicit.Endpoint, ownIO bool) error {
+	// Before locking: l may be the application's listener (UseListeners),
+	// whose Addr is application code, on the application's goroutine.
+	addr := ownAddr(l.Addr())
 	s.mu.Lock()
 	if !s.closed && !s.listening {
-		s.tcp, s.udp, s.io, s.ownIO, s.listening = l, udp, ep, ownIO, true
+		s.tcp, s.tcpAddr, s.udp, s.io, s.ownIO, s.listening = l, addr, udp, ep, ownIO, true
 		s.mu.Unlock()
 		return nil
 	}
@@ -291,7 +318,7 @@ func (s *Server) serveOn(l net.Listener, udp *net.UDPConn, ep *implicit.Endpoint
 // and returns ethernetip.ErrClosed.
 func (s *Server) Serve() error {
 	s.mu.Lock()
-	l, udp := s.tcp, s.udp
+	l, addr, udp := s.tcp, s.tcpAddr, s.udp
 	if s.closed {
 		// Close may already be waiting for the goroutines: none may start.
 		s.mu.Unlock()
@@ -309,7 +336,7 @@ func (s *Server) Serve() error {
 		uw := s.wg.Add()
 		go s.serveUDP(udp, uw)
 	}
-	s.log.Info("serving", "tcp", l.Addr().String(), "io", s.io.LocalAddr().String())
+	s.log.Info("serving", "tcp", addr.String(), "io", s.io.LocalAddr().String())
 	var delay time.Duration
 	for {
 		c, err := s.accept(w, l, app)
@@ -327,21 +354,17 @@ func (s *Server) Serve() error {
 		}
 		delay = 0
 		cw := s.wg.Add()
-		go s.serveConn(c, cw)
+		go s.serveConn(c, cw, app)
 	}
 }
 
 // Addr returns the TCP address the server listens on, or nil before
-// Listen.
+// Listen: the listener's address when it was given (Listen,
+// UseListeners).
 func (s *Server) Addr() net.Addr {
 	s.mu.Lock()
-	l := s.tcp
-	s.mu.Unlock()
-	if l == nil {
-		return nil
-	}
-	// After unlocking: l may be the application's listener (UseListeners).
-	return l.Addr()
+	defer s.mu.Unlock()
+	return s.tcpAddr
 }
 
 // UDPAddr returns the address of the UDP explicit socket, or nil.
@@ -364,43 +387,56 @@ func (s *Server) IOAddr() netip.AddrPort {
 	return s.io.LocalAddr()
 }
 
-// Close stops the server: Shutdown bounded by WithCloseTimeout (5 s by
-// default). It returns nil; Abandoned counts the goroutines it stopped
-// waiting for.
+// Close stops the server: it is Shutdown(context.Background()), bounded
+// by WithCloseTimeout (5 s by default). It returns nil; Abandoned counts
+// the goroutines it stopped waiting for.
 func (s *Server) Close() error {
-	ctx, cancel := context.WithTimeout(context.Background(), s.opts.closeTimeout)
-	defer cancel()
-	_ = s.Shutdown(ctx)
+	_ = s.Shutdown(context.Background())
 	return nil
 }
 
 // Shutdown stops the server: listeners close, sessions end, every
 // connection is closed. It waits for the server's goroutines to end, the
-// request handlers in progress included, until ctx ends. Past that bound
-// it still waits for the library's own work, which ends once the sockets
-// are closed, but no longer for the goroutines inside application code (a
-// request handler, Object.ServeCIP, the Authorizer, a TLS handshake and
-// its callbacks, an application listener's Accept, a security event, a
-// metrics hook): they are counted (Abandoned), what they return is not
-// used (no reply is sent, a decision refuses, a handshake fails), and no
-// application code starts on the server's goroutines once Shutdown
-// returned. It then returns an error that matches ethernetip.ErrClosed
-// and ctx's error, with the number abandoned, and logs it.
+// application code in progress on them included, until ctx ends or
+// WithCloseTimeout elapses, whichever comes first: context.Background()
+// waits for WithCloseTimeout. Past that bound it still waits for the
+// library's own work, which ends once the sockets are closed, but no
+// longer for the goroutines inside application code (a request handler,
+// Object.ServeCIP, the Authorizer, also for UDP discovery, a TLS handshake
+// and its callbacks, an application listener's Accept and Close, the
+// methods of the connections it accepted (UseListeners), a security event,
+// a metrics hook, an I/O Assembly.OnWrite, a report of LimitTCPConnections,
+// the application's logger): they are counted (Abandoned,
+// AbandonedRunning), what they return is not used (no reply is sent, a
+// decision refuses, a handshake fails), and no application code starts on
+// the server's goroutines once Shutdown returned, apart from the Close of
+// an application's connection that is due then (see UseListeners). It
+// then returns an error that matches ethernetip.ErrClosed, and ctx's
+// error when the bound was reached, with the number abandoned. Shutdown
+// calls no application code on its caller; nothing is logged about the
+// abandoned goroutines.
 //
-// Shutdown called on a session goroutine, from a handler, does not wait for
-// that goroutine, which ends when the handler returns. Nor does it wait for
-// the Authorizer's decisions on UDP discovery requests, for the security
-// events of the UDP socket or for a report of LimitTCPConnections in
-// progress: they are counted until they return, what they decide is not
-// answered, and no such report starts once Shutdown returned. The reports
-// of the connections Shutdown ends, and of those that timed out before
-// (security events, ServerMetrics, logging), are made on a goroutine of
-// the server's own, never on Shutdown's caller, until ctx ends; those
-// still waiting then are dropped and counted (DroppedReports), and one in
-// progress is counted until it returns. Shutdown and Close are
+// Shutdown called from application code that the library runs (a
+// handler, a callback, a hook, the logger, of this server or of another
+// component) does not wait for one goroutine of the server's inside
+// application code once it is the only one left: it may be the caller's
+// own. That goroutine is counted as abandoned (Abandoned), and Shutdown's
+// error reports it.
+//
+// The reports of the connections Shutdown ends, and of those that timed
+// out before (security events, ServerMetrics, logging), are made on a
+// goroutine of the server's own, never on Shutdown's caller, within the
+// bound; those still waiting then are dropped and counted
+// (DroppedReports). Called from application code, Shutdown does not wait
+// for a report in progress, which may be its caller. The log entries of
+// the server are written on a goroutine of the server's own as well:
+// Shutdown waits within the bound for those made before it closes that
+// goroutine, after the reports; those made later, or still waiting then,
+// are dropped and counted (DroppedLogEntries). Shutdown and Close are
 // idempotent: a second call returns nil at once.
 func (s *Server) Shutdown(ctx context.Context) error {
-	caller := goid.ID()
+	ctx, cancel := context.WithTimeout(ctx, s.opts.closeTimeout)
+	defer cancel()
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -413,12 +449,8 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	// Every TCP connection, not only the registered ones: one that never
 	// registers would otherwise hold Close until its inactivity timeout.
 	sessions := make([]*session, 0, len(s.conns))
-	var own *session
 	for ss := range s.conns {
 		sessions = append(sessions, ss)
-		if caller != 0 && ss.goroutine == caller {
-			own = ss
-		}
 	}
 	delayed := s.delayed
 	s.delayed = nil
@@ -432,7 +464,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		}
 	}
 	if l != nil {
-		_ = l.Close()
+		s.closeListener(l, !ownIO)
 	}
 	if udp != nil {
 		_ = udp.Close()
@@ -448,16 +480,10 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		epN = ep.Abandoned() - before
 	}
 	// No I/O connection writes an assembly any more: the deliveries to
-	// OnWrite stop, without waiting for one in progress.
+	// OnWrite stop; s.wg waits for one in progress.
 	s.assemblies.closeLanes()
-	if own != nil {
-		// Called from a handler on the session goroutine own: it no longer
-		// counts in s.wg, and reads no further request.
-		own.counted = false
-		s.wg.Done(own.w)
-	}
 	// No UDP datagram is read any more: the security events of the UDP
-	// socket and the logs of its refusals stop, without waiting for one in
+	// socket and the logs of its refusals stop; s.wg waits for one in
 	// progress.
 	s.udpEvents.close()
 	s.udpRefused.lane.Close()
@@ -465,27 +491,53 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	// is reported within the bound, the rest is dropped and counted.
 	s.reports.drain(ctx)
 	s.reports.close()
+	// Then the log entries made so far, those of the reports included.
+	s.logs.Drain(ctx)
+	s.logs.Close()
 	if n := uint64(s.wg.Wait(ctx)) + epN; n > 0 {
-		s.log.Warn("shutdown abandoned application code", "goroutines", n)
-		return fmt.Errorf("%w: %w: %d goroutines abandoned in application code", ethernetip.ErrClosed, context.Cause(ctx), n)
+		if cause := context.Cause(ctx); cause != nil {
+			return fmt.Errorf("%w: %w: %d goroutines abandoned in application code", ethernetip.ErrClosed, cause, n)
+		}
+		return fmt.Errorf("%w: %d goroutines abandoned in application code", ethernetip.ErrClosed, n)
 	}
 	return nil
 }
 
 // Abandoned returns the number of the server's goroutines that Close and
 // Shutdown stopped waiting for because they were inside application code
-// past their bound, its I/O endpoint's included when the server opened it
-// (Listen).
+// (see Shutdown), and the Closes of an application's connections that ran
+// after Shutdown returned (see UseListeners), its I/O endpoint's included
+// when the server opened it (Listen). It is cumulative: a goroutine stays
+// counted once its application code returned.
 func (s *Server) Abandoned() uint64 {
 	s.mu.Lock()
 	ep, own := s.io, s.ownIO
 	s.mu.Unlock()
-	n := s.wg.Abandoned()
+	n := s.wg.Abandoned() + s.lateAbandoned.Load()
 	if ep != nil && own {
 		n += ep.Abandoned()
 	}
 	return n
 }
+
+// AbandonedRunning returns the number of the goroutines counted by
+// Abandoned whose application code has not returned yet, its I/O
+// endpoint's included when the server opened it (Listen).
+func (s *Server) AbandonedRunning() uint64 {
+	s.mu.Lock()
+	ep, own := s.io, s.ownIO
+	s.mu.Unlock()
+	n := s.wg.AbandonedRunning() + uint64(s.lateRunning.Load())
+	if ep != nil && own {
+		n += ep.AbandonedRunning()
+	}
+	return n
+}
+
+// DroppedLogEntries returns the number of the server's log entries that
+// were not written: 256 entries waited for the application's logger, or
+// the server had closed its logging goroutine (Shutdown).
+func (s *Server) DroppedLogEntries() uint64 { return s.logs.Dropped() }
 
 // maxTCPConns returns the limit of open TCP connections: room for the
 // registered sessions, as many connections again that have not registered

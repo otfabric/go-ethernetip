@@ -47,7 +47,7 @@ type Request struct {
 //
 // The handlers of a request (ServeCIP, a [SymbolHandler], a
 // [ServiceFunc], the functions of an [Attribute], the reset handler) may
-// call the server's methods, Close included (see [Server.Close]). A
+// call the server's methods, Close included (see [Server.Shutdown]). A
 // handler that does not return normally is logged with its stack, at
 // Error level, and its request is answered with general status 0x10
 // (device state conflict); the session goes on, and within a Multiple

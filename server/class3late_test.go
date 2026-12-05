@@ -119,8 +119,8 @@ func (k *timeoutSink) observe(e SecurityEvent) {
 
 // TestClass3TimeoutReportAtClose (C11): Server.Close returns, past its
 // bound, while the report of a Class 3 timeout blocks; that report is
-// counted until it returns, its goroutine is the only one left, and then
-// none is.
+// counted as abandoned (Abandoned, and AbandonedRunning until it returns),
+// its goroutine is the only one left, and then none is.
 func TestClass3TimeoutReportAtClose(t *testing.T) {
 	k := &timeoutSink{entered: make(chan struct{}), release: make(chan struct{})}
 	s := startServer(t, WithSecurityEvents(k.observe), WithCloseTimeout(50*time.Millisecond))
@@ -144,14 +144,14 @@ func TestClass3TimeoutReportAtClose(t *testing.T) {
 	case <-time.After(testenv.LeakWait):
 		t.Fatal("Close waits for the report of a timeout")
 	}
-	if !s.reports.inProgress() {
-		t.Fatal("the report in progress is not counted")
+	if n, r := s.Abandoned(), s.AbandonedRunning(); n != 1 || r != 1 {
+		t.Fatalf("Abandoned = %d, AbandonedRunning = %d while the report blocks, want 1 and 1", n, r)
 	}
 	testenv.Abandoned(t, "server.(*timeoutSink).observe")
 	close(k.release)
 	testenv.NoGoroutine(t, "server.")
-	if s.reports.inProgress() {
-		t.Fatal("the report is counted after it returned")
+	if n, r := s.Abandoned(), s.AbandonedRunning(); n != 1 || r != 0 {
+		t.Fatalf("Abandoned = %d, AbandonedRunning = %d once the report returned, want 1 and 0", n, r)
 	}
 }
 

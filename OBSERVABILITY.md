@@ -20,6 +20,18 @@ Messages are constant strings ("session registered", "connection opened",
 Debug entries are only built when the handler is enabled for debug. An
 entry for which the logger panics is dropped and the library goes on.
 
+A server writes its entries on a logging goroutine of its own, one at a
+time and after the call that made them returned, so that a slow logger
+delays no session and never holds `Close` past its bound: at most 256
+wait, and those beyond, or made after `Shutdown` closed the logging
+goroutine, are dropped and counted (`Server.DroppedLogEntries`). Its
+debug entries are built while the logger said, for the previous entry it
+wrote, that debug is enabled. The I/O endpoint and the scanner write the
+entry for a delivery call that panicked (`OnData`, `OnInput`, an
+`IOMetrics` hook) on such a goroutine of their own as well, also at most
+256 waiting. `Close` and `Shutdown` log nothing on their caller: what they
+abandon is in their error and in `Abandoned` and `AbandonedRunning`.
+
 Application code that does not return normally (a handler, a callback, a
 metrics hook, the state handler) is logged at Error level with the message
 "application code did not return normally" and the fields `callback` (the
@@ -124,8 +136,9 @@ Every event carries `Peer` (`Conn`, the server's number of the TCP
 connection, `Remote`, `Session`, `TLS`) and, about a packet, `Packet`, its
 number on the connection: `Peer.Conn` and `Packet` join an event to the
 decision and the request handler (`Request.Peer`, `server.PeerOf`) of the
-same packet. They are keys, not metric labels. f runs synchronously on the
-goroutine that detected the event and must return at once; a panic is
+same packet. They are keys, not metric labels. f runs on the goroutine
+that detected the event, or on the server's report lane for the end of a
+connection (see `WithSecurityEvents`), and must return at once; a panic is
 logged and changes nothing. Unset, the events and the decision points cost
 nothing: allocation tests pin the explicit request path and the I/O receive
 path.

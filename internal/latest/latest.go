@@ -18,15 +18,27 @@
 // until that code returns, then it ends and delivers nothing more. A Close
 // called from the application's code, on the lane's goroutine or on
 // another one it waits for, therefore never waits for itself.
+//
+// A lane made with [NewIn] belongs to its owner's [workers.Group]: its
+// goroutine is a worker of the group and calls deliver inside
+// [workers.Worker.App]. The owner closes the lane before it waits for the
+// group, which then waits for a call in progress within its bound and
+// counts it as abandoned past it (Abandoned, AbandonedRunning); nothing is
+// delivered once the group stopped.
 package latest
 
-import "sync"
+import (
+	"sync"
+
+	"github.com/otfabric/go-ethernetip/internal/workers"
+)
 
 // Lane is a latest-value delivery lane. Its zero value is not usable: use
 // [New].
 type Lane struct {
 	deliver func()
 	wake    chan struct{}
+	group   *workers.Group // nil: not accounted
 
 	mu         sync.Mutex
 	waiting    bool          // a signal not taken yet
@@ -44,6 +56,14 @@ type Lane struct {
 // that wait.
 func New(deliver func()) *Lane {
 	return &Lane{deliver: deliver, wake: make(chan struct{}, 1)}
+}
+
+// NewIn is New for a lane whose goroutine is a worker of g, the owner's
+// group (see the package documentation).
+func NewIn(g *workers.Group, deliver func()) *Lane {
+	l := New(deliver)
+	l.group = g
+	return l
 }
 
 // Signal reports that a new value is stored. When the previous one was not
@@ -73,13 +93,21 @@ func (l *Lane) Signal() {
 // start starts the lane's goroutine; l.mu is held.
 func (l *Lane) start() {
 	l.exited = make(chan struct{})
-	go l.run(l.exited)
+	var w *workers.Worker
+	if l.group != nil {
+		w = l.group.Add()
+	}
+	go l.run(l.exited, w)
 }
 
-// run is the lane's goroutine.
-func (l *Lane) run(exited chan struct{}) {
+// run is the lane's goroutine; w is its worker, nil when the lane is not
+// accounted.
+func (l *Lane) run(exited chan struct{}, w *workers.Worker) {
 	returned := false
 	defer func() {
+		if w != nil {
+			l.group.Done(w)
+		}
 		l.mu.Lock()
 		defer l.mu.Unlock()
 		l.calling = false
@@ -105,7 +133,16 @@ func (l *Lane) run(exited chan struct{}) {
 		}
 		l.waiting, l.calling = false, true
 		l.mu.Unlock()
-		l.deliver()
+		if w == nil {
+			l.deliver()
+		} else if !w.App(l.deliver) {
+			// The group stopped: nothing more is delivered.
+			l.mu.Lock()
+			l.calling = false
+			l.mu.Unlock()
+			returned = true
+			return
+		}
 		l.mu.Lock()
 		l.calling = false
 		l.mu.Unlock()

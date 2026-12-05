@@ -292,7 +292,16 @@ func (cn *Conn) do(ctx context.Context, req cip.Request) (cip.Response, error) {
 	if err != nil {
 		return cip.Response{}, fmt.Errorf("%w: %w", ethernetip.ErrInvalidOption, err)
 	}
-	if err := cn.s.write(encap.Packet{Header: encap.Header{Command: encap.CommandSendUnitData, Session: cn.s.handle}, Data: data}); err != nil {
+	if err := cn.s.lock(ctx, true); err != nil {
+		// Nothing was sent.
+		cn.mu.Lock()
+		if cn.pending == ch {
+			cn.pending = nil
+		}
+		cn.mu.Unlock()
+		return cip.Response{}, err
+	}
+	if err := cn.s.send(encap.Packet{Header: encap.Header{Command: encap.CommandSendUnitData, Session: cn.s.handle}, Data: data}); err != nil {
 		werr := fmt.Errorf("%w: write: %w", ethernetip.ErrConnectionLost, err)
 		cn.s.close(werr)
 		// The session's end fails the request, or Close did; the context

@@ -341,14 +341,19 @@ func TestOnInputCallsScannerClose(t *testing.T) {
 }
 
 // TestScannerCloseAbandonsOnInput (C4, C11): a Scanner.Close on another
-// goroutine does not wait for an OnInput call in progress: it returns, the
-// connection is closed at the target, and the call's goroutine is the
-// only one left. Once the call returns, nothing more is delivered and no
-// goroutine is left.
+// goroutine waits for an OnInput call in progress within its bound
+// (WithCloseTimeout); past it, it returns, the connection is closed at the
+// target, and the call is counted (Abandoned, AbandonedRunning) and its
+// goroutine is the only one left. Once the call returns, nothing more is
+// delivered and no goroutine is left.
 func TestScannerCloseAbandonsOnInput(t *testing.T) {
+	const bound = 200 * time.Millisecond
 	a := startAdapter(t, "127.0.0.1:0")
-	s := newScanner(t, dial(t, a.addr))
+	s := newScanner(t, dial(t, a.addr), WithCloseTimeout(bound))
 	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
 	var calls atomic.Int32
 	cfg := owner(5 * time.Millisecond)
 	cfg.OnInput = func([]byte, bool) {
@@ -357,7 +362,7 @@ func TestScannerCloseAbandonsOnInput(t *testing.T) {
 			<-release
 		}
 	}
-	io, err := s.Open(ctxT(t), cfg)
+	_, err := s.Open(ctxT(t), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -367,6 +372,7 @@ func TestScannerCloseAbandonsOnInput(t *testing.T) {
 		t.Fatal("OnInput not called")
 	}
 	closed := make(chan error, 1)
+	start := time.Now()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -378,18 +384,22 @@ func TestScannerCloseAbandonsOnInput(t *testing.T) {
 			t.Fatal(err)
 		}
 	case <-time.After(testenv.LeakWait):
-		t.Fatal("Scanner.Close waits for OnInput")
+		t.Fatal("Scanner.Close waits for OnInput past its bound")
+	}
+	if el := time.Since(start); el < bound {
+		t.Errorf("Close returned after %v, before its bound %v", el, bound)
 	}
 	if len(a.srv.Connections()) != 0 {
 		t.Error("the connection is open at the target after Close")
 	}
-	if !io.lane.Calling() {
-		t.Fatal("the OnInput call in progress is not counted")
+	if n, r := s.Abandoned(), s.AbandonedRunning(); n != 1 || r != 1 {
+		t.Fatalf("Abandoned = %d, AbandonedRunning = %d, want 1 and 1: the OnInput call in progress", n, r)
 	}
 	a.stop(t)
 	testenv.Abandoned(t, "scanner.TestScannerCloseAbandonsOnInput")
-	close(release)
+	unblock()
 	testenv.NoGoroutine(t, "latest.(*Lane).run")
+	eventually(t, 3*time.Second, "AbandonedRunning 0", func() bool { return s.AbandonedRunning() == 0 })
 	if n := calls.Load(); n != 1 {
 		t.Fatalf("%d OnInput calls, want 1: delivered after Close", n)
 	}

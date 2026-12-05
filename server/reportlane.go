@@ -8,6 +8,8 @@ import (
 	"sync"
 
 	ethernetip "github.com/otfabric/go-ethernetip"
+	"github.com/otfabric/go-ethernetip/internal/appframe"
+	"github.com/otfabric/go-ethernetip/internal/workers"
 )
 
 // maxQueuedReports bounds the reports of ended connections waiting for the
@@ -26,15 +28,18 @@ type closedReport struct {
 	end    SecurityEventKind
 }
 
-// reportLane reports ended connections on a goroutine of its own, so that
-// the goroutine that ended them (a Class 3 inactivity timer, an I/O
-// connection's watchdog, the session goroutine of a TCP connection that
-// ended) runs no application code and holds nothing while that code runs. It holds at most maxQueuedReports; a report that finds it
-// full is dropped and counted (Server.DroppedReports). At most one goroutine
-// runs the application's code, whatever the number of connections that end.
+// reportLane reports ended connections on a goroutine of its own, a worker
+// of the server's s.wg that makes each report inside workers.Worker.App,
+// so that the goroutine that ended them (a Class 3 inactivity timer, an
+// I/O connection's watchdog, the session goroutine of a TCP connection
+// that ended) runs no application code and holds nothing while that code
+// runs. It holds at most maxQueuedReports; a report that finds it full is
+// dropped and counted (Server.DroppedReports). At most one goroutine runs
+// the application's code, whatever the number of connections that end.
 // close stops it: it waits for an idle goroutine, which ends at once, never
-// for one inside application code, which is counted (calling) until it
-// returns and reports nothing after it.
+// for one inside application code; s.wg's Wait waits for that one within
+// its bound and counts it as abandoned past it, and it reports nothing
+// after it.
 type reportLane struct {
 	s    *Server
 	wake chan struct{}
@@ -65,8 +70,7 @@ func (l *reportLane) push(r closedReport) {
 	}
 	l.queue = append(l.queue, r)
 	if l.exited == nil {
-		l.exited = make(chan struct{})
-		go l.run(l.exited)
+		l.start()
 		return
 	}
 	select {
@@ -75,19 +79,25 @@ func (l *reportLane) push(r closedReport) {
 	}
 }
 
-// run is the lane's goroutine. When application code ends it
-// (runtime.Goexit), a new goroutine reports what waits.
-func (l *reportLane) run(exited chan struct{}) {
+// start starts the lane's goroutine, a worker of s.wg; l.mu is held.
+func (l *reportLane) start() {
+	l.exited = make(chan struct{})
+	go l.run(l.exited, l.s.wg.Add())
+}
+
+// run is the lane's goroutine; w is its worker. When application code ends
+// it (runtime.Goexit), a new goroutine reports what waits.
+func (l *reportLane) run(exited chan struct{}, w *workers.Worker) {
 	returned := false
 	defer func() {
+		l.s.wg.Done(w)
 		l.mu.Lock()
 		defer l.mu.Unlock()
 		l.calling = false
 		close(exited)
 		l.exited = nil
 		if !returned && len(l.queue) > 0 && !l.closed {
-			l.exited = make(chan struct{})
-			go l.run(l.exited)
+			l.start()
 			return
 		}
 		l.signalIdle()
@@ -110,11 +120,20 @@ func (l *reportLane) run(exited chan struct{}) {
 		l.queue = append(l.queue[:0], l.queue[1:]...)
 		l.calling = true
 		l.mu.Unlock()
-		if r.end != 0 {
-			l.s.reportEnd(r)
-		} else {
-			l.s.cm.reportClosed(r)
+		if !w.App(func() { l.report(r) }) {
+			// The server stopped, or abandoned this report.
+			returned = true
+			return
 		}
+	}
+}
+
+// report makes the report r; inside the lane's App.
+func (l *reportLane) report(r closedReport) {
+	if r.end != 0 {
+		l.s.reportEnd(r)
+	} else {
+		l.s.cm.reportClosed(r)
 	}
 }
 
@@ -126,10 +145,14 @@ func (l *reportLane) signalIdle() {
 	}
 }
 
-// drain waits until the lane reported what it holds, or ctx ends.
+// drain waits until the lane reported what it holds, or ctx ends. Called
+// from application code (appframe.Inside), such as a Close from a consumer
+// of the reports, it does not wait for a report in progress, which may be
+// its caller's own: it returns at once while one is.
 func (l *reportLane) drain(ctx context.Context) {
+	self := appframe.Inside()
 	l.mu.Lock()
-	if len(l.queue) == 0 && !l.calling {
+	if (len(l.queue) == 0 && !l.calling) || (self && l.calling) {
 		l.mu.Unlock()
 		return
 	}
@@ -162,19 +185,14 @@ func (l *reportLane) close() {
 	}
 }
 
-// inProgress reports whether application code runs on the lane.
-func (l *reportLane) inProgress() bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.calling
-}
-
 // DroppedReports returns the number of ended connections whose report (the
 // log entry, the security event EventCIPConnectionClosed and
 // ServerMetrics.OnConnectionClosed), or TCP connections whose end (the
 // security event that reports it and Metrics.OnDisconnect), was not
 // reported: because 64 reports waited for the ones before them, or because
-// the server closed first. The reports of CIP connections that end on a
+// the server closed first (Shutdown drops those still waiting at its
+// bound, and those waiting when it is called from application code while
+// a report is in progress). The reports of CIP connections that end on a
 // goroutine of the server's (by timeout) or with their TCP connection, and
 // those of TCP connections that end while the server serves, wait in that
 // queue; see WithSecurityEvents.

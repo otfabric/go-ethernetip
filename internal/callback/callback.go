@@ -19,6 +19,7 @@ import (
 	"reflect"
 	"runtime/debug"
 
+	"github.com/otfabric/go-ethernetip/internal/appframe"
 	"github.com/otfabric/go-ethernetip/internal/logx"
 )
 
@@ -43,7 +44,7 @@ func Do(log *logx.Logger, name string, f func()) (ok bool) {
 			Failed(log, name, v)
 		}
 	}()
-	f()
+	appframe.Call(f)
 	return true
 }
 

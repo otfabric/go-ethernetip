@@ -176,11 +176,15 @@ func TestStateHandlerCallsConnect(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("Connect called from the state handler deadlocked")
 	}
+	// The state handler runs on a goroutine of the client's, maybe after
+	// Connect returned.
+	want := []ethernetip.State{ethernetip.StateConnecting, ethernetip.StateConnected}
+	eventually(t, 5*time.Second, "the states reported", func() bool { return len(log.get()) == len(want) })
 	close(errs)
 	for err := range errs {
 		t.Errorf("Connect from the state handler: %v", err)
 	}
-	if got, want := log.get(), []ethernetip.State{ethernetip.StateConnecting, ethernetip.StateConnected}; !sameStates(got, want) {
+	if got := log.get(); !sameStates(got, want) {
 		t.Errorf("states %v, want %v", got, want)
 	}
 	if c.State() != ethernetip.StateConnected {
@@ -247,9 +251,10 @@ func TestStateOrderAtImmediateLoss(t *testing.T) {
 	}
 }
 
-// TestCloseDuringConnect: Close while an attempt is in progress returns at
-// once; the attempt fails with ErrClosed, and the state handler sees
-// StateConnecting, then StateDisconnected.
+// TestCloseDuringConnect: Close while an attempt is in progress cancels it
+// and returns within its bound; the attempt fails with ErrClosed, the
+// Dialer that ignores the cancellation is abandoned and counted, and the
+// state handler sees StateConnecting, then StateDisconnected.
 func TestCloseDuringConnect(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		_, addr := startServer(t)
@@ -258,7 +263,7 @@ func TestCloseDuringConnect(t *testing.T) {
 			d.fail = errors.New("dial refused by test")
 		}
 		log := &stateLog{}
-		c, err := New(addr, WithDialer(d), WithStateHandler(func(s ethernetip.State, _ error) { log.add(s) }))
+		c, err := New(addr, WithDialer(d), WithCloseTimeout(time.Second), WithStateHandler(func(s ethernetip.State, _ error) { log.add(s) }))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -271,14 +276,17 @@ func TestCloseDuringConnect(t *testing.T) {
 		if s := c.State(); s != ethernetip.StateDisconnected {
 			t.Errorf("state after Close: %v", s)
 		}
-		close(d.release)
+		// Connect waits for the Dialer, which ignores the cancellation,
+		// no longer than its context and the grace.
 		err = <-done
-		if !fail && !errors.Is(err, ethernetip.ErrClosed) {
-			t.Errorf("Connect: %v, want ErrClosed", err)
+		if !errors.Is(err, ethernetip.ErrClosed) || !errors.Is(err, ethernetip.ErrTimeout) {
+			t.Errorf("Connect: %v, want ErrClosed and ErrTimeout", err)
 		}
-		if fail && !errors.Is(err, d.fail) {
-			t.Errorf("Connect: %v, want the dial's error", err)
+		if n := c.Abandoned(); n != 1 {
+			t.Errorf("Abandoned = %d, want 1: the Dialer", n)
 		}
+		close(d.release)
+		eventually(t, 5*time.Second, "the Dialer returned", func() bool { return c.AbandonedRunning() == 0 })
 		if got, want := log.get(), []ethernetip.State{ethernetip.StateConnecting, ethernetip.StateDisconnected}; !sameStates(got, want) {
 			t.Errorf("states %v, want %v", got, want)
 		}

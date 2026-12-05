@@ -132,7 +132,9 @@ func TestShutdownAbandonsLossReport(t *testing.T) {
 }
 
 // TestLossHandlerCallsClose (C4): Close called from the state handler that
-// reports the lost session does not wait for itself.
+// reports the lost session does not wait for itself: it counts its own
+// goroutine as abandoned (appframe.Inside, workers.Group.Wait), which
+// leaves AbandonedRunning once the handler returned.
 func TestLossHandlerCallsClose(t *testing.T) {
 	f := newFakeTarget(t, nil)
 	h := newLossHandler()
@@ -147,8 +149,8 @@ func TestLossHandlerCallsClose(t *testing.T) {
 		t.Fatal(err)
 	}
 	testenv.NoGoroutine(t, "client.(*Client).report")
-	if n := c.Abandoned(); n != 0 {
-		t.Fatalf("Abandoned = %d", n)
+	if n, r := c.Abandoned(), c.AbandonedRunning(); n != 1 || r != 0 {
+		t.Fatalf("Abandoned = %d, AbandonedRunning = %d; want 1, 0", n, r)
 	}
 }
 
@@ -213,25 +215,30 @@ func TestPacketReportAllocations(t *testing.T) {
 	}
 }
 
-// TestWriteFailureReportedOnCaller: a session lost to a failed write is
-// reported on the goroutine of the request that saw the failure, before
-// the request returns; the session's reader runs nothing of it.
-func TestWriteFailureReportedOnCaller(t *testing.T) {
+// TestWriteFailureReportedOffCaller: a session lost to a failed write is
+// reported on a goroutine of the client's, not on the goroutine of the
+// request that saw the failure, which returns while the state handler
+// blocks.
+func TestWriteFailureReportedOffCaller(t *testing.T) {
 	_, addr := startServer(t)
 	fail := &atomic.Bool{}
-	var reported atomic.Bool
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
 	c := dialT(t, addr, WithDialer(failDialer{fail}), WithStateHandler(func(s ethernetip.State, err error) {
 		if s == ethernetip.StateDisconnected && errors.Is(err, ethernetip.ErrConnectionLost) {
-			reported.Store(true)
+			once.Do(func() { close(entered); <-release })
 		}
 	}))
+	defer close(release)
 	fail.Store(true)
-	if _, err := c.Identity(ctxT(t)); !errors.Is(err, ethernetip.ErrConnectionLost) {
+	var err error
+	if !returnsBy(t, func() { _, err = c.Identity(ctxT(t)) }) {
+		t.Fatalf("the request has not returned after %v while the state handler blocks on the loss it saw", returnBound)
+	}
+	if !errors.Is(err, ethernetip.ErrConnectionLost) {
 		t.Fatalf("request = %v, want ErrConnectionLost", err)
 	}
-	if !reported.Load() {
-		t.Fatal("the lost session was not reported before the request returned")
-	}
+	waitFor(t, entered, "the report of the lost session")
 }
 
 // TestWithCloseTimeout: Close waits for the state handler as long as

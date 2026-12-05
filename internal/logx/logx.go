@@ -33,6 +33,42 @@ type Logger struct {
 	// failures counts the entries the application's logger did not
 	// write because it panicked; shared by the loggers With derives.
 	failures *atomic.Uint64
+	// lane, when set, writes the entries (OnLane); debugOn is then what
+	// the application's DebugEnabled last said, asked on the lane.
+	lane    *Lane
+	debugOn *atomic.Bool
+}
+
+// OnLane returns a logger whose entries lane writes, on its goroutine:
+// the caller of an entry runs no code of the application's. DebugEnabled
+// then reports what the application's logger said for the previous entry
+// the lane wrote (true until then). A nil l returns nil.
+func (l *Logger) OnLane(lane *Lane) *Logger {
+	if l == nil {
+		return nil
+	}
+	c := *l
+	c.lane = lane
+	c.debugOn = new(atomic.Bool)
+	c.debugOn.Store(true)
+	return &c
+}
+
+// queued reports whether the entry e went to the lane: then the caller
+// does not write it.
+func (l *Logger) queued(e func()) bool {
+	if l.lane == nil {
+		return false
+	}
+	direct := *l
+	direct.lane = nil
+	l.lane.push(func() {
+		e()
+		if direct.debug != nil {
+			l.debugOn.Store(direct.DebugEnabled())
+		}
+	})
+	return true
 }
 
 // New returns a logger for a component ("client", "server"). kv are fields
@@ -96,6 +132,9 @@ func (l *Logger) DebugEnabled() bool {
 	if l.debug == nil {
 		return true
 	}
+	if l.lane != nil {
+		return l.debugOn.Load()
+	}
 	defer l.recoverEntry()
 	return l.debug()
 }
@@ -115,7 +154,7 @@ func (l *Logger) line(msg string, kv []any) string {
 
 // Debug writes a debug entry.
 func (l *Logger) Debug(msg string, kv ...any) {
-	if l == nil {
+	if l == nil || l.queued(func() { l.unqueued().Debug(msg, kv...) }) {
 		return
 	}
 	defer l.recoverEntry()
@@ -129,7 +168,7 @@ func (l *Logger) Debug(msg string, kv ...any) {
 
 // Info writes an informational entry.
 func (l *Logger) Info(msg string, kv ...any) {
-	if l == nil {
+	if l == nil || l.queued(func() { l.unqueued().Info(msg, kv...) }) {
 		return
 	}
 	defer l.recoverEntry()
@@ -143,7 +182,7 @@ func (l *Logger) Info(msg string, kv ...any) {
 
 // Warn writes a warning.
 func (l *Logger) Warn(msg string, kv ...any) {
-	if l == nil {
+	if l == nil || l.queued(func() { l.unqueued().Warn(msg, kv...) }) {
 		return
 	}
 	defer l.recoverEntry()
@@ -157,7 +196,7 @@ func (l *Logger) Warn(msg string, kv ...any) {
 
 // Error writes an error entry.
 func (l *Logger) Error(msg string, kv ...any) {
-	if l == nil {
+	if l == nil || l.queued(func() { l.unqueued().Error(msg, kv...) }) {
 		return
 	}
 	defer l.recoverEntry()
@@ -172,7 +211,7 @@ func (l *Logger) Error(msg string, kv ...any) {
 // DebugContext writes a debug entry that belongs to the request ctx came
 // with, through the application's ContextLogger when it has one.
 func (l *Logger) DebugContext(ctx context.Context, msg string, kv ...any) {
-	if l == nil {
+	if l == nil || l.queued(func() { l.unqueued().DebugContext(ctx, msg, kv...) }) {
 		return
 	}
 	if l.ctx != nil {
@@ -185,7 +224,7 @@ func (l *Logger) DebugContext(ctx context.Context, msg string, kv ...any) {
 
 // WarnContext is the warning counterpart of DebugContext.
 func (l *Logger) WarnContext(ctx context.Context, msg string, kv ...any) {
-	if l == nil {
+	if l == nil || l.queued(func() { l.unqueued().WarnContext(ctx, msg, kv...) }) {
 		return
 	}
 	if l.ctx != nil {
@@ -194,4 +233,11 @@ func (l *Logger) WarnContext(ctx context.Context, msg string, kv ...any) {
 		return
 	}
 	l.Warn(msg, kv...)
+}
+
+// unqueued returns l writing its entries on the calling goroutine.
+func (l *Logger) unqueued() *Logger {
+	c := *l
+	c.lane = nil
+	return &c
 }

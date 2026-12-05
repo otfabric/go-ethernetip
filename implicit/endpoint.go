@@ -13,7 +13,6 @@ import (
 	"time"
 
 	ethernetip "github.com/otfabric/go-ethernetip"
-	"github.com/otfabric/go-ethernetip/internal/goid"
 	"github.com/otfabric/go-ethernetip/internal/logx"
 	"github.com/otfabric/go-ethernetip/internal/workers"
 )
@@ -43,12 +42,22 @@ type Endpoint struct {
 	sendMu sync.Mutex
 
 	// wg counts the receiving goroutine (internal/workers), which runs no
-	// application code.
-	wg workers.Group
-	// closeTimeout bounds Close (WithCloseTimeout); connAbandoned counts
-	// the connections' goroutines abandoned by Close or Shutdown.
-	closeTimeout  time.Duration
-	connAbandoned atomic.Uint64
+	// application code. lanes counts the goroutines of the report lanes
+	// (drops, io, errs) and of the log lane, which call application code
+	// inside workers.Worker.App.
+	wg, lanes workers.Group
+	// logLane writes the entries of laneLog: the delivery and report lanes
+	// log a callback that did not return normally through it, so that the
+	// application's logger never delays their deliveries.
+	logLane *logx.Lane
+	laneLog *logx.Logger
+	// closeTimeout bounds Close and Shutdown (WithCloseTimeout);
+	// connAbandoned counts the connections' goroutines abandoned by Close
+	// or Shutdown, and abandonedConns are those connections, for
+	// AbandonedRunning (under mu).
+	closeTimeout   time.Duration
+	connAbandoned  atomic.Uint64
+	abandonedConns map[*Connection]struct{}
 
 	// malformed and unknown count the datagrams dropped before they reach
 	// a connection (EndpointStats).
@@ -91,6 +100,11 @@ type EndpointStats struct {
 	// connections, that IOMetrics.OnIODropped was not called for on their
 	// own: one call reported them with others of the same reason.
 	DropReportsCoalesced uint64
+	// DropReportsDropped are dropped datagrams that IOMetrics.OnIODropped
+	// was not called for at all, because the endpoint closed first or a
+	// call ended its goroutine (runtime.Goexit) before their reason's
+	// turn.
+	DropReportsDropped uint64
 	// IOReportsDropped are datagrams sent or received that
 	// IOMetrics.OnIOSent or OnIOReceived was not called for, because 1024
 	// waited for the calls before them, or because the endpoint closed
@@ -110,7 +124,7 @@ type EndpointStats struct {
 func (e *Endpoint) Stats() EndpointStats {
 	st := EndpointStats{Malformed: e.malformed.Load(), UnknownConnection: e.unknown.Load()}
 	if e.drops != nil {
-		st.DropReportsCoalesced = e.drops.coalescedDrops()
+		st.DropReportsCoalesced, st.DropReportsDropped = e.drops.counts()
 	}
 	if e.io != nil {
 		st.IOReportsDropped = e.io.droppedReports()
@@ -129,7 +143,10 @@ func WithLogger(l ethernetip.Logger) EndpointOption {
 }
 
 // WithMetrics sets the endpoint's metrics; only a value that implements
-// [ethernetip.IOMetrics] is used.
+// [ethernetip.IOMetrics] is used. Its methods are called off the cyclic
+// goroutines, on goroutines of the endpoint's that Close and Shutdown
+// wait for within their bound and count past it (Abandoned); no call
+// starts once they returned.
 func WithMetrics(m ethernetip.Metrics) EndpointOption {
 	return func(e *Endpoint) { e.metrics, _ = m.(ethernetip.IOMetrics) }
 }
@@ -145,13 +162,15 @@ func WithMulticastInterface(ifi *net.Interface) EndpointOption {
 	return func(e *Endpoint) { e.mcastIf = ifi }
 }
 
-// DefaultCloseTimeout is how long Endpoint.Close and Connection.Close wait
-// for application code in progress without WithCloseTimeout.
+// DefaultCloseTimeout is how long Close and Shutdown, of an endpoint or of
+// a connection, wait for application code in progress without
+// WithCloseTimeout.
 const DefaultCloseTimeout = 5 * time.Second
 
-// WithCloseTimeout sets how long Endpoint.Close and Connection.Close wait
-// for an OnTimeout call in progress before they abandon it: see
-// Endpoint.Shutdown. A d that is not positive keeps
+// WithCloseTimeout sets how long Close and Shutdown, of the endpoint or of
+// a connection, wait for application code in progress (OnTimeout, OnData,
+// IOMetrics, the logger) before they abandon it: see Endpoint.Shutdown.
+// It bounds Shutdown whatever its context. A d that is not positive keeps
 // DefaultCloseTimeout.
 func WithCloseTimeout(d time.Duration) EndpointOption {
 	return func(e *Endpoint) {
@@ -179,10 +198,12 @@ func Listen(addr string, opts ...EndpointOption) (*Endpoint, error) {
 // owns it and closes it on Close.
 func NewEndpoint(c *net.UDPConn, opts ...EndpointOption) *Endpoint {
 	e := &Endpoint{conn: c, conns: map[uint32][]*Connection{}, all: map[*Connection]struct{}{}, groups: map[membership]int{},
-		closeTimeout: DefaultCloseTimeout}
+		closeTimeout: DefaultCloseTimeout, abandonedConns: map[*Connection]struct{}{}}
 	for _, o := range opts {
 		o(e)
 	}
+	e.logLane = logx.NewLane(&e.lanes)
+	e.laneLog = e.log.OnLane(e.logLane)
 	if e.metrics != nil {
 		e.drops = newDropReports(e)
 		e.io = newIOReports(e)
@@ -211,46 +232,62 @@ func (e *Endpoint) LocalAddr() netip.AddrPort {
 	return e.conn.LocalAddr().(*net.UDPAddr).AddrPort()
 }
 
-// Close closes the endpoint and every connection on it: Shutdown bounded
-// by WithCloseTimeout (5 s by default). It returns the error of closing
-// the socket; Abandoned counts the goroutines it stopped waiting for.
+// Close closes the endpoint and every connection on it: Shutdown with no
+// deadline of the caller's, bounded by WithCloseTimeout (5 s by default).
+// It returns the error of closing the socket; Abandoned counts the
+// goroutines it stopped waiting for.
 func (e *Endpoint) Close() error {
-	ctx, cancel := context.WithTimeout(context.Background(), e.closeTimeout)
-	defer cancel()
-	_, err := e.shutdown(ctx)
+	_, _, err := e.shutdown(context.Background())
 	return err
 }
 
 // Shutdown closes the endpoint and every connection on it. It waits for
-// the goroutines of the endpoint and of its connections, which run no
-// application code but an OnTimeout call of a connection that timed out,
-// until ctx ends, except the goroutine it is called on: called from
-// OnTimeout, it does not wait for that goroutine, which ends when
-// OnTimeout returns. Past the bound it still waits for the library's own
-// work, but no longer for an OnTimeout call: it is counted (Abandoned).
-// It then returns an error that matches ethernetip.ErrClosed and ctx's
-// error, with the number abandoned; otherwise the error of closing the
-// socket. The calls of the connections' OnData, of IOMetrics and of the
-// logger run on goroutines of their own, which Shutdown does not wait for
-// when they are in progress: nothing is delivered or reported after them.
-// Shutdown and Close are idempotent.
+// the goroutines of the endpoint and of its connections until ctx ends or
+// WithCloseTimeout (5 s by default) passed, whichever comes first: a ctx
+// without a deadline is bounded too. Of those goroutines, the application
+// code runs on the connections' OnTimeout and OnData goroutines and on the
+// goroutines that call IOMetrics and log off the cyclic ones; the
+// receiving and production goroutines run none. Past the bound Shutdown
+// still waits for the library's own work, but no longer for application
+// code in progress: its goroutine is counted (Abandoned, AbandonedRunning)
+// and nothing it returns is used; nothing is delivered or reported once
+// Shutdown returned. Called from application code that the endpoint or
+// another component of the library called (OnTimeout, OnData, a metrics
+// hook, the logger), Shutdown does not wait for the one goroutine left
+// inside application code, which may be its caller: it counts it as
+// abandoned at once. When it abandoned goroutines, Shutdown returns an
+// error that matches ethernetip.ErrClosed and the error of the bound that
+// ended, when one did, with their number; otherwise the error of closing
+// the socket. Shutdown runs no application code on its caller. Shutdown
+// and Close are idempotent.
 func (e *Endpoint) Shutdown(ctx context.Context) error {
-	n, err := e.shutdown(ctx)
+	n, cause, err := e.shutdown(ctx)
 	if n > 0 {
-		e.log.Warn("shutdown abandoned application code", "goroutines", n)
-		return fmt.Errorf("%w: %w: %d goroutines abandoned in application code", ethernetip.ErrClosed, context.Cause(ctx), n)
+		return abandonedError(n, cause)
 	}
 	return err
 }
 
-// shutdown is Shutdown; it returns the number of goroutines it abandoned
-// and the error of closing the socket.
-func (e *Endpoint) shutdown(ctx context.Context) (uint64, error) {
-	caller := goid.ID()
+// abandonedError is the error of a Shutdown that abandoned n goroutines
+// inside application code; cause is the error of the bound that ended, nil
+// when none did (Shutdown called from application code).
+func abandonedError(n uint64, cause error) error {
+	if cause == nil {
+		return fmt.Errorf("%w: %d goroutines abandoned in application code", ethernetip.ErrClosed, n)
+	}
+	return fmt.Errorf("%w: %w: %d goroutines abandoned in application code", ethernetip.ErrClosed, cause, n)
+}
+
+// shutdown is Shutdown; it returns the number of goroutines it abandoned,
+// the error of the bound that ended (nil when none did), and the error of
+// closing the socket.
+func (e *Endpoint) shutdown(ctx context.Context) (n uint64, cause, err error) {
+	ctx, cancel := context.WithTimeout(ctx, e.closeTimeout)
+	defer cancel()
 	e.mu.Lock()
 	if e.closed {
 		e.mu.Unlock()
-		return 0, nil
+		return 0, nil, nil
 	}
 	e.closed = true
 	// Every connection, those that only produce too.
@@ -260,27 +297,58 @@ func (e *Endpoint) shutdown(ctx context.Context) (uint64, error) {
 	}
 	e.groups = map[membership]int{}
 	e.mu.Unlock()
-	var n uint64
 	for _, c := range conns {
-		n += c.close(caller, ctx)
+		n += c.close(ctx)
 	}
-	err := e.conn.Close()
+	err = e.conn.Close()
 	n += uint64(e.wg.Wait(ctx))
+	// After the receiving goroutine: nothing is dropped any more. The
+	// lanes stop before their group is waited for: a call in progress is
+	// waited for within the bound, and abandoned and counted past it.
 	if e.drops != nil {
-		// After the receiving goroutine: nothing is dropped any more. An
-		// OnIODropped call in progress is not waited for.
-		e.drops.lane.Close()
+		e.drops.close()
 		e.io.close()
 	}
-	e.errs.lane.Close()
-	return n, err
+	e.errs.close()
+	e.logLane.Close()
+	n += uint64(e.lanes.Wait(ctx))
+	return n, context.Cause(ctx), err
 }
 
 // Abandoned returns the number of goroutines of the endpoint and of its
 // connections that Close and Shutdown (of the endpoint or of a connection)
 // stopped waiting for because they were inside application code past
-// their bound.
-func (e *Endpoint) Abandoned() uint64 { return e.wg.Abandoned() + e.connAbandoned.Load() }
+// their bound, or because they were left inside application code when
+// Close or Shutdown was called from application code. It is cumulative.
+func (e *Endpoint) Abandoned() uint64 {
+	return e.wg.Abandoned() + e.lanes.Abandoned() + e.connAbandoned.Load()
+}
+
+// AbandonedRunning returns the number of the goroutines Abandoned counts
+// whose application code has not returned yet.
+func (e *Endpoint) AbandonedRunning() uint64 {
+	n := e.lanes.AbandonedRunning()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for c := range e.abandonedConns {
+		m := c.AbandonedRunning()
+		if m == 0 {
+			// Its goroutines start no application code any more.
+			delete(e.abandonedConns, c)
+		}
+		n += m
+	}
+	return n
+}
+
+// connAbandons counts the n goroutines of c that a Close or Shutdown
+// abandoned.
+func (e *Endpoint) connAbandons(c *Connection, n uint64) {
+	e.connAbandoned.Add(n)
+	e.mu.Lock()
+	e.abandonedConns[c] = struct{}{}
+	e.mu.Unlock()
+}
 
 // datagramReader is the endpoint's socket as receive reads it.
 type datagramReader interface {

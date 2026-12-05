@@ -75,8 +75,9 @@ type Assembly struct {
 	producers map[*implicit.Connection]bool
 
 	// lane delivers I/O writes to onWrite off the I/O endpoint's
-	// receiving goroutine (writeIO); delivered is the copy it hands to
-	// onWrite, owned by the lane's goroutine.
+	// receiving goroutine (writeIO), on a worker of the server's s.wg;
+	// delivered is the copy it hands to onWrite, owned by the lane's
+	// goroutine.
 	lane      *latest.Lane
 	delivered []byte
 }
@@ -142,8 +143,9 @@ func (a *Assembly) SetData(data []byte) error {
 // latest of them. Data that arrives while an earlier write waits for
 // delivery replaces it: that write is not delivered and is counted
 // (Superseded). A slow OnWrite therefore delays no I/O connection and no
-// connection timeout; it only sees fewer writes. Server.Close does not
-// wait for an I/O OnWrite in progress, which then delivers nothing more
+// connection timeout; it only sees fewer writes. Server.Close and
+// Server.Shutdown wait for an I/O OnWrite in progress within their bound;
+// past it they count it (Server.Abandoned), and nothing more is delivered
 // once it returns.
 //
 // When it does not return normally, the failure is logged with its stack:
@@ -255,7 +257,7 @@ func (s *Server) AddAssembly(instance uint32, kind AssemblyKind, size int) (*Ass
 		return nil, invalidOption("assembly instance %d exists", instance)
 	}
 	a := &Assembly{instance: instance, kind: kind, size: size, data: make([]byte, size), log: s.log}
-	a.lane = latest.New(a.deliverIO)
+	a.lane = latest.NewIn(&s.wg, a.deliverIO)
 	o.insts[instance] = a
 	in := o.AddInstance(instance)
 	settable := kind == AssemblyOutput || kind == AssemblyConfig

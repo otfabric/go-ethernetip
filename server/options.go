@@ -81,14 +81,17 @@ func defaultOptions() options {
 	}
 }
 
-// DefaultCloseTimeout is how long Close waits for application code in
-// progress without WithCloseTimeout.
+// DefaultCloseTimeout is how long Close and Shutdown wait at most for
+// application code in progress without WithCloseTimeout.
 const DefaultCloseTimeout = 5 * time.Second
 
-// WithCloseTimeout sets how long Server.Close waits for the application
-// code its goroutines run (handlers, the Authorizer, TLS callbacks, ...)
-// before it abandons them: see Server.Shutdown. d must be positive; the
-// default is DefaultCloseTimeout.
+// WithCloseTimeout sets how long Server.Close and Server.Shutdown wait at
+// most for the application code the server's goroutines run (handlers, the
+// Authorizer, TLS callbacks, security events, metrics hooks, the logger,
+// ...) before they abandon and count it: Shutdown waits until its context
+// ends or d elapses, whichever comes first; see Server.Shutdown. d must be
+// positive; the default is DefaultCloseTimeout. No value makes Close or
+// Shutdown wait without a bound.
 func WithCloseTimeout(d time.Duration) Option {
 	return func(o *options) error {
 		if d <= 0 {
@@ -119,7 +122,16 @@ func WithIdentity(id cip.Identity) Option {
 	}
 }
 
-// WithLogger sets the logger. Logging is silent by default.
+// WithLogger sets the logger. Logging is silent by default. The server
+// writes its entries on a goroutine of its own, never on the goroutine
+// that makes them: at most 256 wait for the logger, and those beyond are
+// dropped and counted (Server.DroppedLogEntries). A logger that blocks
+// therefore delays no session and no other goroutine of the server; it
+// only loses entries. Close and Shutdown wait for the entries made before
+// them within their bound (see Server.Shutdown), and count an entry still
+// being written past it as abandoned (Server.Abandoned). The logger's
+// DebugEnabled, when it has one, is asked on that goroutine after each
+// entry; until the first entry is written, debug entries are made.
 func WithLogger(l ethernetip.Logger) Option {
 	return func(o *options) error { o.logger = l; return nil }
 }
@@ -127,9 +139,14 @@ func WithLogger(l ethernetip.Logger) Option {
 // WithMetrics sets the metrics callbacks; a value that also implements
 // [ethernetip.ServerMetrics] or [ethernetip.IOMetrics] receives those
 // events too. OnDisconnect of a TCP connection that ended while the server
-// serves is called on the server's report lane, after the connection's
+// serves, and ServerMetrics.OnConnectionClosed of a CIP connection that
+// timed out, ended with its TCP connection or that Close or Shutdown
+// ended, are called on the server's report lane, after the connection's
 // security event, as WithSecurityEvents describes; at most 64 such reports
 // wait, and those beyond are dropped and counted (Server.DroppedReports).
+// The other hooks are called on the goroutine of the TCP connection they
+// concern. Close and Shutdown wait for a hook in progress within their
+// bound and count it as abandoned past it (Server.Abandoned).
 func WithMetrics(m ethernetip.Metrics) Option {
 	return func(o *options) error { o.metrics = m; return nil }
 }

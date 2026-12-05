@@ -161,3 +161,150 @@ func TestNilWorkerAndContext(t *testing.T) {
 		t.Fatal("worker not carried")
 	}
 }
+
+// TestWaitFromApp: a Wait called from application code (a Close from a
+// callback) does not wait for the worker it runs on: once that is the one
+// worker left, inside App, Wait abandons and counts it at once. It still
+// waits for the other workers first.
+func TestWaitFromApp(t *testing.T) {
+	var g Group
+	own, other := g.Add(), g.Add()
+	otherDone := make(chan struct{})
+	go func() {
+		other.App(func() { time.Sleep(30 * time.Millisecond) })
+		close(otherDone)
+		g.Done(other)
+	}()
+	var n int
+	var took time.Duration
+	valid := own.App(func() {
+		start := time.Now()
+		n = g.Wait(context.Background())
+		took = time.Since(start)
+	})
+	select {
+	case <-otherDone:
+	default:
+		t.Fatal("Wait from App returned before the other worker ended")
+	}
+	if n != 1 || g.Abandoned() != 1 || valid {
+		t.Fatalf("Wait from App: abandoned %d (total %d), result valid %v; want 1, 1, false", n, g.Abandoned(), valid)
+	}
+	if took > time.Second {
+		t.Fatalf("Wait from App took %v", took)
+	}
+	if g.AbandonedRunning() != 0 {
+		t.Fatalf("AbandonedRunning = %d after the call returned", g.AbandonedRunning())
+	}
+}
+
+// TestWaitFromAppWaitsForLibrary: called from application code, Wait does
+// not stop at one worker inside App while another runs the library's code.
+func TestWaitFromAppWaitsForLibrary(t *testing.T) {
+	var g Group
+	own, lib := g.Add(), g.Add()
+	libDone := make(chan struct{})
+	go func() {
+		time.Sleep(30 * time.Millisecond)
+		close(libDone)
+		g.Done(lib)
+	}()
+	own.App(func() { g.Wait(context.Background()) })
+	select {
+	case <-libDone:
+	default:
+		t.Fatal("Wait from App returned while a worker ran the library's code")
+	}
+}
+
+// TestAbandonedRunning: an abandoned call counts in AbandonedRunning until
+// it returns, also when it ends its goroutine; Abandoned keeps counting.
+func TestAbandonedRunning(t *testing.T) {
+	for _, exit := range []bool{false, true} {
+		var g Group
+		w := g.Add()
+		entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		go func() {
+			defer close(done)
+			w.App(func() {
+				close(entered)
+				<-release
+				if exit {
+					runtime.Goexit()
+				}
+			})
+		}()
+		<-entered
+		if n := g.Wait(expired()); n != 1 {
+			t.Fatalf("Wait abandoned %d", n)
+		}
+		if g.AbandonedRunning() != 1 {
+			t.Fatalf("AbandonedRunning = %d while the call runs", g.AbandonedRunning())
+		}
+		close(release)
+		<-done
+		if g.AbandonedRunning() != 0 || g.Abandoned() != 1 {
+			t.Fatalf("goexit %v: AbandonedRunning %d, Abandoned %d after it returned", exit, g.AbandonedRunning(), g.Abandoned())
+		}
+	}
+}
+
+// TestAbandon: a worker given up on inside App is counted once, its result
+// is invalid and it is done; one given up on before App runs no
+// application code and is not counted; Wait waits for neither.
+func TestAbandon(t *testing.T) {
+	var g Group
+	w := g.Add()
+	entered, release, result := make(chan struct{}), make(chan struct{}), make(chan bool, 1)
+	go func() {
+		result <- w.App(func() { close(entered); <-release })
+	}()
+	<-entered
+	if !g.Abandon(w) {
+		t.Fatal("Abandon of a worker inside App did not count it")
+	}
+	if g.Abandon(w) {
+		t.Fatal("a second Abandon counted the worker again")
+	}
+	if g.Abandoned() != 1 || g.AbandonedRunning() != 1 {
+		t.Fatalf("Abandoned %d, AbandonedRunning %d; want 1, 1", g.Abandoned(), g.AbandonedRunning())
+	}
+	idle := g.Add()
+	if g.Abandon(idle) {
+		t.Fatal("Abandon of a worker outside App counted it")
+	}
+	if idle.App(func() { t.Error("application code ran on a worker given up on") }) {
+		t.Fatal("App valid on a worker given up on")
+	}
+	if n := g.Wait(context.Background()); n != 0 {
+		t.Fatalf("Wait abandoned %d", n)
+	}
+	close(release)
+	if <-result {
+		t.Fatal("the abandoned call's result is valid")
+	}
+	if g.Abandoned() != 1 || g.AbandonedRunning() != 0 {
+		t.Fatalf("after it returned: Abandoned %d, AbandonedRunning %d; want 1, 0", g.Abandoned(), g.AbandonedRunning())
+	}
+}
+
+// TestAbandonAfterWait: a worker that Wait abandoned is not counted again
+// by Abandon.
+func TestAbandonAfterWait(t *testing.T) {
+	var g Group
+	w := g.Add()
+	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		w.App(func() { close(entered); <-release })
+	}()
+	<-entered
+	if n := g.Wait(expired()); n != 1 {
+		t.Fatalf("Wait abandoned %d", n)
+	}
+	if g.Abandon(w) || g.Abandoned() != 1 {
+		t.Fatalf("Abandon after Wait counted the worker again: Abandoned %d", g.Abandoned())
+	}
+	close(release)
+	<-done
+}

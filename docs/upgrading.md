@@ -4,6 +4,266 @@ What to check in an application when it moves to a release with changes
 under "### Breaking" in RELEASE.md. Releases that are not listed need no
 change.
 
+## v0.16.0
+
+### `Shutdown(ctx)` is bounded by the close timeout
+
+`Shutdown` of the server, `implicit.Endpoint`, `implicit.Connection`, the
+scanner and the client waits for at most min(ctx, `WithCloseTimeout`).
+An application that gave `Shutdown` a long context to wait for slow
+application code sets the bound where the type is made:
+
+```go
+// Before: srv.Shutdown(ctx) with a 30 s ctx waited up to 30 s.
+srv, err := server.New(server.WithCloseTimeout(30 * time.Second))
+if err != nil {
+	return err
+}
+// ...
+ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+defer cancel()
+if err := srv.Shutdown(ctx); err != nil {
+	// err matches ethernetip.ErrClosed: application code was abandoned
+	// past the bound; srv.Abandoned() counts it.
+	log.Printf("shutdown: %v (abandoned %d, still running %d)", err, srv.Abandoned(), srv.AbandonedRunning())
+}
+```
+
+The same holds for `implicit.WithCloseTimeout`, `scanner.WithCloseTimeout`
+and `client.WithCloseTimeout`.
+
+### `Close` or `Shutdown` from application code counts its own goroutine
+
+A `Close` or `Shutdown` called from a handler, a callback or a hook no
+longer waits for the goroutine it runs on, and counts it in `Abandoned`;
+`Shutdown` then returns an error that matches `ethernetip.ErrClosed`.
+Treat that error as success there:
+
+```go
+o.HandleService(0x4B, func(ctx context.Context, r *server.Request) cip.Response {
+	if err := srv.Shutdown(ctx); err != nil && !errors.Is(err, ethernetip.ErrClosed) {
+		log.Printf("shutdown: %v", err)
+	}
+	return cip.Response{}
+})
+```
+
+### No "shutdown abandoned application code" log entry
+
+Read the number from the error of `Shutdown`, or from `Abandoned()` and
+`AbandonedRunning()`.
+
+### The server writes its log entries on a goroutine of its own
+
+Entries reach the logger after the call that made them returned, one at a
+time; at most 256 wait, and the rest are counted
+(`Server.DroppedLogEntries`). A test that reads the logger right after a
+call waits for the entry instead:
+
+```go
+deadline := time.Now().Add(5 * time.Second)
+for !rec.has("connection accepted") {
+	if time.Now().After(deadline) {
+		t.Fatal("no log entry")
+	}
+	time.Sleep(time.Millisecond)
+}
+```
+
+### Delivery and report goroutines are waited for within the bound
+
+`Close` and `Shutdown` now wait, within their bound, for a call in progress
+of `Assembly.OnWrite`, `implicit.Config.OnData`, `scanner.IOConfig.OnInput`,
+`IOMetrics`, the server's `WithSecurityEvents` and `ServerMetrics` reports
+and its UDP discovery decisions, and count it in `Abandoned` past the bound.
+No code change; a callback that blocks makes `Close` take up to its bound.
+
+### The scanner reports `StateDisconnected` on the IO's goroutine
+
+`OnState(StateDisconnected)` of `IO.Close` and `Scanner.Close` no longer
+runs on the caller of `Close`. Code that set a variable in `OnState` and
+read it right after `Close` synchronises instead:
+
+```go
+disconnected := make(chan struct{}, 1)
+cfg.OnState = func(s ethernetip.State, err error) {
+	if s == ethernetip.StateDisconnected {
+		select { // a timeout and Close may both report it
+		case disconnected <- struct{}{}:
+		default:
+		}
+	}
+}
+// ...
+_ = ioConn.Close(ctx) // the *scanner.IO
+<-disconnected
+```
+
+### The client's state handler runs on a goroutine of the client's
+
+`Connect` may return before the handler heard of `StateConnected`, and a
+request that saw the loss of the session before the handler heard of it:
+
+```go
+up := make(chan struct{}, 1)
+c, err := client.New(addr, client.WithStateHandler(func(s ethernetip.State, _ error) {
+	if s == ethernetip.StateConnected {
+		select {
+		case up <- struct{}{}:
+		default:
+		}
+	}
+}))
+if err != nil {
+	return err
+}
+if err := c.Connect(ctx); err != nil {
+	return err
+}
+<-up
+```
+
+### The client bounds what the application supplies
+
+- A `Dialer` or TLS callback that ignores its context no longer holds
+  `Connect`: it fails after the context (capped by `WithTimeout`) plus
+  100 ms with `ErrConnectFailed` and `ErrTimeout`. Honour the context:
+
+  ```go
+  type dialer struct{ d net.Dialer }
+
+  func (x *dialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+  	return x.d.DialContext(ctx, network, addr) // returns when ctx ends
+  }
+  ```
+
+- A `WithDialer` connection that is not a `*net.TCPConn` must honour its
+  write deadline: a `Write` that overruns it by more than 100 ms ends the
+  session.
+- `WithTLS` refuses `Renegotiation`; leave it at its zero value,
+  `tls.RenegotiateNever`:
+
+  ```go
+  cfg := &tls.Config{ServerName: "plc.example", RootCAs: pool} // Renegotiation unset
+  c, err := client.New(addr, client.WithTLS(cfg))
+  ```
+
+### `server.UseListeners`: connection methods are bounded
+
+The listener given to `UseListeners` and the connections it returns are
+application code: their methods run inside the accounting, `Close` and
+`Shutdown` wait for them within their bound and count them past it, and
+their `Close` runs on a goroutine of the server's, never on the caller of
+`Shutdown` or `Disconnect`. They must honour deadlines and return from
+`Read` and `Write` once closed; a method that panics ends its connection.
+
+An address of the listener's own type (not `*net.TCPAddr`) is reported as
+a copy of its network and text, so match on those, not on the type:
+
+```go
+srv, _ := server.New(server.WithSecurityEvents(func(e server.SecurityEvent) {
+	// Before v0.16.0: a, ok := e.Peer.Remote.(myAddr)
+	if e.Peer.Remote != nil && e.Peer.Remote.Network() == "myproto" {
+		peerID := e.Peer.Remote.String()
+		_ = peerID
+	}
+}))
+```
+
+`Server.Addr` returns the listener's address as it was when
+`UseListeners` was called.
+
+### Since v0.15.3: connection ends are reported on the report lane
+
+v0.15.3 made the end reports of a TCP connection and of its Class 3
+connections asynchronous on the server's report lane (RELEASE.md, v0.15.3,
+Breaking): one call at a time, at most 64 waiting, those beyond dropped and
+counted. An application that counts connections from these calls reads
+that count:
+
+```go
+if dropped := srv.DroppedReports(); dropped > 0 {
+	log.Printf("%d connection reports dropped; open connections may be undercounted", dropped)
+}
+```
+
+### Code for the v0.13.0 to v0.15.0 changes
+
+v0.15.0, `implicit`: `SetProduced` replaces the `Produce` field of
+`Config`, which v0.15.0 removed, and `OnData` reports what it missed:
+
+```go
+// Before (v0.14.0):
+//	cfg.Produce = func() ([]byte, bool) { return current(), true }
+//	cfg.OnData = func(data []byte, run bool) { use(data, run) }
+cfg.OnData = func(data []byte, run bool, missed uint64) {
+	if missed > 0 {
+		log.Printf("%d datagrams replaced before delivery", missed)
+	}
+	use(data, run)
+}
+conn, err := ep.Open(cfg)
+if err != nil {
+	return err
+}
+// Whenever the data changes:
+if err := conn.SetProduced(current(), true); err != nil {
+	return err
+}
+```
+
+v0.15.0 and v0.14.0, a bounded `Close` and `Shutdown(ctx)`:
+
+```go
+// Before: Close waited for application code without a bound.
+if err := c.Close(); err != nil { // bounded by WithCloseTimeout
+	return err
+}
+// To choose the bound per call (at most the close timeout from v0.16.0):
+ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+defer cancel()
+err := c.Shutdown(ctx) // matches ethernetip.ErrClosed when it abandoned code
+```
+
+v0.14.0, the client's state handler hears of `StateConnecting` after the
+attempt started, and dropped packets are coalesced:
+
+```go
+c, err := client.New(addr,
+	client.WithStateHandler(func(s ethernetip.State, err error) {
+		log.Printf("state %v: %v", s, err) // StateConnecting, then StateConnected or StateDisconnected
+	}),
+	client.WithMetrics(m), // OnDecodeError is called once per reason, with a count
+)
+```
+
+v0.13.0, `logix.TagServer.CheckRead` runs without the database's lock, as
+`CheckWrite` does; a check that reads other tags calls the TagServer:
+
+```go
+ts := logix.NewTagServer()
+ts.CheckRead(func(name string) cip.GeneralStatus {
+	// The TagServer's own methods may be called here.
+	if _, err := ts.Get("Interlock"); err != nil {
+		return cip.StatusObjectStateConflict
+	}
+	return cip.StatusSuccess
+})
+```
+
+v0.13.0, I/O `Assembly.OnWrite` and `IOConfig.OnInput` run on a delivery
+goroutine and get the latest data:
+
+```go
+var mu sync.Mutex
+var last []byte
+asm.OnWrite(func(data []byte, run bool) {
+	mu.Lock()
+	last = append(last[:0], data...) // data is only valid during the call
+	mu.Unlock()
+})
+```
+
 ## v0.15.0
 
 ### `implicit`: `SetProduced` replaces the Produce field of `Config`; `OnData` reports what it missed

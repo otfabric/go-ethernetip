@@ -65,14 +65,17 @@ func defaultOptions() options {
 // unregistered. Products should use their own vendor ID.
 const DefaultVendorID uint16 = 0xFFFF
 
-// DefaultCloseTimeout is how long Close waits for the application code the
-// client's goroutines run without WithCloseTimeout.
+// DefaultCloseTimeout is how long Close and Shutdown wait for the
+// application code the client's goroutines run without WithCloseTimeout.
 const DefaultCloseTimeout = 5 * time.Second
 
-// WithCloseTimeout sets how long Client.Close waits for the application
-// code the client's goroutines run (the state handler, metrics hooks,
-// security events, the logger) before it abandons it: see
-// Client.Shutdown. d must be positive; the default is DefaultCloseTimeout.
+// WithCloseTimeout sets the bound of Client.Close and Client.Shutdown: how
+// long they wait for the application code the client's goroutines run
+// (the state handler, metrics hooks, security events, the logger, the
+// ClientSessionCache, a connection attempt, a WithDialer connection's
+// methods) before they abandon it and count it (Client.Abandoned).
+// Shutdown waits no longer whatever its context. d must be positive; the
+// default is DefaultCloseTimeout.
 func WithCloseTimeout(d time.Duration) Option {
 	return func(o *options) error {
 		if d <= 0 {
@@ -93,12 +96,36 @@ func WithLogger(l ethernetip.Logger) Option {
 }
 
 // WithMetrics sets the metrics callbacks; a value that also implements
-// [ethernetip.RequestMetrics] receives every request.
+// [ethernetip.RequestMetrics] receives every request. OnConnect, and
+// OnPacketSent and OnPacketReceived of RegisterSession, run on Connect's
+// caller; OnPacketSent of a request on the request's caller, after the
+// write; OnRequest and OnRequestDone on the request's caller;
+// OnPacketReceived of the packets the session's reader reads,
+// OnDecodeError, OnDisconnect and OnPacketSent of Close's
+// UnRegisterSession on goroutines of the client's, which Close waits for
+// within its bound (see Client.Shutdown). None runs on the session's
+// reader or under a lock of the client's.
 func WithMetrics(m ethernetip.Metrics) Option {
 	return func(o *options) error { o.metrics = m; return nil }
 }
 
-// WithDialer sets the dialer of the TCP connection.
+// WithDialer sets the dialer of the TCP connection. The Dialer runs on the
+// goroutine of the connection attempt, which Connect waits for until its
+// context, bounded by WithTimeout, ends and 100 ms more, and abandons and
+// counts past that (see Client.Connect).
+//
+// A connection the Dialer returns that is not a *net.TCPConn is the
+// application's code, a transport extension, and the client bounds its
+// methods: Read runs on the session's reader, which Shutdown waits for
+// within its bound and abandons and counts past it; SetWriteDeadline and
+// Write run on a goroutine of the client's, while the session's write lock
+// is held: a request waits until the write deadline (WithTimeout from the
+// write) and 100 ms more, Close for its UnRegisterSession within its own
+// bound; other writers wait for the lock only within their own context. A
+// request's Write past that is abandoned and counted (Client.Abandoned)
+// and ends the session. Close runs on a goroutine of the client's that
+// Shutdown waits for within its bound.
+// LocalAddr and RemoteAddr are called once, when the connection is made.
 func WithDialer(d Dialer) Option {
 	return func(o *options) error {
 		if d == nil {
@@ -116,10 +143,26 @@ func WithDialer(d Dialer) Option {
 // checked against CIP Security's versions or cipher suites. The
 // certificate is verified against ServerName or, when it is empty, the
 // host dialed (as tls.Dial does), with RootCAs or the system's roots.
+//
+// Each connection uses a copy of cfg. Its callbacks (VerifyConnection,
+// VerifyPeerCertificate, GetClientCertificate, Time, KeyLogWriter, the
+// ClientSessionCache's Get) run during the handshake, on the goroutine of
+// the connection attempt, which Connect and Shutdown bound (see
+// Client.Connect). After the handshake no application code runs on the
+// session's reader: a ClientSessionCache's Put is handed to a goroutine
+// of the client's, at most 16 waiting (those beyond are dropped and
+// counted, DropStats.TLSSessionsDropped), and Time is not called any more:
+// a session ticket's time is the time Time gave at the end of the
+// handshake plus the time elapsed since. Renegotiation is never accepted:
+// a cfg whose Renegotiation is not tls.RenegotiateNever is refused with
+// ErrInvalidOption.
 func WithTLS(cfg *tls.Config) Option {
 	return func(o *options) error {
 		if cfg == nil {
 			return invalidOption("nil TLS configuration")
+		}
+		if cfg.Renegotiation != tls.RenegotiateNever {
+			return invalidOption("TLS renegotiation %d: only tls.RenegotiateNever", cfg.Renegotiation)
 		}
 		o.tls = cfg
 		return nil
@@ -232,14 +275,17 @@ func WithOriginator(vendorID uint16, serial uint32) Option {
 // WithStateHandler sets a function called when the session's state
 // changes, with the error that caused a disconnection. It is called one
 // state change at a time and in the order the changes happened, with no
-// lock of the client held: on the goroutine that connects, or that saw a
-// request fail with the loss of the session, and otherwise on a goroutine
-// of the client's, never on the session's reader. Close and Shutdown wait
-// for the latter within their bound (see Client.Shutdown).
-// It may call the client: Connect returns at once when connected, and a
-// request sent from it at StateConnected is answered, as the session's
-// reader already runs. When it does not return normally, the failure is
-// logged with its stack and the state change stands.
+// lock of the client held, on a goroutine of the client's: never on the
+// application's goroutine that connects or that saw a request fail with
+// the loss of the session (which may return before), and never on the
+// session's reader. Close and Shutdown wait for it within their bound,
+// then abandon and count it (see Client.Shutdown); nothing is reported
+// once they returned. It may call the client: Connect called at
+// StateConnecting waits for the attempt in progress, and returns at once
+// when connected, and a request sent from it at StateConnected is
+// answered, as the session's reader already runs. When it does not return
+// normally, the failure is logged with its stack and the state change
+// stands.
 func WithStateHandler(f func(ethernetip.State, error)) Option {
 	return func(o *options) error { o.stateChange = f; return nil }
 }

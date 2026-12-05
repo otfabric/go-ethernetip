@@ -20,7 +20,7 @@ Every call takes a context.Context; a request's wait ends at the earlier of the 
 const DefaultCloseTimeout = 5 * time.Second
 ```
 
-DefaultCloseTimeout is how long Close waits for the application code the client's goroutines run without WithCloseTimeout.
+DefaultCloseTimeout is how long Close and Shutdown wait for the application code the client's goroutines run without WithCloseTimeout.
 
 ```go
 const DefaultVendorID uint16 = 0xFFFF
@@ -99,11 +99,18 @@ type Client struct {
 	// packets reports the packets the session's reader reads to
 	// Metrics.OnPacketReceived.
 
-	// wg accounts for the goroutines that report the end of a session and
-	// Close's own reports (internal/workers); reporters maps the goroutine
-	// identifiers (internal/goid) of those running to their workers, so
-	// that Shutdown called from their application code does not wait for
-	// itself.
+	// puts hands the TLS sessions to the ClientSessionCache of WithTLS.
+
+	// wg accounts for the client's goroutines that run application code
+	// (internal/workers): the session's reader, the report lanes, the
+	// reports of state changes and of the end of a session, the dial, the
+	// calls of a WithDialer connection's methods. Shutdown waits for them
+	// within its bound and counts those it abandons inside application
+	// code; a goroutine that calls Shutdown from application code is one
+	// of them (appframe.Inside, Group.Wait).
+
+	// lateAbandoned counts the application code that runs after Shutdown
+	// stopped waiting (goApp); lateRunning those still running.
 
 	// turn admits WithMaxPending unconnected requests at a time.
 
@@ -145,7 +152,15 @@ New returns a client for the target at addr ("host:port"; the port defaults to 4
 func (c *Client) Abandoned() uint64
 ```
 
-Abandoned returns the number of the client's goroutines that Close and Shutdown stopped waiting for because they were inside application code (the state handler, a metrics hook, a security event, the logger) past their bound.
+Abandoned returns the number of the client's goroutines abandoned inside application code, over the life of the client: those Close and Shutdown stopped waiting for past their bound (the state handler, a metrics hook, a security event, the logger, the ClientSessionCache, a connection attempt, a WithDialer connection's method), the goroutine of the application code that called them, a connection attempt or a WithDialer connection's Write that did not return within its bound and 100 ms more, and a WithDialer connection's Close that runs after Shutdown returned. It is cumulative; AbandonedRunning says how many still run.
+
+#### func (Client) AbandonedRunning
+
+```go
+func (c *Client) AbandonedRunning() uint64
+```
+
+AbandonedRunning returns how many of the goroutines Abandoned counts are still inside application code: it falls back as their code returns.
 
 #### func (Client) Addr
 
@@ -161,7 +176,7 @@ Addr returns the address of the target.
 func (c *Client) Close() error
 ```
 
-Close closes the client: Shutdown bounded by WithCloseTimeout (5 s by default). It returns nil; Abandoned counts the goroutines it stopped waiting for.
+Close closes the client: Shutdown(context.Background()), bounded by WithCloseTimeout (5 s by default). It returns nil; Abandoned counts the goroutines it stopped waiting for.
 
 #### func (Client) Connect
 
@@ -171,7 +186,7 @@ func (c *Client) Connect(ctx context.Context) error
 
 Connect dials the target and registers a session. It does nothing when the client is connected. It fails with an error that matches ErrConnectFailed and wraps the cause.
 
-Connect is single-flight: while one attempt is in progress, other calls wait for it, each within its own context bounded by WithTimeout, and return its result. No lock is held while the attempt calls the application's code (the Dialer, TLS callbacks, metrics, security events, the logger), and the state handler is called after the attempt ended, on the goroutine that made it: StateConnecting, then StateConnected or StateDisconnected. The session's reader runs before StateConnected is reported, so the state handler may send requests; a session lost at once is reported after StateConnected.
+Connect is single-flight: while one attempt is in progress, other calls wait for it, each within its own context bounded by WithTimeout, and return its result. The attempt's transport runs on a goroutine of the client's: the Dialer, the methods of the connection it returns, the TLS handshake with the configuration's callbacks, and the RegisterSession exchange. Connect waits for it until its context, bounded by WithTimeout, ends, and 100 ms more; past that the attempt fails with an error that also matches ErrTimeout, its goroutine is abandoned and counted (Abandoned, AbandonedRunning until it returns), and a connection it returns later is closed there. Shutdown waits for that goroutine within its bound. Then, on Connect's caller and with no lock held, the client reports a failed TLS handshake (WithSecurityEvents) and calls Metrics.OnConnect and, for RegisterSession, Metrics.OnPacketSent and OnPacketReceived. The state handler is called on a goroutine of the client's, never on Connect's caller, which may return before: StateConnecting, then StateConnected or StateDisconnected. The session's reader runs before StateConnected is reported, so the state handler may send requests; a session lost at once is reported after StateConnected.
 
 #### func (Client) Do
 
@@ -351,7 +366,11 @@ SetAttributesAll writes the settable attributes of an instance with service 0x02
 func (c *Client) Shutdown(ctx context.Context) error
 ```
 
-Shutdown unregisters the session and closes the connection. Pending requests fail with ErrClosed. Shutdown first waits for a write in progress, which ends within the client's timeout (WithTimeout), and for the session's reader, which runs no application code and ends once the connection is closed. The client's reports then run on goroutines of the client's, never on Shutdown's caller: the packets read before (Metrics.OnPacketReceived), a report of dropped packets in progress (the log entry, Metrics.OnDecodeError), the end of a session lost before (the state handler, Metrics.OnDisconnect, the log entry), StateDisconnected, and, when WithAllowedCommands does not allow UnRegisterSession, the refusal (WithSecurityEvents; the connection is then only closed). Shutdown waits for them until ctx ends. Past that bound, the goroutines inside application code are counted (Abandoned) and not waited for, and nothing is reported once Shutdown returned; the packets not reported yet are counted (DropStats.ReportsDropped). Shutdown then returns an error that matches ethernetip.ErrClosed and ctx's error, with the number abandoned. Shutdown called from the state handler or a metrics hook does not wait for its own goroutine. Shutdown and Close are idempotent: a second call returns nil at once.
+Shutdown unregisters the session and closes the connection; pending requests fail with ErrClosed. Its bound is the earlier of ctx's end and WithCloseTimeout (5 s by default) from the call: no context, Background included, makes it wait longer.
+
+Within that bound Shutdown sends UnRegisterSession, after a write in progress, within half of the bound and one second at most; it then closes the connection, waits for the session's reader, which ends once the connection is closed, and waits for the client's goroutines, which run the application's code, never Shutdown's caller: the packets read before (Metrics.OnPacketReceived), a report of dropped packets in progress (the log entry, Metrics.OnDecodeError), the end of a session lost before (the state handler, Metrics.OnDisconnect, the log entry), Metrics.OnPacketSent of the UnRegisterSession, StateDisconnected, and, when WithAllowedCommands does not allow UnRegisterSession, the refusal (WithSecurityEvents; the connection is then only closed); also a connection attempt in progress, which Shutdown cancels (it fails with ErrClosed), the TLS sessions handed to the ClientSessionCache (WithTLS) and the methods of a WithDialer connection, including its Read on the session's reader and its Close. Past the bound, the goroutines inside application code are counted (Abandoned, AbandonedRunning) and not waited for, nothing more is reported, and the packets not reported yet are counted (DropStats.ReportsDropped). Shutdown then returns an error that matches ethernetip.ErrClosed and the bound's error, with the number abandoned.
+
+Called from application code that the client, or another component of this module, called (the state handler, a metrics hook, a WithDialer connection's method, ...), Shutdown does not wait for the goroutine it runs on, nor for a write in progress or for the packets still to be reported (they are counted), any of which may be its own: once one goroutine of the client's is left inside application code, it is counted as abandoned at once, and Shutdown returns an error that matches ethernetip.ErrClosed with that number. Shutdown and Close are idempotent: a second call returns nil at once.
 
 #### func (Client) State
 
@@ -566,6 +585,10 @@ type DropStats struct {
 	// Metrics.OnPacketReceived: because 1024 waited for the hook, or
 	// because the client closed first.
 	ReportsDropped uint64
+	// TLSSessionsDropped counts the TLS sessions not handed to the
+	// ClientSessionCache's Put (WithTLS): because 16 waited for it, or
+	// because the client closed first.
+	TLSSessionsDropped uint64
 }
 ```
 
@@ -630,7 +653,7 @@ WithAutoReconnect makes a request on a client whose session was lost reconnect f
 func WithCloseTimeout(d time.Duration) Option
 ```
 
-WithCloseTimeout sets how long Client.Close waits for the application code the client's goroutines run (the state handler, metrics hooks, security events, the logger) before it abandons it: see Client.Shutdown. d must be positive; the default is DefaultCloseTimeout.
+WithCloseTimeout sets the bound of Client.Close and Client.Shutdown: how long they wait for the application code the client's goroutines run (the state handler, metrics hooks, security events, the logger, the ClientSessionCache, a connection attempt, a WithDialer connection's methods) before they abandon it and count it (Client.Abandoned). Shutdown waits no longer whatever its context. d must be positive; the default is DefaultCloseTimeout.
 
 #### func WithDialer
 
@@ -638,7 +661,9 @@ WithCloseTimeout sets how long Client.Close waits for the application code the c
 func WithDialer(d Dialer) Option
 ```
 
-WithDialer sets the dialer of the TCP connection.
+WithDialer sets the dialer of the TCP connection. The Dialer runs on the goroutine of the connection attempt, which Connect waits for until its context, bounded by WithTimeout, ends and 100 ms more, and abandons and counts past that (see Client.Connect).
+
+A connection the Dialer returns that is not a \*net.TCPConn is the application's code, a transport extension, and the client bounds its methods: Read runs on the session's reader, which Shutdown waits for within its bound and abandons and counts past it; SetWriteDeadline and Write run on a goroutine of the client's, while the session's write lock is held: a request waits until the write deadline (WithTimeout from the write) and 100 ms more, Close for its UnRegisterSession within its own bound; other writers wait for the lock only within their own context. A request's Write past that is abandoned and counted (Client.Abandoned) and ends the session. Close runs on a goroutine of the client's that Shutdown waits for within its bound. LocalAddr and RemoteAddr are called once, when the connection is made.
 
 #### func WithLogger
 
@@ -670,7 +695,7 @@ WithMaxPending sets how many unconnected requests may be outstanding on the sess
 func WithMetrics(m ethernetip.Metrics) Option
 ```
 
-WithMetrics sets the metrics callbacks; a value that also implements [ethernetip.RequestMetrics](https://pkg.go.dev/github.com/otfabric/go-ethernetip#RequestMetrics) receives every request.
+WithMetrics sets the metrics callbacks; a value that also implements [ethernetip.RequestMetrics](https://pkg.go.dev/github.com/otfabric/go-ethernetip#RequestMetrics) receives every request. OnConnect, and OnPacketSent and OnPacketReceived of RegisterSession, run on Connect's caller; OnPacketSent of a request on the request's caller, after the write; OnRequest and OnRequestDone on the request's caller; OnPacketReceived of the packets the session's reader reads, OnDecodeError, OnDisconnect and OnPacketSent of Close's UnRegisterSession on goroutines of the client's, which Close waits for within its bound (see Client.Shutdown). None runs on the session's reader or under a lock of the client's.
 
 #### func WithOriginator
 
@@ -702,7 +727,7 @@ WithSecurityEvents makes the client report its security events ([SecurityEventKi
 func WithStateHandler(f func(ethernetip.State, error)) Option
 ```
 
-WithStateHandler sets a function called when the session's state changes, with the error that caused a disconnection. It is called one state change at a time and in the order the changes happened, with no lock of the client held: on the goroutine that connects, or that saw a request fail with the loss of the session, and otherwise on a goroutine of the client's, never on the session's reader. Close and Shutdown wait for the latter within their bound (see Client.Shutdown). It may call the client: Connect returns at once when connected, and a request sent from it at StateConnected is answered, as the session's reader already runs. When it does not return normally, the failure is logged with its stack and the state change stands.
+WithStateHandler sets a function called when the session's state changes, with the error that caused a disconnection. It is called one state change at a time and in the order the changes happened, with no lock of the client held, on a goroutine of the client's: never on the application's goroutine that connects or that saw a request fail with the loss of the session (which may return before), and never on the session's reader. Close and Shutdown wait for it within their bound, then abandon and count it (see Client.Shutdown); nothing is reported once they returned. It may call the client: Connect called at StateConnecting waits for the attempt in progress, and returns at once when connected, and a request sent from it at StateConnected is answered, as the session's reader already runs. When it does not return normally, the failure is logged with its stack and the state change stands.
 
 #### func WithTLS
 
@@ -711,6 +736,8 @@ func WithTLS(cfg *tls.Config) Option
 ```
 
 WithTLS runs the session over TLS: EtherNet/IP over TLS, the encapsulation protocol inside a TLS stream (port 2221 by default). This is TLS support, not CIP Security: the I/O connections of a scanner on this client still run on UDP in the clear, and the configuration is not checked against CIP Security's versions or cipher suites. The certificate is verified against ServerName or, when it is empty, the host dialed (as tls.Dial does), with RootCAs or the system's roots.
+
+Each connection uses a copy of cfg. Its callbacks (VerifyConnection, VerifyPeerCertificate, GetClientCertificate, Time, KeyLogWriter, the ClientSessionCache's Get) run during the handshake, on the goroutine of the connection attempt, which Connect and Shutdown bound (see Client.Connect). After the handshake no application code runs on the session's reader: a ClientSessionCache's Put is handed to a goroutine of the client's, at most 16 waiting (those beyond are dropped and counted, DropStats.TLSSessionsDropped), and Time is not called any more: a session ticket's time is the time Time gave at the end of the handshake plus the time elapsed since. Renegotiation is never accepted: a cfg whose Renegotiation is not tls.RenegotiateNever is refused with ErrInvalidOption.
 
 #### func WithTimeout
 

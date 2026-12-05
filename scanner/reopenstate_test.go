@@ -116,7 +116,8 @@ func TestCloseWaitsForReopenOnState(t *testing.T) {
 }
 
 // TestReopenOnStateCallsClose (C4): IO.Close and Scanner.Close called
-// from OnState on the reopen goroutine do not wait for themselves.
+// from OnState on the reopen goroutine do not wait for themselves: they
+// count that goroutine as abandoned at once.
 func TestReopenOnStateCallsClose(t *testing.T) {
 	for _, viaScanner := range []bool{false, true} {
 		closed := make(chan error, 1)
@@ -142,8 +143,8 @@ func TestReopenOnStateCallsClose(t *testing.T) {
 			t.Fatalf("Close (scanner %v) from OnState waits for itself", viaScanner)
 		}
 		testenv.NoGoroutine(t, "scanner.(*IO).reopen")
-		if n := s.Abandoned(); n != 0 {
-			t.Fatalf("Abandoned = %d", n)
+		if n := s.Abandoned(); n != 1 {
+			t.Fatalf("Abandoned = %d, want 1: the goroutine Close was called on", n)
 		}
 	}
 }

@@ -1,5 +1,221 @@
 # go-ethernetip Releases
 
+## v0.16.0
+
+**Date:** 2026-12-05
+**Previous release:** v0.15.3
+
+## Summary
+
+A minor release on v0.15.3 that bounds every wait for application code by
+a bound the library owns, accounts for every application call it abandons,
+and moves the last application code off the library's own goroutines
+(engineering policy 1.10, CONC-R01 and CONC-R02):
+
+- `Shutdown(ctx)` of the server, the I/O endpoint and connection, the
+  scanner and the client waits for at most min(ctx, the close timeout),
+  `context.Background()` included.
+- The server writes its log entries on a logging goroutine of its own
+  (bounded, dropped and counted); no type calls application code on the
+  caller of `Close` or `Shutdown` past its bound.
+- Every delivery and report goroutine (server reports and events, I/O
+  `OnWrite`, `OnData`, `OnInput`, `IOMetrics`, UDP discovery decisions,
+  the TCP-limit reporter) is waited for within the bound and counted in
+  `Abandoned` past it; `AbandonedRunning` reports those still running.
+- Application-supplied connections (`client.WithDialer`,
+  `server.UseListeners`) and TLS session caches run in the accounting and
+  are bounded.
+- A `Close` called from application code is recognised without goroutine
+  identity; it no longer waits for its own goroutine, which it counts.
+
+Breaking in behaviour (docs/upgrading.md has code for each change).
+
+Consumers in the organisation (go.mod search of otfabric, 2026-12-05):
+ethernetipctl (v0.10.5, pins v0.15.3) and ethernetip-interop
+(`own/go-ethernetip`, pins v0.15.3); the sast-triage probes pin older
+versions and are not built against releases. ethernetipctl uses `server.WithLogger` and
+`server.WithMetrics` in its adapter, `client.WithDialer` with a dialer that
+returns the standard `*net.TCPConn` (unchanged path), the scanner and
+`client.Close`; it calls no `Shutdown`, sets no state handler, TLS
+configuration or `UseListeners`, and reads no `Abandoned`. Its tests are
+run against v0.16.0 in its bump. ethernetip-interop closes its client with
+`Close` and serves with `Listen` and `Serve`, without a logger, metrics,
+security events or `UseListeners`; it needs no change.
+
+The v0.14.0 release recorded no consumer assessment. The same search for
+that release finds the same two consumers, which then used the scanner,
+the client's `Close` and no `WithStateHandler` or `OnDecodeError`: they
+needed no change.
+
+## Changes
+
+### Breaking
+
+- **all types**: `Shutdown(ctx)` waits for at most min(ctx, the close
+  timeout) (`WithCloseTimeout`, 5 s by default), not until ctx ends; past
+  that it abandons and counts as `Close` does. Who notices: an application
+  that gives `Shutdown` a longer context, or `context.Background()`, to
+  wait for slow handlers. Raise `WithCloseTimeout` instead.
+- **all types**: `Close` or `Shutdown` called from application code (a
+  handler, a callback, a hook, a logger the library called) no longer
+  waits for the goroutine it is called on: that goroutine is counted in
+  `Abandoned`, and `Shutdown` returns an error matching
+  `ethernetip.ErrClosed`. It is recognised by the frame of the library's
+  one call into application code; a call it cannot recognise waits for
+  its caller until the bound, then counts it. Who notices: code that
+  checks `Abandoned() == 0` or a nil error after such a call.
+- **all types**: no "shutdown abandoned application code" log entry any
+  more; `Shutdown`'s error carries the number, and `Abandoned` and
+  `AbandonedRunning` report it.
+- **server**: log entries are written on a logging goroutine of the
+  server's, one at a time, at most 256 waiting; those beyond, and those
+  made after `Shutdown` closed it, are dropped and counted
+  (`DroppedLogEntries`). Who notices: code that reads the logger right
+  after the call that logs.
+- **server**: `Close` and `Shutdown` wait within their bound for a call in
+  progress on the report lane, the UDP events, the UDP discovery
+  decisions, the TCP-limit reporter and the I/O `Assembly.OnWrite` lanes,
+  and count it past the bound; before, they did not wait and did not
+  count. A UDP discovery decision that returns after `Shutdown` is no
+  longer reported.
+- **server**: a `Close` or `Shutdown` called from a consumer of the report
+  lane does not drain the reports still queued; they are dropped and
+  counted (`DroppedReports`).
+- **server**: the listener given to `UseListeners` and the connections it
+  accepts are application code. Their methods (`Accept`, and a
+  connection's `RemoteAddr`, `LocalAddr`, `Read`, `Write` and deadlines)
+  run inside the accounting: `Close` and `Shutdown` wait for a call in
+  progress within their bound and count it past it (`Abandoned`,
+  `AbandonedRunning`), and a method that does not return normally ends
+  its connection, logged, instead of the server's goroutine. The
+  listener's and the connections' `Close` run on goroutines of the
+  server's, never on the caller of `Shutdown` or `Disconnect`; a
+  connection's `Close` due after `Shutdown` returned still runs and is
+  counted at once. `Server.Addr` returns the listener's address as it was
+  when `UseListeners` was called, and an address that is not a
+  `*net.TCPAddr` is reported (events, metrics, logs) as a copy of its
+  network and text, not as the application's value. Who notices: a
+  listener whose connections block in `Read` or `Write` past their
+  deadlines or `Close`, and code that type-asserts its own address type
+  on `Peer.Remote` or a metrics hook's `net.Addr`.
+- **implicit, scanner**: `Close` and `Shutdown` wait within their bound for
+  an `OnData`, `OnInput` or `IOMetrics` call in progress and count it past
+  the bound; before, they did not wait.
+- **scanner**: `OnState(StateDisconnected)` of `IO.Close` and
+  `Scanner.Close` runs on a goroutine of the IO, waited for within the
+  bound, not on the caller of `Close`; it may arrive before the
+  Forward_Close was sent. A `Close` called from `OnState` gets no nested
+  `OnState` call.
+- **client**: the state handler always runs on a goroutine of the
+  client's: `Connect` and a request that saw the loss of the session may
+  return before it ran.
+- **client**: `Connect` waits for a `Dialer`, a connection method or a TLS
+  callback that ignores its context until that context ends (capped by
+  `WithTimeout`) plus 100 ms, then fails with `ErrConnectFailed` and
+  `ErrTimeout`; the attempt is counted (`Abandoned`). `Close` during
+  `Connect` cancels the attempt, and `Connect` fails with an error
+  matching `ErrClosed`.
+- **client**: a `WithDialer` connection that is not a `*net.TCPConn` is
+  application code: its `Write` runs on a goroutine of the client's, a
+  request waits for it until its write deadline plus 100 ms, and a `Write`
+  past that is abandoned, counted, and ends the session. `LocalAddr` and
+  `RemoteAddr` are read once, when it is dialled.
+- **client**: a request waits for the session's write lock no longer than
+  its own context.
+- **client**: `WithTLS` refuses a configuration whose `Renegotiation` is
+  not `tls.RenegotiateNever` (`ErrInvalidOption`). With a
+  `ClientSessionCache`, `Put` runs on a goroutine of the client's, at most
+  16 waiting (the rest dropped and counted, `DropStats.TLSSessionsDropped`),
+  and `Config.Time` is not called after the handshake.
+- **client**: `Close` sends its UnRegisterSession within half of its bound
+  and at most 1 s; its `Metrics.OnPacketSent` runs on a goroutine of the
+  client's.
+
+### Additions
+
+- `AbandonedRunning() uint64` on `server.Server`, `implicit.Endpoint`,
+  `implicit.Connection`, `scanner.Scanner` and `client.Client`: the
+  abandoned calls whose application code has not returned yet.
+  `Abandoned()` stays cumulative.
+- `server.Server.DroppedLogEntries() uint64`.
+- `implicit.Connection.Shutdown(ctx) error`, `implicit.Connection.Abandoned()`.
+- `implicit.EndpointStats.DropReportsDropped`,
+  `client.DropStats.TLSSessionsDropped`.
+
+### Fixes
+
+- **all types**: no goroutine identity: `internal/goid` is removed.
+- **implicit**: nothing is reported (`IOMetrics`, `OnIODropped`, fault log
+  entries) after `Endpoint.Close` returned; what was not reported is
+  counted.
+- **scanner**: `Scanner.Shutdown(ctx)` closes its IOs within one bound,
+  not one bound per IO; with a shared endpoint (`WithEndpoint`), the
+  calls its IOs abandon are counted in `Scanner.Abandoned`.
+- **implicit, scanner**: the failure of an `OnData`, `OnInput` or
+  `IOMetrics` call that ended its goroutine is logged on a logging
+  goroutine, so the application's logger never delays the next delivery.
+- **client**: no state change is reported on a request's goroutine.
+
+### Tests
+
+New regression and coverage tests, by package:
+
+- **go-ethernetip**: `TestNoGoroutineIdentity`.
+- **server**: `TestShutdownWithoutDeadlineIsBounded`,
+  `TestShutdownCountsWhatItAbandons`, `TestCloseRunsNoApplicationCodeOnItsCaller`,
+  `TestCloseBoundedWhileLoggerBlocks`, `TestCloseWritesEarlierLogEntries`,
+  `TestLoggerDelaysNoSession`, `TestReportConsumerCallsClose`,
+  `TestApplicationConnectionBounded`, `TestApplicationConnectionServed`,
+  `TestApplicationConnectionPanics`.
+- **implicit**: `TestEndpointShutdownWithoutDeadlineIsBounded`,
+  `TestConnectionShutdownBounded`, `TestEndpointCloseCountsAbandonedLaneCall`,
+  `TestCloseWaitsForOnDataWithinBound` (was `TestCloseDoesNotWaitForOnData`),
+  `TestCloseCountsOnDataOfTimedOutConnection`,
+  `TestTimedOutConnectionLeavesAfterOnData`, `TestFailureLogDoesNotDelayDelivery`,
+  `TestNoDropReportAfterClose`, `TestNoFaultEntryAfterClose`,
+  `TestNoIOReportAfterClose`, `TestNothingDeliveredAfterClose`,
+  `TestOnTimeoutCallsShutdown`, `TestShutdownRunsNoApplicationCodeOnItsCaller`.
+- **scanner**: `TestScannerShutdownWithoutDeadlineIsBounded`,
+  `TestScannerCloseBoundedWhileOnStateBlocks`,
+  `TestScannerCloseCountsAbandonedOnInput`,
+  `TestCloseCountsOnInputOfTimedOutConnection`,
+  `TestFailureLogDoesNotDelayOnInput`, `TestNothingDeliveredAfterIOClose`,
+  `TestReopenOnStateCallsShutdown`, `TestSharedEndpointAbandonsCountInScanner`,
+  `TestShutdownClosesConnectionsWithinOneBound`,
+  `TestShutdownRunsNoApplicationCodeOnItsCaller`.
+- **client**: `TestShutdownWithoutDeadlineIsBounded`,
+  `TestCloseRunsNoApplicationCodeOnItsCaller`,
+  `TestConnectBoundedWhileDialerIgnoresContext`, `TestConnectHookCallsClose`,
+  `TestDialerConnBounded`, `TestDialerConnMethodsDoNotReturnNormally`,
+  `TestDialerConnWriteCallsClose`, `TestDialerConnWriteOverrun`,
+  `TestDialerDoesNotReturnNormally`, `TestWriteLockWithinRequestDeadline`,
+  `TestConnWriteLockWithinRequestDeadline`, `TestWriteLockSessionEnded`,
+  `TestWriteFailureReportedOffCaller` (was
+  `TestWriteFailureReportedOnCaller`), `TestStateChangesOffRequestGoroutine`,
+  `TestRequestTooLarge`, `TestTLSRenegotiationRefused`, `TestTLSClockFrozen`,
+  `TestSessionCachePutOffConnect`, `TestSessionPutsBounded`,
+  `TestSessionPutsIdleClose`, `TestBoundedCallAfterClose`,
+  `TestBoundedCallStoppedDuringGrace`, `TestCloseAfterShutdownCounted`,
+  `TestAbandonedRunningFalls`.
+- **internal**: `TestInside`, `TestInsideDeepStack`, `TestCallNotInlined`
+  (appframe); `TestWaitFromApp`, `TestWaitFromAppWaitsForLibrary`,
+  `TestAbandon`, `TestAbandonAfterWait`, `TestAbandonedRunning` (workers);
+  `TestAccountedLane`, `TestAccountedLaneIdle` (latest); `TestLaneDrain`,
+  `TestLaneDrainFromApplicationCode`, `TestLaneEveryLevel`, `TestLaneGoexit`,
+  `TestLaneWritesOffTheCaller` (logx).
+- Changed expectation: `TestCloseAbandonsReopen` (scanner) counts one
+  goroutine in the armed dialer, as the client now runs its `Dialer` on a
+  goroutine of its own.
+
+### Documentation
+
+- docs/upgrading.md: a v0.16.0 section with code, and code for the
+  v0.13.0 to v0.15.0 changes.
+- TESTING.md: the C1–C12 rows cover the new tests; C11 rows assert
+  `Abandoned`.
+
+---
+
 ## v0.15.3
 
 **Date:** 2026-12-05

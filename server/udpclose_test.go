@@ -4,7 +4,6 @@ package server
 
 import (
 	"context"
-	"errors"
 	"net"
 	"runtime"
 	"sync"
@@ -207,15 +206,16 @@ func TestUDPEventsBounded(t *testing.T) {
 	close(release)
 }
 
-// TestUDPDecisionAbandonedAtClose (C7, C11): Close returns while a
-// discovery decision blocks; that decision's goroutine, in the
-// application's function, is the only one left. Its late allow answers
-// nothing: it is reported as ErrDecisionEnded, and then no goroutine is
-// left.
+// TestUDPDecisionAbandonedAtClose (C7, C11): Close returns past its bound
+// while a discovery decision blocks; that decision's goroutine, in the
+// application's function, is the only one left, and it is counted as
+// abandoned. Its late allow answers nothing and is not reported (no
+// application code runs on the server's goroutines once Close returned),
+// and then no goroutine is left.
 func TestUDPDecisionAbandonedAtClose(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	decided := make(chan error, 1)
-	s := startUDPServer(t,
+	s := startUDPServer(t, WithCloseTimeout(50*time.Millisecond),
 		WithAuthorizer(func(_ context.Context, op Operation) error {
 			if op.Kind == OpDiscovery {
 				close(entered)
@@ -244,17 +244,20 @@ func TestUDPDecisionAbandonedAtClose(t *testing.T) {
 	if n := s.udpDecisions.Load(); n != 1 {
 		t.Fatalf("%d decisions counted, want the abandoned one", n)
 	}
-	close(release)
-	select {
-	case err := <-decided:
-		if !errors.Is(err, ErrDecisionEnded) {
-			t.Fatalf("late decision %v, want ErrDecisionEnded", err)
-		}
-	case <-time.After(testenv.LeakWait):
-		t.Fatal("the late decision was not reported")
+	if n, r := s.Abandoned(), s.AbandonedRunning(); n != 1 || r != 1 {
+		t.Fatalf("Abandoned = %d, AbandonedRunning = %d while the decision blocks, want 1 and 1", n, r)
 	}
+	close(release)
 	testenv.NoGoroutine(t, "server.")
 	decisionsReturned(t, s)
+	if r := s.AbandonedRunning(); r != 0 {
+		t.Fatalf("AbandonedRunning = %d once the decision returned", r)
+	}
+	select {
+	case err := <-decided:
+		t.Fatalf("the late decision was reported (%v) after Close returned", err)
+	default:
+	}
 }
 
 // TestUDPEventsExit (C10): security events that end their goroutine

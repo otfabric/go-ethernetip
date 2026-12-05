@@ -241,18 +241,21 @@ func TestDialFailures(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			f := newRawTarget(t, c.reply)
 			m := &recMetrics{}
-			var last error
+			var last atomic.Pointer[error]
 			_, err := Dial(ctxT(t), f.addr(), WithMetrics(m), WithStateHandler(func(s ethernetip.State, err error) {
 				if s == ethernetip.StateDisconnected {
-					last = err
+					last.Store(&err)
 				}
 			}))
 			if !errors.Is(err, ethernetip.ErrConnectFailed) || !errors.Is(err, c.want) {
 				t.Fatalf("Dial = %v, want ErrConnectFailed and %v", err, c.want)
 			}
-			if last == nil {
-				t.Error("state handler did not report the failure")
-			}
+			// Reported on a goroutine of the client's, maybe after Dial
+			// returned.
+			eventually(t, 5*time.Second, "the failure reported", func() bool {
+				p := last.Load()
+				return p != nil && *p != nil
+			})
 		})
 	}
 

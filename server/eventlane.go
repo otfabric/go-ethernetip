@@ -2,19 +2,25 @@
 
 package server
 
-import "sync"
+import (
+	"sync"
+
+	"github.com/otfabric/go-ethernetip/internal/workers"
+)
 
 // maxQueuedEvents bounds the security events of the UDP socket waiting
 // for WithSecurityEvents; events beyond it are dropped and counted.
 const maxQueuedEvents = 64
 
 // eventLane reports security events to WithSecurityEvents on a goroutine
-// of its own, so that the goroutine that detects them (the UDP socket's)
-// runs no application code. It holds at most maxQueuedEvents; an event
-// that finds it full is dropped and counted (Server.DroppedEvents). close
-// stops it: it waits for an idle goroutine, which ends at once, never for
-// one inside WithSecurityEvents, which is counted (calling) until it
-// returns and reports nothing after it.
+// of its own, a worker of the server's s.wg that calls it inside
+// workers.Worker.App, so that the goroutine that detects them (the UDP
+// socket's) runs no application code. It holds at most maxQueuedEvents;
+// an event that finds it full is dropped and counted
+// (Server.DroppedEvents). close stops it: it waits for an idle goroutine,
+// which ends at once, never for one inside WithSecurityEvents; s.wg's Wait
+// waits for that one within its bound and counts it as abandoned past it,
+// and it reports nothing after it.
 type eventLane struct {
 	s    *Server
 	wake chan struct{}
@@ -58,17 +64,18 @@ func (l *eventLane) signal() {
 	}
 }
 
-// start starts the lane's goroutine; l.mu is held.
+// start starts the lane's goroutine, a worker of s.wg; l.mu is held.
 func (l *eventLane) start() {
 	l.exited = make(chan struct{})
-	go l.run(l.exited)
+	go l.run(l.exited, l.s.wg.Add())
 }
 
-// run is the lane's goroutine. When WithSecurityEvents ends it
-// (runtime.Goexit), a new goroutine reports the events that wait.
-func (l *eventLane) run(exited chan struct{}) {
+// run is the lane's goroutine; w is its worker. When WithSecurityEvents
+// ends it (runtime.Goexit), a new goroutine reports the events that wait.
+func (l *eventLane) run(exited chan struct{}, w *workers.Worker) {
 	returned := false
 	defer func() {
+		l.s.wg.Done(w)
 		l.mu.Lock()
 		defer l.mu.Unlock()
 		l.calling = false
@@ -94,7 +101,11 @@ func (l *eventLane) run(exited chan struct{}) {
 		l.queue = append(l.queue[:0], l.queue[1:]...)
 		l.calling = true
 		l.mu.Unlock()
-		l.s.observe(e)
+		if !w.App(func() { l.s.observe(e) }) {
+			// The server stopped, or abandoned this event.
+			returned = true
+			return
+		}
 		l.mu.Lock()
 		l.calling = false
 		l.mu.Unlock()
@@ -117,7 +128,8 @@ func (l *eventLane) close() {
 // DroppedEvents returns the number of security events of the UDP socket
 // (malformed datagrams, discovery limits, discovery decisions that did not
 // return normally) that were not reported, because WithSecurityEvents had
-// not yet taken the 64 before them.
+// not yet taken the 64 before them. Those still waiting when Shutdown
+// stops the UDP socket's events are not reported and not counted.
 func (s *Server) DroppedEvents() uint64 {
 	s.udpEvents.mu.Lock()
 	defer s.udpEvents.mu.Unlock()

@@ -138,12 +138,13 @@ func TestDropHookCallsClose(t *testing.T) {
 	testenv.NoGoroutine(t, "implicit.")
 }
 
-// TestCloseAbandonsDropHook (C11): Close returns while OnIODropped blocks;
-// that call's goroutine, in the application's function, is the only one
-// left, and none is left once it returns.
+// TestCloseAbandonsDropHook (C11): past its bound, Close returns while
+// OnIODropped blocks; that call's goroutine, in the application's
+// function, is counted (Abandoned) and the only one left, and none is left
+// once it returns.
 func TestCloseAbandonsDropHook(t *testing.T) {
 	m := newHeldDrops()
-	e := listen(t, WithMetrics(m))
+	e := listen(t, WithMetrics(m), WithCloseTimeout(100*time.Millisecond))
 	newPeer(t, e.LocalAddr()).send(0x99, 1, []byte{1, 0, 0})
 	select {
 	case <-m.entered:
@@ -159,6 +160,9 @@ func TestCloseAbandonsDropHook(t *testing.T) {
 		}
 	case <-time.After(testenv.LeakWait):
 		t.Fatal("Close waits for OnIODropped")
+	}
+	if n := e.Abandoned(); n != 1 {
+		t.Errorf("Abandoned = %d, want 1", n)
 	}
 	testenv.Abandoned(t, "implicit.(*heldDrops).OnIODropped")
 	close(m.release)

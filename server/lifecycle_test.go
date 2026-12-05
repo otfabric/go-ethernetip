@@ -170,8 +170,10 @@ func TestHandlerCallsClose(t *testing.T) {
 // another goroutine waits for a request's handler in progress, and one
 // from a handler waits for the handler in progress on another session,
 // while WithCloseTimeout is not over. Each returns only once that handler
-// returned; Serve returns ErrClosed, no session goroutine is left and
-// nothing is abandoned.
+// returned; Serve returns ErrClosed and no session goroutine is left.
+// Nothing is abandoned, except, for the Close from a handler, that
+// handler's own session goroutine, the only one left inside application
+// code, which Close does not wait for.
 func TestCloseWaitsForHandler(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -220,8 +222,12 @@ func TestCloseWaitsForHandler(t *testing.T) {
 			if n := s.Sessions(); n != 0 {
 				t.Errorf("%d sessions after Close", n)
 			}
-			if n := s.Abandoned(); n != 0 {
-				t.Errorf("%d goroutines abandoned", n)
+			want := uint64(0)
+			if tc.handler {
+				want = 1
+			}
+			if n := s.Abandoned(); n != want {
+				t.Errorf("%d goroutines abandoned, want %d", n, want)
 			}
 		})
 	}

@@ -5,7 +5,6 @@ package client
 import (
 	"sync"
 
-	"github.com/otfabric/go-ethernetip/internal/goid"
 	"github.com/otfabric/go-ethernetip/internal/workers"
 )
 
@@ -15,7 +14,8 @@ import (
 // and counts it as abandoned past it (Client.Abandoned), and no delivery
 // starts once the lane was closed. A lane's goroutines (a new one after
 // application code ended the previous one with runtime.Goexit) take over
-// one another's worker.
+// one another's worker. A Shutdown called from a delivery's application
+// code does not wait for it (workers.Group.Wait, appframe.Inside).
 type laneWorker struct {
 	c *Client
 	w *workers.Worker
@@ -29,35 +29,21 @@ func newLaneWorker(c *Client) *laneWorker {
 	return &laneWorker{c: c, w: c.wg.Add()}
 }
 
-// begin starts a delivery on the calling goroutine and returns its
-// goroutine ID, for end; ok is false, and nothing is to be delivered, once
-// the lane was closed. A Shutdown called from the delivery's application
-// code finds the worker by that ID, and does not wait for itself.
-func (l *laneWorker) begin() (id uint64, ok bool) {
+// begin starts a delivery on the calling goroutine; it reports false, and
+// nothing is to be delivered, once the lane was closed.
+func (l *laneWorker) begin() bool {
 	l.mu.Lock()
+	defer l.mu.Unlock()
 	if l.closed {
-		l.mu.Unlock()
-		return 0, false
+		return false
 	}
 	l.delivering = true
-	l.mu.Unlock()
-	id = goid.ID()
-	if id != 0 {
-		l.c.mu.Lock()
-		l.c.reporters[id] = l.w
-		l.c.mu.Unlock()
-	}
-	return id, true
+	return true
 }
 
 // end ends the delivery begin started, also when application code ended
 // the goroutine; past close, the worker is done.
-func (l *laneWorker) end(id uint64) {
-	if id != 0 {
-		l.c.mu.Lock()
-		delete(l.c.reporters, id)
-		l.c.mu.Unlock()
-	}
+func (l *laneWorker) end() {
 	l.mu.Lock()
 	l.delivering = false
 	closed := l.closed
@@ -78,6 +64,3 @@ func (l *laneWorker) close() {
 		l.c.wg.Done(l.w)
 	}
 }
-
-// owns reports whether w is the lane's worker.
-func (l *laneWorker) owns(w *workers.Worker) bool { return w != nil && w == l.w }
