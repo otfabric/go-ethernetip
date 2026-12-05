@@ -3,6 +3,8 @@
 package client
 
 import (
+	"context"
+	"errors"
 	"net"
 	"sync/atomic"
 	"testing"
@@ -106,10 +108,10 @@ func TestDecodeErrorHookCallsClose(t *testing.T) {
 	testenv.NoGoroutine(t, "client.(*Client).readLoop")
 }
 
-// TestCloseAbandonsDropReport (C11): Client.Close does not wait for an
-// OnDecodeError call in progress, which is the only goroutine left until
-// it returns, and nothing is reported after it.
-func TestCloseAbandonsDropReport(t *testing.T) {
+// TestCloseWaitsForDropReport (C11): Client.Close does not return while
+// OnDecodeError reports dropped packets, within its bound; it returns once
+// the hook returned, and abandons nothing.
+func TestCloseWaitsForDropReport(t *testing.T) {
 	m := newHeldDecodeErrors()
 	f := droppingTarget(t, 2)
 	c := dialT(t, f.addr(), WithMetrics(m))
@@ -121,11 +123,40 @@ func TestCloseAbandonsDropReport(t *testing.T) {
 	go func() { closed <- c.Close() }()
 	select {
 	case err := <-closed:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(testenv.LeakWait):
-		t.Fatal("Close waits for OnDecodeError")
+		close(m.release)
+		t.Fatalf("Close returned (%v) while OnDecodeError runs", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(m.release)
+	if err := returnsWithin(t, testenv.LeakWait, "Close", closed); err != nil {
+		t.Fatal(err)
+	}
+	if n := c.Abandoned(); n != 0 {
+		t.Fatalf("Abandoned = %d", n)
+	}
+	testenv.NoGoroutine(t, "latest.(*Lane)")
+	testenv.NoGoroutine(t, "client.(*Client).readLoop")
+}
+
+// TestShutdownAbandonsDropReport (C11): past its bound, Shutdown stops
+// waiting for OnDecodeError, counts it (Abandoned), and reports nothing
+// after it; the hook is the only goroutine left until it returns.
+func TestShutdownAbandonsDropReport(t *testing.T) {
+	m := newHeldDecodeErrors()
+	f := droppingTarget(t, 2)
+	c := dialT(t, f.addr(), WithMetrics(m))
+	if _, err := c.GetAttributeSingle(ctxT(t), cip.ClassIdentity, 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	<-m.entered
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	err := c.Shutdown(ctx)
+	if !errors.Is(err, ethernetip.ErrClosed) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Shutdown = %v, want ErrClosed and DeadlineExceeded", err)
+	}
+	if n := c.Abandoned(); n != 1 {
+		t.Fatalf("Abandoned = %d, want 1", n)
 	}
 	f.close()
 	testenv.Abandoned(t, "client.(*heldDecodeErrors).OnDecodeError")
@@ -133,6 +164,6 @@ func TestCloseAbandonsDropReport(t *testing.T) {
 	testenv.NoGoroutine(t, "latest.(*Lane)")
 	testenv.NoGoroutine(t, "client.(*Client).readLoop")
 	if n := m.calls.Load(); n != 1 {
-		t.Errorf("OnDecodeError called %d times, want 1: nothing after Close", n)
+		t.Errorf("OnDecodeError called %d times, want 1: nothing after Shutdown", n)
 	}
 }

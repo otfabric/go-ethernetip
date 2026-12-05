@@ -42,7 +42,9 @@ func TestReaderHookCallsClose(t *testing.T) {
 	m.armed.Store(true)
 	done := make(chan error, 1)
 	go func() { _, err := c.Identity(context.Background()); done <- err }()
-	if err := returnsWithin(t, testenv.LeakWait, "Close from the reader", closed); err != nil {
+	// It does not wait for its own goroutine, nor for the packets it would
+	// report itself.
+	if err := returnsWithin(t, time.Second, "Close from OnPacketReceived", closed); err != nil {
 		t.Fatalf("Close = %v", err)
 	}
 	if err := returnsWithin(t, testenv.LeakWait, "the request", done); err != nil && !errors.Is(err, ethernetip.ErrClosed) {
