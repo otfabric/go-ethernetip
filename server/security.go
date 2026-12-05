@@ -282,8 +282,9 @@ var errDecisionFailed = fmt.Errorf("%w: the Authorizer did not return normally",
 // time (LimitDiscoveryDecisions) and at most 4 for one sender, its IPv4
 // address or the /64 of its IPv6 address
 // (LimitDiscoveryDecisionsPerSender): other UDP requests go on, a request
-// beyond either is not answered (Server.DiscoveryRefusals), and Close does
-// not wait for a decision in progress. UDP source addresses can be forged:
+// beyond either is not answered (Server.DiscoveryRefusals), and Close
+// waits for a decision in progress within its bound and counts it as
+// abandoned past it (Server.Abandoned). UDP source addresses can be forged:
 // the sender's share binds senders that do not forge theirs, and the 32
 // still bound the others. ctx is canceled when the server closes or
 // the connection ends (Server.Disconnect); it has no deadline. A decision
@@ -295,8 +296,10 @@ var errDecisionFailed = fmt.Errorf("%w: the Authorizer did not return normally",
 // runtime.Goexit, which ends the handling of the packet in hand (it is not
 // answered, and the connection goes on, served by a new goroutine); and a
 // nil error returned after Close was called or the connection ended
-// ([ErrDecisionEnded]). f must not call Server.Close itself (go srv.Close()
-// is fine): Close waits for the connection's goroutine.
+// ([ErrDecisionEnded]). A decision Close abandoned refuses, whatever f
+// returns, and is not reported. f may call Server.Close: Close does not
+// wait for f's own goroutine, and counts it as abandoned (see
+// Server.Shutdown).
 //
 // The refusal, unless a *[RefusalError] selects another answer:
 //   - OpConnection: the connection is closed;
@@ -683,22 +686,25 @@ type SecurityEvent struct {
 // that detected the event: the TCP connection's for most (while it runs,
 // that connection waits), a goroutine of its own for the events of the
 // UDP socket (malformed datagrams, discovery limits; at most 64 wait, and
-// those beyond are dropped and counted, Server.DroppedEvents; Close does
-// not wait for a call in progress), the decision's goroutine for the
-// EventDecision of a UDP discovery request, the goroutine of a connection
-// refused at LimitTCPConnections, after that connection closed and
-// without Close waiting for it (one report at a time, see
-// SecurityEvent.Count), the server's report lane for the
-// EventCIPConnectionClosed of a connection that timed out, that ended with
-// its TCP connection or that Close or Shutdown ended, and for the
-// EventConnectionClosed, EventConnectionRefused and EventHandshakeFailed
-// of a TCP connection that ended while the server serves (one call at a
-// time, never on the timer, the I/O connection or the TCP connection that
-// ended, nor on the caller of Close; at most 64 wait, and those beyond are
-// dropped and counted, Server.DroppedReports), and the caller's for
-// Disconnect and CloseConnection. It must return
-// at once; an application that forwards the events owns the queue, its
-// bound and the count of what it drops. A panic in f is logged and changes
+// those beyond are dropped and counted, Server.DroppedEvents), the
+// decision's goroutine for the EventDecision of a UDP discovery request,
+// the goroutine of a connection refused at LimitTCPConnections, after that
+// connection closed (one report at a time, see SecurityEvent.Count), the
+// server's report lane for the EventCIPConnectionClosed of a connection
+// that timed out, that ended with its TCP connection or that Close or
+// Shutdown ended, and for the EventConnectionClosed,
+// EventConnectionRefused and EventHandshakeFailed of a TCP connection that
+// ended while the server serves (one call at a time, never on the timer,
+// the I/O connection or the TCP connection that ended, nor on the caller
+// of Close; at most 64 wait, and those beyond are dropped and counted,
+// Server.DroppedReports), and the caller's for Disconnect and
+// CloseConnection. Every one of these goroutines, apart from the caller's,
+// is the server's: Close and Shutdown wait for a call in progress within
+// their bound and count it as abandoned past it (Server.Abandoned), and f
+// is not called on them once Shutdown returned. Close or Shutdown called
+// from f does not wait for f's own goroutine (see Server.Shutdown). It
+// must return at once; an application that forwards the events owns the
+// queue, its bound and the count of what it drops. A panic in f is logged and changes
 // nothing the server does; a call of runtime.Goexit ends the handling of
 // the packet in hand, as in any callback. The event is a copy.
 func WithSecurityEvents(f func(SecurityEvent)) Option {

@@ -12,7 +12,7 @@ import "github.com/otfabric/go-ethernetip/server"
 const DefaultCloseTimeout = 5 * time.Second
 ```
 
-DefaultCloseTimeout is how long Close waits for application code in progress without WithCloseTimeout.
+DefaultCloseTimeout is how long Close and Shutdown wait at most for application code in progress without WithCloseTimeout.
 
 ## Variables
 
@@ -48,8 +48,9 @@ type Assembly struct {
 	// producers are the change-of-state productions of an input assembly.
 
 	// lane delivers I/O writes to onWrite off the I/O endpoint's
-	// receiving goroutine (writeIO); delivered is the copy it hands to
-	// onWrite, owned by the lane's goroutine.
+	// receiving goroutine (writeIO), on a worker of the server's s.wg;
+	// delivered is the copy it hands to onWrite, owned by the lane's
+	// goroutine.
 
 }
 ```
@@ -88,7 +89,7 @@ func (a *Assembly) OnWrite(f func(data []byte, run bool))
 
 OnWrite sets a function called with the new data whenever an originator writes the assembly, by an I/O connection (with its run/idle state), by Set\_Attribute\_Single (run true) or, for a configuration assembly, by the configuration data of a Forward\_Open (run true); data is only valid during the call.
 
-For Set\_Attribute\_Single and configuration data it is called on the request's session goroutine, as a handler of the request. For I/O data it is called on a delivery goroutine of the assembly, never on the I/O endpoint's receiving goroutine: the data and run state are stored (Data, Run) when the datagram arrives, and OnWrite is then called with the latest of them. Data that arrives while an earlier write waits for delivery replaces it: that write is not delivered and is counted (Superseded). A slow OnWrite therefore delays no I/O connection and no connection timeout; it only sees fewer writes. Server.Close does not wait for an I/O OnWrite in progress, which then delivers nothing more once it returns.
+For Set\_Attribute\_Single and configuration data it is called on the request's session goroutine, as a handler of the request. For I/O data it is called on a delivery goroutine of the assembly, never on the I/O endpoint's receiving goroutine: the data and run state are stored (Data, Run) when the datagram arrives, and OnWrite is then called with the latest of them. Data that arrives while an earlier write waits for delivery replaces it: that write is not delivered and is counted (Superseded). A slow OnWrite therefore delays no I/O connection and no connection timeout; it only sees fewer writes. Server.Close and Server.Shutdown wait for an I/O OnWrite in progress within their bound; past it they count it (Server.Abandoned), and nothing more is delivered once it returns.
 
 When it does not return normally, the failure is logged with its stack: the data stays written, a Set\_Attribute\_Single is answered with general status 0x10 (device state conflict), a Forward\_Open is refused with it, and I/O delivery goes on. When it calls runtime.Goexit, the data stays written too: I/O delivery goes on with a new delivery goroutine; otherwise the request is not answered (see [Object](#type-object)).
 
@@ -346,7 +347,7 @@ type Object interface {
 
 Object is a CIP object class the Message Router dispatches requests to. ServeCIP is called from the goroutine of the session that received the request, concurrently for different sessions: an Object must be safe for concurrent use.
 
-The handlers of a request (ServeCIP, a [SymbolHandler](#type-symbolhandler), a [ServiceFunc](#type-servicefunc), the functions of an [Attribute](#type-attribute), the reset handler) may call the server's methods, Close included (see [Server.Close](#func-server-close)). A handler that does not return normally is logged with its stack, at Error level, and its request is answered with general status 0x10 (device state conflict); the session goes on, and within a Multiple Service Packet so do the other services. A handler that calls runtime.Goexit ends the handling of the packet in hand: it is not answered (nor are the other services of its Multiple Service Packet), and a new goroutine serves the connection from its next packet on; a Class 3 request ended so is handled again when the originator repeats it. Handlers run on the goroutine of their TCP connection; the context they receive is canceled when the server closes or the connection ends (Server.Disconnect), and [PeerOf](#func-peerof) returns its originator.
+The handlers of a request (ServeCIP, a [SymbolHandler](#type-symbolhandler), a [ServiceFunc](#type-servicefunc), the functions of an [Attribute](#type-attribute), the reset handler) may call the server's methods, Close included (see [Server.Shutdown](#func-server-shutdown)). A handler that does not return normally is logged with its stack, at Error level, and its request is answered with general status 0x10 (device state conflict); the session goes on, and within a Multiple Service Packet so do the other services. A handler that calls runtime.Goexit ends the handling of the packet in hand: it is not answered (nor are the other services of its Multiple Service Packet), and a new goroutine serves the connection from its next packet on; a Class 3 request ended so is handled again when the originator repeats it. Handlers run on the goroutine of their TCP connection; the context they receive is canceled when the server closes or the connection ends (Server.Disconnect), and [PeerOf](#func-peerof) returns its originator.
 
 ### type Operation
 
@@ -458,9 +459,9 @@ func WithAuthorizer(f Authorizer) Option
 
 WithAuthorizer makes the server ask f before it carries out each operation of [OperationKind](#type-operationkind): a TCP connection, a session, a discovery request, every explicit CIP request whatever carries it, every Forward\_Open and Forward\_Close. It is a supplemental decision point: it is asked after the checks of the encapsulation protocol and of the CIP Connection Manager and the server's limits that come before it, which still apply after an allow; it can only refuse what they allow. A nil f leaves the server without one.
 
-f is called on the goroutine of the TCP connection the operation arrived on, as the request handlers are: while it runs, that connection's next packets wait, its place among WithMaxSessions (and the TCP connections they bound) stays taken, and the other connections go on. A discovery request over UDP is asked on a goroutine of its own, at most 32 at a time (LimitDiscoveryDecisions) and at most 4 for one sender, its IPv4 address or the /64 of its IPv6 address (LimitDiscoveryDecisionsPerSender): other UDP requests go on, a request beyond either is not answered (Server.DiscoveryRefusals), and Close does not wait for a decision in progress. UDP source addresses can be forged: the sender's share binds senders that do not forge theirs, and the 32 still bound the others. ctx is canceled when the server closes or the connection ends (Server.Disconnect); it has no deadline. A decision that blocks grants nothing and holds what this paragraph names until it returns.
+f is called on the goroutine of the TCP connection the operation arrived on, as the request handlers are: while it runs, that connection's next packets wait, its place among WithMaxSessions (and the TCP connections they bound) stays taken, and the other connections go on. A discovery request over UDP is asked on a goroutine of its own, at most 32 at a time (LimitDiscoveryDecisions) and at most 4 for one sender, its IPv4 address or the /64 of its IPv6 address (LimitDiscoveryDecisionsPerSender): other UDP requests go on, a request beyond either is not answered (Server.DiscoveryRefusals), and Close waits for a decision in progress within its bound and counts it as abandoned past it (Server.Abandoned). UDP source addresses can be forged: the sender's share binds senders that do not forge theirs, and the 32 still bound the others. ctx is canceled when the server closes or the connection ends (Server.Disconnect); it has no deadline. A decision that blocks grants nothing and holds what this paragraph names until it returns.
 
-What does not let the operation start: an error; a panic (logged as application code that did not return normally); a call of runtime.Goexit, which ends the handling of the packet in hand (it is not answered, and the connection goes on, served by a new goroutine); and a nil error returned after Close was called or the connection ended (ErrDecisionEnded). f must not call Server.Close itself (go srv.Close() is fine): Close waits for the connection's goroutine.
+What does not let the operation start: an error; a panic (logged as application code that did not return normally); a call of runtime.Goexit, which ends the handling of the packet in hand (it is not answered, and the connection goes on, served by a new goroutine); and a nil error returned after Close was called or the connection ended (ErrDecisionEnded). A decision Close abandoned refuses, whatever f returns, and is not reported. f may call Server.Close: Close does not wait for f's own goroutine, and counts it as abandoned (see Server.Shutdown).
 
 The refusal, unless a \*[RefusalError](#type-refusalerror) selects another answer:
 
@@ -480,7 +481,7 @@ What a decision grants: OpConnection, the TCP connection until it closes; OpRegi
 func WithCloseTimeout(d time.Duration) Option
 ```
 
-WithCloseTimeout sets how long Server.Close waits for the application code its goroutines run (handlers, the Authorizer, TLS callbacks, ...) before it abandons them: see Server.Shutdown. d must be positive; the default is DefaultCloseTimeout.
+WithCloseTimeout sets how long Server.Close and Server.Shutdown wait at most for the application code the server's goroutines run (handlers, the Authorizer, TLS callbacks, security events, metrics hooks, the logger, ...) before they abandon and count it: Shutdown waits until its context ends or d elapses, whichever comes first; see Server.Shutdown. d must be positive; the default is DefaultCloseTimeout. No value makes Close or Shutdown wait without a bound.
 
 #### func WithDiscoveryDelay
 
@@ -528,7 +529,7 @@ WithInterface sets what the TCP/IP Interface and Ethernet Link objects report, a
 func WithLogger(l ethernetip.Logger) Option
 ```
 
-WithLogger sets the logger. Logging is silent by default.
+WithLogger sets the logger. Logging is silent by default. The server writes its entries on a goroutine of its own, never on the goroutine that makes them: at most 256 wait for the logger, and those beyond are dropped and counted (Server.DroppedLogEntries). A logger that blocks therefore delays no session and no other goroutine of the server; it only loses entries. Close and Shutdown wait for the entries made before them within their bound (see Server.Shutdown), and count an entry still being written past it as abandoned (Server.Abandoned). The logger's DebugEnabled, when it has one, is asked on that goroutine after each entry; until the first entry is written, debug entries are made.
 
 #### func WithMaxConnections
 
@@ -568,7 +569,7 @@ WithMaxSessions limits the registered sessions; RegisterSession beyond it is ref
 func WithMetrics(m ethernetip.Metrics) Option
 ```
 
-WithMetrics sets the metrics callbacks; a value that also implements [ethernetip.ServerMetrics](https://pkg.go.dev/github.com/otfabric/go-ethernetip#ServerMetrics) or [ethernetip.IOMetrics](https://pkg.go.dev/github.com/otfabric/go-ethernetip#IOMetrics) receives those events too. OnDisconnect of a TCP connection that ended while the server serves is called on the server's report lane, after the connection's security event, as WithSecurityEvents describes; at most 64 such reports wait, and those beyond are dropped and counted (Server.DroppedReports).
+WithMetrics sets the metrics callbacks; a value that also implements [ethernetip.ServerMetrics](https://pkg.go.dev/github.com/otfabric/go-ethernetip#ServerMetrics) or [ethernetip.IOMetrics](https://pkg.go.dev/github.com/otfabric/go-ethernetip#IOMetrics) receives those events too. OnDisconnect of a TCP connection that ended while the server serves, and ServerMetrics.OnConnectionClosed of a CIP connection that timed out, ended with its TCP connection or that Close or Shutdown ended, are called on the server's report lane, after the connection's security event, as WithSecurityEvents describes; at most 64 such reports wait, and those beyond are dropped and counted (Server.DroppedReports). The other hooks are called on the goroutine of the TCP connection they concern. Close and Shutdown wait for a hook in progress within their bound and count it as abandoned past it (Server.Abandoned).
 
 #### func WithRPIRange
 
@@ -600,7 +601,7 @@ WithRunIdleHeader sets the real-time formats of I/O connections: whether consume
 func WithSecurityEvents(f func(SecurityEvent)) Option
 ```
 
-WithSecurityEvents makes the server report the security events of [SecurityEventKind](#type-securityeventkind) to f. f is called synchronously on the goroutine that detected the event: the TCP connection's for most (while it runs, that connection waits), a goroutine of its own for the events of the UDP socket (malformed datagrams, discovery limits; at most 64 wait, and those beyond are dropped and counted, Server.DroppedEvents; Close does not wait for a call in progress), the decision's goroutine for the EventDecision of a UDP discovery request, the goroutine of a connection refused at LimitTCPConnections, after that connection closed and without Close waiting for it (one report at a time, see SecurityEvent.Count), the server's report lane for the EventCIPConnectionClosed of a connection that timed out, that ended with its TCP connection or that Close or Shutdown ended, and for the EventConnectionClosed, EventConnectionRefused and EventHandshakeFailed of a TCP connection that ended while the server serves (one call at a time, never on the timer, the I/O connection or the TCP connection that ended, nor on the caller of Close; at most 64 wait, and those beyond are dropped and counted, Server.DroppedReports), and the caller's for Disconnect and CloseConnection. It must return at once; an application that forwards the events owns the queue, its bound and the count of what it drops. A panic in f is logged and changes nothing the server does; a call of runtime.Goexit ends the handling of the packet in hand, as in any callback. The event is a copy.
+WithSecurityEvents makes the server report the security events of [SecurityEventKind](#type-securityeventkind) to f. f is called synchronously on the goroutine that detected the event: the TCP connection's for most (while it runs, that connection waits), a goroutine of its own for the events of the UDP socket (malformed datagrams, discovery limits; at most 64 wait, and those beyond are dropped and counted, Server.DroppedEvents), the decision's goroutine for the EventDecision of a UDP discovery request, the goroutine of a connection refused at LimitTCPConnections, after that connection closed (one report at a time, see SecurityEvent.Count), the server's report lane for the EventCIPConnectionClosed of a connection that timed out, that ended with its TCP connection or that Close or Shutdown ended, and for the EventConnectionClosed, EventConnectionRefused and EventHandshakeFailed of a TCP connection that ended while the server serves (one call at a time, never on the timer, the I/O connection or the TCP connection that ended, nor on the caller of Close; at most 64 wait, and those beyond are dropped and counted, Server.DroppedReports), and the caller's for Disconnect and CloseConnection. Every one of these goroutines, apart from the caller's, is the server's: Close and Shutdown wait for a call in progress within their bound and count it as abandoned past it (Server.Abandoned), and f is not called on them once Shutdown returned. Close or Shutdown called from f does not wait for f's own goroutine (see Server.Shutdown). It must return at once; an application that forwards the events owns the queue, its bound and the count of what it drops. A panic in f is logged and changes nothing the server does; a call of runtime.Goexit ends the handling of the packet in hand, as in any callback. The event is a copy.
 
 #### func WithSlot
 
@@ -910,13 +911,21 @@ String returns the kind's name, for example "decision".
 ```go
 type Server struct {
 
+	// log writes the server's entries on logs, a goroutine of s.wg: no
+	// goroutine of the server calls the application's logger otherwise.
+
 	// see jitter
 	// numbers the TCP connections (Peer.Conn)
 
 	// every TCP connection, registered or not
 
+	// tcp's address, taken when it was given (serveOn)
+
 	// wg counts the server's goroutines and the application code they
 	// run: Shutdown joins them within its bound (internal/workers).
+
+	// lateAbandoned counts the application code that runs after Shutdown
+	// stopped waiting (goApp); lateRunning those still running.
 
 	// pendingDiscovery counts the delayed UDP replies waiting in timers.
 
@@ -926,10 +935,10 @@ type Server struct {
 	// is the address of the latest.
 
 	// udpDecisions counts the Authorizer's decisions on UDP discovery
-	// requests in progress, each on a goroutine of its own, at most
-	// maxUDPDecisions, and udpPlaces their senders' shares; udpEvents
+	// requests in progress, each on a goroutine of its own in s.wg, at
+	// most maxUDPDecisions, and udpPlaces their senders' shares; udpEvents
 	// reports the security events of the UDP socket and udpRefused logs
-	// its refusals, both off its goroutine.
+	// its refusals, both off its goroutine, on goroutines of s.wg.
 
 	// reports reports the connections that end by timeout, off the
 	// goroutines that detect it (reportLane).
@@ -958,7 +967,15 @@ New returns a server with the standard objects: Identity, Message Router, Assemb
 func (s *Server) Abandoned() uint64
 ```
 
-Abandoned returns the number of the server's goroutines that Close and Shutdown stopped waiting for because they were inside application code past their bound, its I/O endpoint's included when the server opened it (Listen).
+Abandoned returns the number of the server's goroutines that Close and Shutdown stopped waiting for because they were inside application code (see Shutdown), and the Closes of an application's connections that ran after Shutdown returned (see UseListeners), its I/O endpoint's included when the server opened it (Listen). It is cumulative: a goroutine stays counted once its application code returned.
+
+#### func (Server) AbandonedRunning
+
+```go
+func (s *Server) AbandonedRunning() uint64
+```
+
+AbandonedRunning returns the number of the goroutines counted by Abandoned whose application code has not returned yet, its I/O endpoint's included when the server opened it (Listen).
 
 #### func (Server) AddAssembly
 
@@ -974,7 +991,7 @@ AddAssembly adds an assembly instance of size octets. Heartbeat kinds have size 
 func (s *Server) Addr() net.Addr
 ```
 
-Addr returns the TCP address the server listens on, or nil before Listen.
+Addr returns the TCP address the server listens on, or nil before Listen: the listener's address when it was given (Listen, UseListeners).
 
 #### func (Server) Assembly
 
@@ -998,7 +1015,7 @@ Classes returns the class codes of the registered objects, sorted.
 func (s *Server) Close() error
 ```
 
-Close stops the server: Shutdown bounded by WithCloseTimeout (5 s by default). It returns nil; Abandoned counts the goroutines it stopped waiting for.
+Close stops the server: it is Shutdown(context.Background()), bounded by WithCloseTimeout (5 s by default). It returns nil; Abandoned counts the goroutines it stopped waiting for.
 
 #### func (Server) CloseConnection
 
@@ -1038,7 +1055,15 @@ DiscoveryRefusals returns the counts of the UDP discovery requests the server di
 func (s *Server) DroppedEvents() uint64
 ```
 
-DroppedEvents returns the number of security events of the UDP socket (malformed datagrams, discovery limits, discovery decisions that did not return normally) that were not reported, because WithSecurityEvents had not yet taken the 64 before them.
+DroppedEvents returns the number of security events of the UDP socket (malformed datagrams, discovery limits, discovery decisions that did not return normally) that were not reported, because WithSecurityEvents had not yet taken the 64 before them. Those still waiting when Shutdown stops the UDP socket's events are not reported and not counted.
+
+#### func (Server) DroppedLogEntries
+
+```go
+func (s *Server) DroppedLogEntries() uint64
+```
+
+DroppedLogEntries returns the number of the server's log entries that were not written: 256 entries waited for the application's logger, or the server had closed its logging goroutine (Shutdown).
 
 #### func (Server) DroppedReports
 
@@ -1046,7 +1071,7 @@ DroppedEvents returns the number of security events of the UDP socket (malformed
 func (s *Server) DroppedReports() uint64
 ```
 
-DroppedReports returns the number of ended connections whose report (the log entry, the security event EventCIPConnectionClosed and ServerMetrics.OnConnectionClosed), or TCP connections whose end (the security event that reports it and Metrics.OnDisconnect), was not reported: because 64 reports waited for the ones before them, or because the server closed first. The reports of CIP connections that end on a goroutine of the server's (by timeout) or with their TCP connection, and those of TCP connections that end while the server serves, wait in that queue; see WithSecurityEvents.
+DroppedReports returns the number of ended connections whose report (the log entry, the security event EventCIPConnectionClosed and ServerMetrics.OnConnectionClosed), or TCP connections whose end (the security event that reports it and Metrics.OnDisconnect), was not reported: because 64 reports waited for the ones before them, or because the server closed first (Shutdown drops those still waiting at its bound, and those waiting when it is called from application code while a report is in progress). The reports of CIP connections that end on a goroutine of the server's (by timeout) or with their TCP connection, and those of TCP connections that end while the server serves, wait in that queue; see WithSecurityEvents.
 
 #### func (Server) HandleSymbols
 
@@ -1142,9 +1167,11 @@ SetIdentityStatus sets the status word of the Identity object.
 func (s *Server) Shutdown(ctx context.Context) error
 ```
 
-Shutdown stops the server: listeners close, sessions end, every connection is closed. It waits for the server's goroutines to end, the request handlers in progress included, until ctx ends. Past that bound it still waits for the library's own work, which ends once the sockets are closed, but no longer for the goroutines inside application code (a request handler, Object.ServeCIP, the Authorizer, a TLS handshake and its callbacks, an application listener's Accept, a security event, a metrics hook): they are counted (Abandoned), what they return is not used (no reply is sent, a decision refuses, a handshake fails), and no application code starts on the server's goroutines once Shutdown returned. It then returns an error that matches ethernetip.ErrClosed and ctx's error, with the number abandoned, and logs it.
+Shutdown stops the server: listeners close, sessions end, every connection is closed. It waits for the server's goroutines to end, the application code in progress on them included, until ctx ends or WithCloseTimeout elapses, whichever comes first: context.Background() waits for WithCloseTimeout. Past that bound it still waits for the library's own work, which ends once the sockets are closed, but no longer for the goroutines inside application code (a request handler, Object.ServeCIP, the Authorizer, also for UDP discovery, a TLS handshake and its callbacks, an application listener's Accept and Close, the methods of the connections it accepted (UseListeners), a security event, a metrics hook, an I/O Assembly.OnWrite, a report of LimitTCPConnections, the application's logger): they are counted (Abandoned, AbandonedRunning), what they return is not used (no reply is sent, a decision refuses, a handshake fails), and no application code starts on the server's goroutines once Shutdown returned, apart from the Close of an application's connection that is due then (see UseListeners). It then returns an error that matches ethernetip.ErrClosed, and ctx's error when the bound was reached, with the number abandoned. Shutdown calls no application code on its caller; nothing is logged about the abandoned goroutines.
 
-Shutdown called on a session goroutine, from a handler, does not wait for that goroutine, which ends when the handler returns. Nor does it wait for the Authorizer's decisions on UDP discovery requests, for the security events of the UDP socket or for a report of LimitTCPConnections in progress: they are counted until they return, what they decide is not answered, and no such report starts once Shutdown returned. The reports of the connections Shutdown ends, and of those that timed out before (security events, ServerMetrics, logging), are made on a goroutine of the server's own, never on Shutdown's caller, until ctx ends; those still waiting then are dropped and counted (DroppedReports), and one in progress is counted until it returns. Shutdown and Close are idempotent: a second call returns nil at once.
+Shutdown called from application code that the library runs (a handler, a callback, a hook, the logger, of this server or of another component) does not wait for one goroutine of the server's inside application code once it is the only one left: it may be the caller's own. That goroutine is counted as abandoned (Abandoned), and Shutdown's error reports it.
+
+The reports of the connections Shutdown ends, and of those that timed out before (security events, ServerMetrics, logging), are made on a goroutine of the server's own, never on Shutdown's caller, within the bound; those still waiting then are dropped and counted (DroppedReports). Called from application code, Shutdown does not wait for a report in progress, which may be its caller. The log entries of the server are written on a goroutine of the server's own as well: Shutdown waits within the bound for those made before it closes that goroutine, after the reports; those made later, or still waiting then, are dropped and counted (DroppedLogEntries). Shutdown and Close are idempotent: a second call returns nil at once.
 
 #### func (Server) UDPAddr
 
@@ -1161,6 +1188,8 @@ func (s *Server) UseListeners(l net.Listener, udp *net.UDPConn, io *implicit.End
 ```
 
 UseListeners makes the server serve sockets the application opened: a TCP (or TLS) listener, an optional UDP socket for ListIdentity, and the I/O endpoint, which the server shares with others (it is not closed by the server). Call Serve next. The server calls the listener's methods without holding its own lock: they may call the server.
+
+The listener and the connections it accepts are the application's code. UseListeners asks the listener's address once, on its caller (Addr returns that address). Accept runs on Serve's goroutine, and each connection's methods (RemoteAddr and LocalAddr once, then Read, Write, the deadlines) on that connection's goroutine, inside the server's accounting: Close and Shutdown wait for a call in progress within their bound and count it as abandoned past it (Abandoned, AbandonedRunning); a method that does not return normally ends the connection. The listener's and the connections' Close run on goroutines of the server's, never on the caller of Shutdown or Disconnect: Shutdown waits for them within its bound and counts those it abandons. A connection whose Close is due after Shutdown stopped waiting is still closed, on a goroutine of its own, and counted as abandoned at once. An address that is not a \*net.TCPAddr is kept as its network and text, taken inside the accounting.
 
 ### type ServiceFunc
 

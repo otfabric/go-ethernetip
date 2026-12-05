@@ -74,12 +74,13 @@ func TestIOWriteDoesNotWaitForOnWrite(t *testing.T) {
 }
 
 // TestCloseAbandonsIOOnWrite (C4, C11): Server.Close returns while an I/O
-// OnWrite blocks, from another goroutine and from OnWrite itself; the
-// call's goroutine is the only one left, and once it returns nothing more
-// is delivered and no goroutine is left.
+// OnWrite blocks, from another goroutine past its bound and from OnWrite
+// itself at once; the call is counted as abandoned, its goroutine is the
+// only one left, and once it returns nothing more is delivered and no
+// goroutine is left.
 func TestCloseAbandonsIOOnWrite(t *testing.T) {
 	for _, fromOnWrite := range []bool{false, true} {
-		s, err := New()
+		s, err := New(WithCloseTimeout(50 * time.Millisecond))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -109,8 +110,8 @@ func TestCloseAbandonsIOOnWrite(t *testing.T) {
 		if err := within(t, closed, "Close"); err != nil {
 			t.Fatal(err)
 		}
-		if !a.lane.Calling() {
-			t.Fatal("the OnWrite in progress is not counted")
+		if n := s.Abandoned(); n != 1 {
+			t.Fatalf("Abandoned = %d while OnWrite blocks, want 1", n)
 		}
 		testenv.Abandoned(t, "server.TestCloseAbandonsIOOnWrite")
 		close(release)

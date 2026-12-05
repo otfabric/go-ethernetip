@@ -180,45 +180,71 @@ func TestCloseFromOnData(t *testing.T) {
 	}
 }
 
-// TestCloseDoesNotWaitForOnData (C1, C11): Connection.Close and
-// Endpoint.Close return while OnData blocks, without waiting for their
-// bound; the blocked call is the only goroutine left until it returns, and
+// TestCloseWaitsForOnDataWithinBound (C1, C11): Connection.Close and
+// Endpoint.Close wait for an OnData call in progress within their bound
+// (WithCloseTimeout): one that returns in time is not abandoned; past the
+// bound they return, the blocked call is counted (Abandoned,
+// AbandonedRunning) and is the only goroutine left until it returns, and
 // nothing is delivered after it.
-func TestCloseDoesNotWaitForOnData(t *testing.T) {
+func TestCloseWaitsForOnDataWithinBound(t *testing.T) {
+	const bound = 200 * time.Millisecond
 	for _, endpoint := range []bool{false, true} {
-		e := listen(t, WithCloseTimeout(time.Minute))
-		p := newPeer(t, e.LocalAddr())
-		entered, release := make(chan struct{}), make(chan struct{})
-		var calls atomic.Int32
-		c := open(t, e, Config{Class: 1, ConsumedID: 0x41, ConsumeFormat: FormatModeless, ConsumeSize: 1, Timeout: time.Hour,
-			OnData: func([]byte, bool, uint64) {
-				if calls.Add(1) == 1 {
-					close(entered)
-					<-release
+		for _, inTime := range []bool{false, true} {
+			t.Run(fmt.Sprintf("endpoint %v, returns in time %v", endpoint, inTime), func(t *testing.T) {
+				e := listen(t, WithCloseTimeout(bound))
+				p := newPeer(t, e.LocalAddr())
+				entered, release := make(chan struct{}), make(chan struct{})
+				var once sync.Once
+				unblock := func() { once.Do(func() { close(release) }) }
+				t.Cleanup(unblock)
+				var calls atomic.Int32
+				c := open(t, e, Config{Class: 1, ConsumedID: 0x41, ConsumeFormat: FormatModeless, ConsumeSize: 1, Timeout: time.Hour,
+					OnData: func([]byte, bool, uint64) {
+						if calls.Add(1) == 1 {
+							close(entered)
+							<-release
+						}
+					}})
+				p.send(0x41, 1, []byte{1, 0, 7})
+				<-entered
+				// Data that arrives meanwhile waits in the mailbox.
+				p.send(0x41, 2, []byte{2, 0, 8})
+				waitFor(t, "the second datagram", func() bool { return c.Stats().Received == 2 })
+				if inTime {
+					time.AfterFunc(bound/4, unblock)
 				}
-			}})
-		p.send(0x41, 1, []byte{1, 0, 7})
-		<-entered
-		// Data that arrives meanwhile waits in the mailbox.
-		p.send(0x41, 2, []byte{2, 0, 8})
-		waitFor(t, "the second datagram", func() bool { return c.Stats().Received == 2 })
-		start := time.Now()
-		if endpoint {
-			if err := e.Close(); err != nil {
-				t.Fatal(err)
-			}
-		} else {
-			c.Close()
-		}
-		if el := time.Since(start); el > testenv.LeakWait/2 {
-			t.Errorf("Close (endpoint %v) returned after %v", endpoint, el)
-		}
-		_ = e.Close() // the receiving goroutine ends
-		testenv.Abandoned(t, "implicit.TestCloseDoesNotWaitForOnData")
-		close(release)
-		testenv.NoGoroutine(t, "latest.(*Lane)")
-		if n := calls.Load(); n != 1 {
-			t.Errorf("OnData called %d times, want 1: nothing after Close", n)
+				start := time.Now()
+				if endpoint {
+					if err := e.Close(); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					c.Close()
+				}
+				el := time.Since(start)
+				want := uint64(1)
+				if inTime {
+					want = 0
+				} else if el < bound || el > bound+testenv.LeakWait/2 {
+					t.Errorf("Close returned after %v, bound %v", el, bound)
+				}
+				if n, r := e.Abandoned(), e.AbandonedRunning(); n != want || r != want {
+					t.Errorf("Abandoned = %d, AbandonedRunning = %d, want %d", n, r, want)
+				}
+				if n := c.Abandoned(); n != want {
+					t.Errorf("Connection.Abandoned = %d, want %d", n, want)
+				}
+				_ = e.Close() // the receiving goroutine ends
+				if !inTime {
+					testenv.Abandoned(t, "implicit.TestCloseWaitsForOnDataWithinBound")
+				}
+				unblock()
+				testenv.NoGoroutine(t, "latest.(*Lane)")
+				waitFor(t, "AbandonedRunning 0", func() bool { return e.AbandonedRunning() == 0 && c.AbandonedRunning() == 0 })
+				if n := calls.Load(); n != 1 {
+					t.Errorf("OnData called %d times, want 1: nothing after Close", n)
+				}
+			})
 		}
 	}
 }

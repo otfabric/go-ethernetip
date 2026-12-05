@@ -15,6 +15,18 @@
 // reports false), and no application code starts on a worker of the group
 // once Wait returned.
 //
+// A Wait called from application code that the library called
+// ([appframe.Inside]), a Close from a callback, does not wait for one
+// worker inside App: it may be the caller's own. When only that one is
+// left, Wait abandons and counts it at once, whichever goroutine it is.
+//
+// [Group.Abandon] gives up on one worker before Wait, for a caller that
+// waits for its application code only until a bound of its own; it is
+// counted as Wait counts it.
+//
+// [Group.Abandoned] is cumulative; [Group.AbandonedRunning] is the number
+// of abandoned workers still inside application code.
+//
 // [Worker.App] takes no lock and does not allocate: two atomic operations
 // on the worker and one load of the group, so that it fits cyclic paths.
 package workers
@@ -24,6 +36,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/otfabric/go-ethernetip/internal/appframe"
 )
 
 // States of a worker.
@@ -31,6 +45,7 @@ const (
 	inLibrary int32 = iota // running the library's code
 	inApp                  // inside App
 	abandoned              // inside App when Wait gave up on it
+	returned               // abandoned, and its application code returned
 )
 
 // pollInterval is how often Wait, past its bound, looks at the workers
@@ -41,6 +56,7 @@ const pollInterval = time.Millisecond
 // ready to use.
 type Group struct {
 	stopped atomic.Bool
+	running atomic.Int64 // abandoned workers still inside App
 
 	mu        sync.Mutex
 	workers   map[*Worker]struct{} // added and not done
@@ -82,6 +98,32 @@ func (g *Group) Done(w *Worker) {
 	}
 }
 
+// Abandon gives up on w before the group's Wait: a caller that waits for
+// application code on another goroutine until a bound of its own (a call
+// of a connection's method that ignores its deadline). When w is inside
+// App, it is counted as abandoned (Abandoned, and AbandonedRunning until
+// its code returns) and its App reports false; otherwise no application
+// code starts on w any more. Either way w is done: Wait no longer waits
+// for it. A worker that Wait or Abandon abandoned before is not counted
+// again. Abandon reports whether it counted w.
+func (g *Group) Abandon(w *Worker) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	counted := w.state.CompareAndSwap(inApp, abandoned)
+	if counted {
+		g.abandoned++
+		g.running.Add(1)
+	} else {
+		w.state.CompareAndSwap(inLibrary, returned)
+	}
+	delete(g.workers, w)
+	if len(g.workers) == 0 && g.idle != nil {
+		close(g.idle)
+		g.idle = nil
+	}
+	return counted
+}
+
 // App runs f, the application's code, on the goroutine of w. It reports
 // false without running f when the group stopped (Wait returned) or w was
 // abandoned, and false after f when a Wait abandoned it meanwhile: the
@@ -89,13 +131,13 @@ func (g *Group) Done(w *Worker) {
 // and App reports true.
 func (w *Worker) App(f func()) (valid bool) {
 	if w == nil {
-		f()
+		appframe.Call(f)
 		return true
 	}
 	if w.depth > 0 {
 		// Nested: accounted by the outermost call.
 		w.depth++
-		defer func() { w.depth--; valid = w.state.Load() != abandoned }()
+		defer func() { w.depth--; valid = w.state.Load() == inApp }()
 		f()
 		return
 	}
@@ -107,32 +149,40 @@ func (w *Worker) App(f func()) (valid bool) {
 	defer func() {
 		w.depth = 0
 		valid = w.state.CompareAndSwap(inApp, inLibrary)
+		if !valid && w.state.CompareAndSwap(abandoned, returned) {
+			w.g.running.Add(-1)
+		}
 	}()
-	f()
+	appframe.Call(f)
 	return
 }
 
 // Wait waits until no goroutine of the group runs, or until ctx ends; it
 // then waits for the goroutines that are not inside App, and stops the
-// group. It returns the number of goroutines it abandoned inside App, which
-// Abandoned adds up.
+// group. Called from application code (appframe.Inside), it also stops
+// waiting once the one goroutine left is inside App, which may be its
+// caller. It returns the number of goroutines it abandoned inside App,
+// which Abandoned adds up.
 func (g *Group) Wait(ctx context.Context) int {
 	defer g.stopped.Store(true)
+	self := appframe.Inside()
 	for {
 		g.mu.Lock()
 		if len(g.workers) == 0 {
 			g.mu.Unlock()
 			return 0
 		}
+		if self && g.onlyOneInApp() {
+			g.mu.Unlock()
+			break
+		}
 		if g.idle == nil {
 			g.idle = make(chan struct{})
 		}
 		idle := g.idle
 		g.mu.Unlock()
-		select {
-		case <-idle:
+		if g.await(ctx, idle, self) {
 			continue
-		case <-ctx.Done():
 		}
 		break
 	}
@@ -144,6 +194,7 @@ func (g *Group) Wait(ctx context.Context) int {
 		for w := range g.workers {
 			if w.state.CompareAndSwap(inApp, abandoned) {
 				n++
+				g.running.Add(1)
 			}
 			if w.state.Load() == inLibrary {
 				inLib = true
@@ -159,16 +210,54 @@ func (g *Group) Wait(ctx context.Context) int {
 	}
 }
 
+// await waits for idle until ctx ends, and reports whether to look again.
+// For a Wait called from application code it looks again every
+// pollInterval: a worker entering App closes nothing.
+func (g *Group) await(ctx context.Context, idle <-chan struct{}, self bool) bool {
+	var poll <-chan time.Time
+	if self {
+		t := time.NewTimer(pollInterval)
+		defer t.Stop()
+		poll = t.C
+	}
+	select {
+	case <-idle:
+		return true
+	case <-poll:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// onlyOneInApp reports whether one worker is left, inside App; g.mu is
+// held.
+func (g *Group) onlyOneInApp() bool {
+	in := false
+	for w := range g.workers {
+		in = len(g.workers) == 1 && w.state.Load() == inApp
+	}
+	return in
+}
+
 // Stopped reports whether a Wait returned: no application code starts on
 // a worker of the group any more.
 func (g *Group) Stopped() bool { return g.stopped.Load() }
 
 // Abandoned returns the number of goroutines Wait stopped waiting for
-// because they were inside application code past its bound.
+// because they were inside application code past its bound, or because one
+// was left inside application code when Wait was called from application
+// code. It is cumulative.
 func (g *Group) Abandoned() uint64 {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.abandoned
+}
+
+// AbandonedRunning returns the number of abandoned goroutines whose
+// application code has not returned yet.
+func (g *Group) AbandonedRunning() uint64 {
+	return uint64(g.running.Load())
 }
 
 type workerKey struct{}

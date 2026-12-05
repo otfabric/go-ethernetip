@@ -71,11 +71,10 @@ func (r *packetReports) add(remote net.Addr, cmd encap.Command, size int) {
 // deliver is the lane's: it takes the packets put so far and calls the hook
 // for each, as application code of the lane's worker.
 func (r *packetReports) deliver() {
-	id, ok := r.lw.begin()
-	if !ok {
+	if !r.lw.begin() {
 		return
 	}
-	defer r.lw.end(id)
+	defer r.lw.end()
 	r.mu.Lock()
 	n := r.n
 	for i := range n {

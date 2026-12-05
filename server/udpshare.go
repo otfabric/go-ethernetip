@@ -111,8 +111,9 @@ var refusedMessages = [refusedReasons]string{
 // udpRefusals counts the refused UDP discovery requests and logs them off
 // the UDP socket's goroutine, as the client's dropped packets are: the
 // socket counts and signals a lane (internal/latest), which does not
-// block; the lane's goroutine logs one entry per reason with the count
-// since its previous delivery and the latest sender.
+// block; the lane's goroutine, a worker of the server's s.wg, logs one
+// entry per reason with the count since its previous delivery and the
+// latest sender.
 type udpRefusals struct {
 	s    *Server
 	lane *latest.Lane
@@ -125,7 +126,7 @@ type udpRefusals struct {
 
 func newUDPRefusals(s *Server) *udpRefusals {
 	r := &udpRefusals{s: s}
-	r.lane = latest.New(r.deliver)
+	r.lane = latest.NewIn(&s.wg, r.deliver)
 	return r
 }
 

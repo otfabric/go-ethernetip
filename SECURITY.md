@@ -206,8 +206,8 @@ time (`server.LimitDiscoveryDecisions`) and at most 4 for one sender, its
 IPv4 address or the /64 of its IPv6 address
 (`server.LimitDiscoveryDecisionsPerSender`): a request beyond either is not
 answered, and is counted (`Server.DiscoveryRefusals`) and logged off the UDP
-socket; other UDP requests go on, and `Server.Close` does not wait for a
-decision in progress. UDP source addresses can be forged: the sender's
+socket; other UDP requests go on, and `Server.Close` waits for a decision
+in progress only within its bound, then counts it (`Abandoned`). UDP source addresses can be forged: the sender's
 share keeps a sender whose decisions stall, and that does not forge its
 address, from taking the places of the others; a peer that forges many
 addresses can still take all 32, which is what the global bound caps. Its context is canceled when the server
@@ -265,8 +265,12 @@ Forward_Opens refused, CIP connections opened and closed, and application
 code that ended a server goroutine. Each names its stage (a decision is not
 the answer sent) and carries keys (`Peer.Conn`, `Packet`, the connection
 triad) that join it to the decisions and requests of the same connection. f
-runs synchronously and cannot change what the server does; unset, the
-events cost nothing (allocation tests pin it). See
+cannot change what the server does. It runs on a goroutine of the server
+(the connection's, or the server's report lane for the end of a
+connection, at most 64 waiting, those beyond dropped and counted) or on
+the caller of `Disconnect` and `CloseConnection`; `Close` waits for a
+call in progress within its bound and counts it past it (`Abandoned`).
+Unset, the events cost nothing (allocation tests pin it). See
 [OBSERVABILITY.md](OBSERVABILITY.md).
 
 ### Writes and resets

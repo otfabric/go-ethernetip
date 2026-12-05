@@ -20,7 +20,6 @@ import (
 	ethernetip "github.com/otfabric/go-ethernetip"
 	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/encap"
-	"github.com/otfabric/go-ethernetip/internal/goid"
 	"github.com/otfabric/go-ethernetip/internal/workers"
 )
 
@@ -45,25 +44,20 @@ type session struct {
 	// packets counts the packets read (Operation.Packet); owned by the
 	// session goroutine.
 	packets uint64
-	// goroutine is the identifier (internal/goid) of the session's
-	// goroutine, set before the session is registered and, under s.mu, by
-	// a goroutine that takes over from one ended by runtime.Goexit: Close
-	// called on it does not wait for it.
-	goroutine uint64
-	// counted is whether the session goroutine counts in s.wg; owned by
-	// it. Close called on it, from a handler, sets it to false (see
-	// Server.Close).
-	counted bool
 	// w is the session goroutine's worker in s.wg: the application code
-	// it runs is accounted there (callIn), and ctx carries it.
+	// it runs is accounted there (callIn), and ctx carries it. A goroutine
+	// that takes over from one ended by runtime.Goexit keeps it.
 	w *workers.Worker
 	// byApp is set when the application ended the connection
 	// (Server.Disconnect): its end is reported without an error.
 	byApp atomic.Bool
+	// ext is set for a connection of an application's listener
+	// (UseListeners): its methods are the application's code (connCall).
+	// The session goroutine is the only one that reads and writes it.
+	ext bool
 
-	wmu sync.Mutex
-
-	once sync.Once
+	once       sync.Once
+	connClosed sync.Once // closeConn
 }
 
 // peer returns the session's peer; on the session goroutine.
@@ -95,8 +89,10 @@ func exchangeOf(ctx context.Context) *exchange {
 	return e
 }
 
-func (s *Server) serveConn(c net.Conn, w *workers.Worker) {
-	ss := &session{s: s, conn: c, remote: c.RemoteAddr(), local: c.LocalAddr(), id: s.connSeq.Add(1), goroutine: goid.ID(), counted: true, w: w}
+// serveConn serves c on the goroutine of the worker w; ext is set for a
+// connection of an application's listener.
+func (s *Server) serveConn(c net.Conn, w *workers.Worker, ext bool) {
+	ss := &session{s: s, conn: c, id: s.connSeq.Add(1), w: w, ext: ext}
 	ss.ctx, ss.cancel = context.WithCancel(workers.With(s.ctx, w))
 	// Until the session is served, this goroutine releases it: on every
 	// return and when application code ends it (runtime.Goexit).
@@ -104,11 +100,16 @@ func (s *Server) serveConn(c net.Conn, w *workers.Worker) {
 	defer func() {
 		if !served {
 			ss.close()
-			if ss.counted {
-				s.wg.Done(ss.w)
-			}
+			s.wg.Done(ss.w)
 		}
 	}()
+	addrs := func() { ss.remote, ss.local = c.RemoteAddr(), c.LocalAddr() }
+	if ext {
+		addrs = func() { ss.remote, ss.local = ownAddr(c.RemoteAddr()), ownAddr(c.LocalAddr()) }
+	}
+	if !ss.connCall("RemoteAddr", addrs) {
+		return
+	}
 	s.mu.Lock()
 	if s.closed || len(s.conns) >= s.maxTCPConns() {
 		closed := s.closed
@@ -124,7 +125,7 @@ func (s *Server) serveConn(c net.Conn, w *workers.Worker) {
 		ss.call("Metrics.OnConnect", func() { m.OnConnect(ss.remote) })
 	}
 	if tc, ok := c.(*tls.Conn); ok {
-		_ = tc.SetDeadline(time.Now().Add(10 * time.Second))
+		ss.connCall("SetDeadline", func() { _ = tc.SetDeadline(time.Now().Add(10 * time.Second)) })
 		if err := ss.handshake(tc); err != nil {
 			s.log.Warn("TLS handshake failed", "remote", ss.remote.String(), "error", err)
 			// The connection's slot is released with it.
@@ -132,7 +133,7 @@ func (s *Server) serveConn(c net.Conn, w *workers.Worker) {
 			ss.reportEnd(EventHandshakeFailed, Peer{Conn: ss.id, Remote: ss.remote}, err)
 			return
 		}
-		_ = tc.SetDeadline(time.Time{})
+		ss.connCall("SetDeadline", func() { _ = tc.SetDeadline(time.Time{}) })
 		st := tc.ConnectionState()
 		ss.tls = &st
 	}
@@ -148,21 +149,19 @@ func (s *Server) serveConn(c net.Conn, w *workers.Worker) {
 }
 
 // refuseOverLimit refuses ss, a TCP connection over LimitTCPConnections,
-// and reports the connections refused so far (s.limitRefused). At most
-// one goroutine reports at a time; those refused meanwhile only raise the
-// count, which its next report carries. The goroutine is no longer in s.wg (Close does
-// not wait for it) but holds s.limitReporting until it returns. Nothing is
-// reported once the server is closing.
+// and reports the connections refused so far (s.limitRefused) on its
+// goroutine, a worker of s.wg: Close waits for a report in progress within
+// its bound and counts it as abandoned past it. At most one goroutine
+// reports at a time, holding s.limitReporting until it returns; those
+// refused meanwhile only raise the count, which its next report carries,
+// and end at once. Nothing is reported once the server is closing.
 func (s *Server) refuseOverLimit(ss *session) {
-	// Counted, closed and out of s.wg before it is reported: what reports
-	// it is bounded on its own.
+	// Counted and closed before it is reported.
 	s.limitRemote.Store(&ss.remote)
 	s.limitRefused.Add(1)
 	ss.close()
-	ss.counted = false
-	s.wg.Done(ss.w)
 	for s.limitReporting.CompareAndSwap(false, true) {
-		s.reportLimit()
+		s.reportLimit(ss.w)
 		if s.limitRefused.Load() == 0 || s.ctx.Err() != nil {
 			return
 		}
@@ -170,49 +169,45 @@ func (s *Server) refuseOverLimit(ss *session) {
 }
 
 // reportLimit reports the refusals counted so far, as one log line and one
-// EventLimit and EventConnectionRefused carrying their number, and
-// releases s.limitReporting, also when application code ends the goroutine
-// (runtime.Goexit).
-func (s *Server) reportLimit() {
+// EventLimit and EventConnectionRefused carrying their number, on the
+// goroutine of the worker w, and releases s.limitReporting, also when
+// application code ends the goroutine (runtime.Goexit).
+func (s *Server) reportLimit(w *workers.Worker) {
 	defer s.limitReporting.Store(false)
 	if n := s.limitRefused.Swap(0); n > 0 && s.ctx.Err() == nil {
-		s.observeLimit(n)
+		s.observeLimit(w, n)
 	}
 }
 
-// observeLimit reports n refusals at LimitTCPConnections.
-func (s *Server) observeLimit(n uint64) {
+// observeLimit reports n refusals at LimitTCPConnections on the goroutine
+// of the worker w.
+func (s *Server) observeLimit(w *workers.Worker, n uint64) {
 	p := Peer{Remote: *s.limitRemote.Load()}
 	s.log.Warn("too many TCP connections: connections closed", "remote", p.Remote.String(), "count", n, "limit", s.maxTCPConns())
 	for _, kind := range []SecurityEventKind{EventLimit, EventConnectionRefused} {
 		if s.ctx.Err() == nil {
-			s.observe(SecurityEvent{Kind: kind, Peer: p, Limit: LimitTCPConnections, Count: n, Err: ethernetip.ErrBusy})
+			s.observeIn(w, SecurityEvent{Kind: kind, Peer: p, Limit: LimitTCPConnections, Count: n, Err: ethernetip.ErrBusy})
 		}
 	}
 }
 
 // run serves the session on the calling goroutine, which counts in s.wg
-// unless Close took it out (counted). When application code ends the
-// goroutine with runtime.Goexit, the packet in hand is not answered and a
-// new goroutine, which takes over the count, serves the session from the
-// next packet on, unless the server is closing.
+// (ss.w). When application code ends the goroutine with runtime.Goexit,
+// the packet in hand is not answered and a new goroutine, which takes over
+// the count, serves the session from the next packet on, unless the server
+// is closing.
 func (ss *session) run() {
 	s := ss.s
-	s.mu.Lock()
-	ss.goroutine = goid.ID()
-	s.mu.Unlock()
 	returned := false
 	defer func() {
 		if !returned {
 			ss.observe(SecurityEvent{Kind: EventCallbackExited, Peer: ss.peer(), Packet: ss.packets, Err: ethernetip.ErrCallbackExited})
-			if ss.counted && s.takeOver(ss) {
+			if s.takeOver(ss) {
 				return
 			}
 			ss.finish(ethernetip.ErrCallbackExited)
 		}
-		if ss.counted {
-			s.wg.Done(ss.w)
-		}
+		s.wg.Done(ss.w)
 	}()
 	err := ss.serve()
 	returned = true
@@ -296,7 +291,7 @@ func (ss *session) handshake(tc *tls.Conn) error {
 func (ss *session) close() {
 	ss.once.Do(func() {
 		ss.cancel()
-		_ = ss.conn.Close()
+		ss.closeConn()
 		ss.s.mu.Lock()
 		delete(ss.s.conns, ss)
 		for h, x := range ss.s.sessions {
@@ -311,15 +306,23 @@ func (ss *session) close() {
 
 func (ss *session) serve() error {
 	var buf []byte
+	var r io.Reader = ss.conn
+	if ss.ext {
+		r = connReader{ss}
+	}
 	for {
+		// The timeout can become 0 at run time (attribute 13): the
+		// deadline set before then no longer applies.
+		var dl time.Time
 		if d := ss.s.inactivityTimeout(); d > 0 {
-			_ = ss.conn.SetReadDeadline(time.Now().Add(d))
-		} else {
-			// The timeout can become 0 at run time (attribute 13): the
-			// deadline set before then no longer applies.
-			_ = ss.conn.SetReadDeadline(time.Time{})
+			dl = time.Now().Add(d)
 		}
-		pkt, nb, err := encap.ReadPacket(ss.conn, buf, ss.s.opts.maxPacket)
+		if ss.ext {
+			ss.connCall("SetReadDeadline", func() { _ = ss.conn.SetReadDeadline(dl) })
+		} else {
+			_ = ss.conn.SetReadDeadline(dl)
+		}
+		pkt, nb, err := encap.ReadPacket(r, buf, ss.s.opts.maxPacket)
 		buf = nb
 		if err != nil {
 			if errors.Is(err, encap.ErrTooLarge) {
@@ -340,9 +343,7 @@ func (ss *session) serve() error {
 			ss.malformed(pkt, 0, errOptions)
 			continue
 		}
-		// A session whose handler called Close (see Server.Close) reads
-		// no further request.
-		if !ss.handle0(pkt) || !ss.counted {
+		if !ss.handle0(pkt) {
 			return nil
 		}
 	}
@@ -506,13 +507,9 @@ func (ss *session) reply(h encap.Header, st encap.Status, data []byte) {
 		ss.s.log.Warn("reply not encoded", "command", h.Command, "error", err)
 		return
 	}
-	ss.wmu.Lock()
-	_ = ss.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-	_, err = ss.conn.Write(b)
-	ss.wmu.Unlock()
-	if err != nil {
+	if err = ss.write(b); err != nil {
 		ss.s.log.Debug("reply not written", "remote", ss.remote.String(), "error", err)
-		_ = ss.conn.Close()
+		ss.closeConn()
 		return
 	}
 	if m := ss.s.opts.metrics; m != nil {
@@ -521,6 +518,25 @@ func (ss *session) reply(h encap.Header, st encap.Status, data []byte) {
 }
 
 func (ss *session) replyData(h encap.Header, data []byte) { ss.reply(h, encap.StatusSuccess, data) }
+
+// write writes b to the connection, with a deadline of 10 seconds; on the
+// session goroutine, the only writer.
+func (ss *session) write(b []byte) error {
+	dl := time.Now().Add(10 * time.Second)
+	if !ss.ext {
+		_ = ss.conn.SetWriteDeadline(dl)
+		_, err := ss.conn.Write(b)
+		return err
+	}
+	var err error
+	if !ss.connCall("Write", func() {
+		_ = ss.conn.SetWriteDeadline(dl)
+		_, err = ss.conn.Write(b)
+	}) {
+		return errConnMethod
+	}
+	return err
+}
 
 func (ss *session) decodeError(err error) {
 	if m := ss.s.opts.metrics; m != nil {
@@ -660,8 +676,8 @@ func (s *Server) listIdentity(local net.Addr) []byte {
 	id := s.identity.get()
 	port := uint16(encap.TCPPort)
 	s.mu.Lock()
-	if s.tcp != nil {
-		if ta, ok := s.tcp.Addr().(*net.TCPAddr); ok {
+	if s.tcpAddr != nil {
+		if ta, ok := s.tcpAddr.(*net.TCPAddr); ok {
 			port = ta.AddrPort().Port()
 		}
 	}
@@ -701,7 +717,8 @@ func listServices() []byte {
 
 // serveUDP serves the UDP explicit socket. It runs no application code:
 // its security events go to s.udpEvents, which never blocks, and each
-// Authorizer decision runs on a goroutine of its own (decideDiscovery), at
+// Authorizer decision runs on a goroutine of its own in s.wg
+// (decideDiscovery), at
 // most maxUDPDecisions at a time and maxUDPDecisionsPerSender for one
 // sender; a request that finds them in progress is not answered, and is
 // reported as LimitDiscoveryDecisions or LimitDiscoveryDecisionsPerSender,
@@ -754,7 +771,8 @@ func (s *Server) serveDatagram(c *net.UDPConn, b []byte, from netip.AddrPort) {
 		s.udpEvents.push(SecurityEvent{Kind: EventLimit, Peer: Peer{Remote: net.UDPAddrFromAddrPort(from)}, Command: pkt.Command, Limit: limit, Err: ethernetip.ErrBusy})
 		return
 	}
-	go s.decideDiscovery(c, pkt.Header, from, sender)
+	w := s.wg.Add()
+	go s.decideDiscovery(c, pkt.Header, from, sender, w)
 }
 
 // maxUDPDecisions bounds the Authorizer's decisions on UDP discovery
@@ -764,19 +782,21 @@ const maxUDPDecisions = 32
 
 // decideDiscovery asks the Authorizer about a UDP discovery request and
 // answers it when allowed, on a goroutine of its own counted in
-// s.udpDecisions and in its sender's share (not in s.wg: Close does not
-// wait for a decision, and a decision that returns after Close answers
-// nothing).
-func (s *Server) decideDiscovery(c *net.UDPConn, h encap.Header, from netip.AddrPort, sender netip.Prefix) {
+// s.udpDecisions and in its sender's share, whose worker in s.wg is w:
+// Close waits for a decision within its bound and counts it as abandoned
+// past it; a decision that returns after Close answers nothing and is not
+// reported.
+func (s *Server) decideDiscovery(c *net.UDPConn, h encap.Header, from netip.AddrPort, sender netip.Prefix, w *workers.Worker) {
 	returned := false
 	defer func() {
 		s.udpPlaces.release(sender, &s.udpDecisions)
 		if !returned {
 			s.udpEvents.push(SecurityEvent{Kind: EventCallbackExited, Peer: Peer{Remote: net.UDPAddrFromAddrPort(from)}, Command: h.Command, Err: ethernetip.ErrCallbackExited})
 		}
+		s.wg.Done(w)
 	}()
 	op := Operation{Kind: OpDiscovery, Peer: Peer{Remote: net.UDPAddrFromAddrPort(from)}, Command: h.Command}
-	if s.authorize(s.ctx, &op) == nil {
+	if s.authorize(workers.With(s.ctx, w), &op) == nil {
 		s.answerDiscovery(c, h, from)
 	}
 	returned = true

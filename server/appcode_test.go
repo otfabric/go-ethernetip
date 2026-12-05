@@ -42,9 +42,7 @@ func TestLoggerPanicsServer(t *testing.T) {
 		t.Fatalf("a panicking handler answered success: %+v", r)
 	}
 	p.roundTrip(encap.CommandListServices, 0, nil)
-	if log.calls.Load() == 0 {
-		t.Fatal("the logger was not called")
-	}
+	waitFor(t, "a call of the logger", func() bool { return log.calls.Load() > 0 })
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}

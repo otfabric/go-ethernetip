@@ -3,6 +3,7 @@
 package latest
 
 import (
+	"context"
 	"os"
 	"runtime"
 	"sync/atomic"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/otfabric/go-ethernetip/internal/testenv"
+	"github.com/otfabric/go-ethernetip/internal/workers"
 )
 
 func TestMain(m *testing.M) { os.Exit(testenv.RunLeakChecked(m)) }
@@ -223,4 +225,57 @@ func TestSignalWhileWakePending(t *testing.T) {
 	close(next)
 	l.Close()
 	testenv.NoGoroutine(t, "latest.(*Lane).run")
+}
+
+// TestAccountedLane: a lane made with NewIn is a worker of its owner's
+// group. After Close, the group's Wait waits for a delivery in progress
+// within its bound, then counts it as abandoned (and as running until it
+// returns); nothing is delivered after it.
+func TestAccountedLane(t *testing.T) {
+	var g workers.Group
+	entered, release := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	l := NewIn(&g, func() {
+		if calls.Add(1) == 1 {
+			close(entered)
+			<-release
+		}
+	})
+	l.Signal()
+	<-entered
+	l.Signal()
+	l.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if n := g.Wait(ctx); n != 1 || g.Abandoned() != 1 || g.AbandonedRunning() != 1 {
+		t.Fatalf("Wait abandoned %d (Abandoned %d, running %d), want 1", n, g.Abandoned(), g.AbandonedRunning())
+	}
+	close(release)
+	deadline := time.Now().Add(5 * time.Second)
+	for g.AbandonedRunning() != 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the abandoned delivery is still running after it returned")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("%d deliveries, want 1", n)
+	}
+}
+
+// TestAccountedLaneIdle: an idle accounted lane's goroutine ends at Close,
+// and the group's Wait abandons nothing.
+func TestAccountedLaneIdle(t *testing.T) {
+	var g workers.Group
+	done := make(chan struct{}, 1)
+	l := NewIn(&g, func() { done <- struct{}{} })
+	l.Signal()
+	<-done
+	l.Close()
+	if n := g.Wait(context.Background()); n != 0 {
+		t.Fatalf("Wait abandoned %d", n)
+	}
+	l2 := NewIn(&g, func() { t.Error("delivered after the group stopped") })
+	l2.Signal()
+	l2.Close()
 }

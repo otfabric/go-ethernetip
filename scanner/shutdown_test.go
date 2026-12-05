@@ -66,8 +66,8 @@ func (d *armedDialer) unblock() { d.once.Do(func() { close(d.release) }) }
 
 // TestCloseAbandonsReopen (C11, C7): past WithCloseTimeout, Scanner.Close,
 // Scanner.Shutdown and IO.Close return while a reopen attempt is held by
-// the client's Dialer: the attempt's goroutine is the only one of the
-// scanner left, it is counted (Abandoned), and once the Dialer returns
+// the client's Dialer: the attempt is counted (Abandoned), its goroutine
+// in the Dialer is the only one left, and once the Dialer returns
 // what the attempt opens is closed again (Forward_Close) and no goroutine
 // is left.
 func TestCloseAbandonsReopen(t *testing.T) {
@@ -134,10 +134,12 @@ func TestCloseAbandonsReopen(t *testing.T) {
 			if n := s.Abandoned(); n != 1 {
 				t.Errorf("Abandoned = %d, want 1", n)
 			}
-			// The attempt's goroutine is left, in the Dialer, and no other
-			// of the scanner.
-			if n, m := goroutinesIn("scanner.(*IO).reopen", "scanner.(*armedDialer).DialContext"), goroutinesIn("scanner.(*"); n != 1 || m != 1 {
-				t.Errorf("%d reopen goroutines in the Dialer, %d goroutines of the scanner, want 1 and 1", n, m)
+			// The attempt's goroutine is left, in the Dialer. The client
+			// runs its Dialer on a goroutine of its own, which the client
+			// counts; the reopen goroutine does not wait for it past its
+			// context.
+			if n := goroutinesIn("scanner.(*armedDialer).DialContext"); n != 1 {
+				t.Errorf("%d goroutines in the Dialer, want 1", n)
 			}
 			d.unblock()
 			testenv.NoGoroutine(t, "scanner.(*IO).reopen")

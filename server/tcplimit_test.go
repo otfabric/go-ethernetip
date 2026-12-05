@@ -95,13 +95,13 @@ func TestTCPLimitReportBounded(t *testing.T) {
 	}
 }
 
-// TestTCPLimitReportAbandonedAtClose (C11): Close returns while a report
-// of LimitTCPConnections blocks; that report's goroutine, in the
-// application's function, is the only one left, and it reports nothing
-// more once released.
+// TestTCPLimitReportAbandonedAtClose (C11): Close returns past its bound
+// while a report of LimitTCPConnections blocks; that report's goroutine,
+// in the application's function, is the only one left, it is counted as
+// abandoned, and it reports nothing more once released.
 func TestTCPLimitReportAbandonedAtClose(t *testing.T) {
 	k := newLimitSink()
-	s := startServer(t, WithMaxSessions(1), WithInactivityTimeout(0), WithSecurityEvents(k.observe))
+	s := startServer(t, WithMaxSessions(1), WithInactivityTimeout(0), WithSecurityEvents(k.observe), WithCloseTimeout(50*time.Millisecond))
 	fillTCPLimit(t, s)
 	dialPeer(t, s).expectClosed()
 	k.wait(t, k.entered, "the first report")
@@ -117,6 +117,9 @@ func TestTCPLimitReportAbandonedAtClose(t *testing.T) {
 		t.Fatal("Close waits for a report")
 	}
 	testenv.Abandoned(t, "server.(*limitSink).observe")
+	if n := s.Abandoned(); n != 1 {
+		t.Fatalf("Abandoned = %d while the report blocks, want 1", n)
+	}
 	if !s.limitReporting.Load() {
 		t.Fatal("the report in flight is not accounted")
 	}

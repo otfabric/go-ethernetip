@@ -12,7 +12,6 @@ import (
 	"net"
 	"runtime"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -692,7 +691,7 @@ func TestAuthorizerFailures(t *testing.T) {
 							t.Errorf("%v: %s %v", kind, resp.Status, err)
 						}
 					}
-					if log.failed("Authorizer") != 1 {
+					if log.waitFailed(t, "Authorizer", 1) != 1 {
 						t.Error("failure not logged")
 					}
 				}
@@ -1096,7 +1095,7 @@ func TestSecurityEventsPanic(t *testing.T) {
 	if len(s.Connections()) != 1 || reply.OTConnID == 0 {
 		t.Fatal("connection not opened")
 	}
-	if log.failed("SecurityEvents") < 3 {
+	if log.waitFailed(t, "SecurityEvents", 3) < 3 {
 		t.Errorf("%d failures logged", log.failed("SecurityEvents"))
 	}
 }
@@ -1254,13 +1253,7 @@ func TestCallbackExitsServer(t *testing.T) {
 			if n := len(ev.of(EventCallbackExited)); n != 1 {
 				t.Errorf("%d exits reported", n)
 			}
-			found := false
-			log.mu.Lock()
-			for _, l := range log.lines {
-				found = found || strings.Contains(l, "runtime.Goexit")
-			}
-			log.mu.Unlock()
-			if !found {
+			if !log.waitLine("runtime.Goexit") {
 				t.Error("exit not logged as runtime.Goexit")
 			}
 		})

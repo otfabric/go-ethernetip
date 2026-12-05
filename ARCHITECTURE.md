@@ -68,24 +68,29 @@ goroutine only while reopening after a timeout.
 
 Every goroutine is tied to a `Close`: `Client.Close`, `Server.Close`,
 `Scanner.Close`, `IO.Close`, `Endpoint.Close`. The e2e suite checks after
-all its tests that no goroutine or file descriptor is left. A goroutine
-that runs application callbacks which may call `Close` (an I/O
-connection's for `OnTimeout`, a server session's for its request
-handlers, a scanner connection's reopening goroutine for `OnState`, a
-client's reporting goroutines for the state handler) records its
-identifier when it starts (`internal/goid`). `Close` compares the
-identifier of the goroutine it is called on with them: it does not wait
-for its own goroutine, which ends when the callback returns, and waits
-for every other one, the callbacks in progress included, within its
-bound. The application's data callbacks of the cyclic path, an output
+all its tests that no goroutine or file descriptor is left. Every
+goroutine that runs application code is a worker of its component's group
+(`internal/workers`) and runs that code inside `Worker.App`, through the
+library's one call into application code, `internal/appframe.Call`.
+`Close` and `Shutdown` wait for the workers within their bound (the close
+timeout, also for `Shutdown(context.Background())`), then count those
+still inside application code as abandoned (`Abandoned`, cumulative;
+`AbandonedRunning`, those not returned yet). A `Close` called from
+application code finds `appframe.Call`'s frame on its stack
+(`appframe.Inside`; no goroutine identity): it does not wait for the one
+worker left inside application code, which may be its own, and counts
+it. A call it does not recognise waits for its caller until the bound. The application's data callbacks of the cyclic path, an output
 assembly's `OnWrite` for I/O data, a scanner connection's `OnInput` and
 an I/O connection's `OnData`, run on a delivery goroutine of the
 assembly or connection (`internal/latest`): the receiving goroutine
 stores the data and signals, the delivery goroutine calls the
 application with the latest data, and data that arrives meanwhile
 replaces data not yet delivered and is counted. `Close` stops the
-delivery without waiting for a call in progress, which is counted until
-it returns; an idle delivery goroutine ends at once. Application code is
+delivery, waits within its bound for a call in progress and counts it
+past the bound; an idle delivery goroutine ends at once. The server
+writes its log entries on a logging goroutine of its own (256 waiting at
+most, the rest dropped and counted), and the I/O endpoint and the scanner
+log the failures of their delivery calls the same way. Application code is
 called through `internal/callback`, which stops a call that does not
 return normally at the library's boundary and logs it.
 

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	ethernetip "github.com/otfabric/go-ethernetip"
 	"github.com/otfabric/go-ethernetip/cip"
@@ -998,6 +999,16 @@ func (l *errorLogger) entries() []string {
 	return append([]string(nil), l.errors...)
 }
 
+// waitEntries waits until an Error entry is written, the server writing its
+// entries on a goroutine of its own, and returns the entries then.
+func (l *errorLogger) waitEntries() []string {
+	deadline := time.Now().Add(5 * time.Second)
+	for len(l.entries()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	return l.entries()
+}
+
 // stopAbnormally ends the application's code that calls it without a
 // normal return.
 func stopAbnormally() { panic(errors.New("stopped by test")) }
@@ -1029,7 +1040,7 @@ func TestTagServerOnWriteDoesNotReturnNormally(t *testing.T) {
 	if g, _ := ts.Get("Count"); !bytes.Equal(g.Data, v.Data) {
 		t.Errorf("Count %x after the write, want %x", g.Data, v.Data)
 	}
-	es := log.entries()
+	es := log.waitEntries()
 	if len(es) != 1 || !strings.Contains(es[0], "callback=SymbolHandler.ServeSymbol ") ||
 		!strings.Contains(es[0], "value=stopped by test") || !strings.Contains(es[0], "stopAbnormally") {
 		t.Errorf("Error entries %q, want one for SymbolHandler.ServeSymbol with its stack", es)

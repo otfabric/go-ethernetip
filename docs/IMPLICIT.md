@@ -78,13 +78,17 @@ after each failed attempt up to `MaxDelay` (10 s), so that scanners that
 lose a target at the same moment do not retry in step.
 
 `OnState` runs on the goroutine that changes the state: the caller of
-`Open`, the connection's own goroutines (timeout, reopening) or the
-caller of `Close`. It must not block; it may call the methods of the `IO`
-and of its `Scanner`, `Close` included, with or without `Reconnect`. A
-`Close` called from `OnState` returns without waiting for the goroutine
-it runs on. A `Close` on another goroutine waits for an `OnState` call on
-the connection's own goroutines within its bound, and past it counts it
-(`Scanner.Abandoned`). Once the connection is closed, its own goroutines
+`Open`, or the connection's own goroutines (timeout, reopening, and the
+`StateDisconnected` of `Close`, which `Close` starts and waits for within
+its bound; never on the caller of `Close`). It must not block; it may
+call the methods of the `IO` and of its `Scanner`, `Close` included, with
+or without `Reconnect`. A `Close` called from `OnState` does not wait for
+the one goroutine of the connection left inside application code, which
+may be its caller, and counts it as abandoned (`Scanner.Abandoned`). A
+`Close` on another goroutine waits for an `OnState` call on the
+connection's own goroutines within its bound, and past it counts it
+(`Scanner.Abandoned`, and `Scanner.AbandonedRunning` while it has not
+returned). Once the connection is closed, its own goroutines
 report no further state.
 
 `OnInput` runs on a delivery goroutine of the `IO`, not on the endpoint's

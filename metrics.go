@@ -142,8 +142,10 @@ type IOMetrics interface {
 	// 1024 datagrams wait for their call: those beyond are not reported,
 	// and are counted (implicit.EndpointStats.IOReportsDropped), as are
 	// those still waiting when the endpoint closes. The connections'
-	// counters (implicit.Connection.Stats) count every datagram. Close
-	// does not wait for a call in progress.
+	// counters (implicit.Connection.Stats) count every datagram. The
+	// endpoint's Close and Shutdown wait for a call in progress within
+	// their bound (implicit.WithCloseTimeout) and past it count it
+	// (implicit.Endpoint.Abandoned); no call starts once they returned.
 	OnIOSent(connID uint32, size int)
 
 	// OnIOReceived is called for every I/O datagram accepted for a
@@ -161,8 +163,10 @@ type IOMetrics interface {
 	// implicit.EndpointStats.DropReportsCoalesced counts the drops not
 	// reported by a call of their own. The endpoint's and the connections'
 	// counters (implicit.Endpoint.Stats, implicit.Connection.Stats) count
-	// every drop. An OnIODropped that blocks delays only the next
-	// OnIODropped calls; Close does not wait for one in progress.
+	// every drop; implicit.EndpointStats.DropReportsDropped counts those
+	// no call reported because the endpoint closed first. An OnIODropped
+	// that blocks delays only the next OnIODropped calls; Close waits for
+	// one in progress as for OnIOSent.
 	OnIODropped(remote net.Addr, reason string)
 }
 

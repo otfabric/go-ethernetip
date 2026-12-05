@@ -82,6 +82,8 @@ func TestOnInputDoesNotReturnNormally(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("OnInput not called after the call that did not return normally")
 	}
+	// Logged off the delivery goroutine.
+	eventually(t, 3*time.Second, "the OnInput failure logged", func() bool { return log.failed("OnInput") > 0 })
 	if n := log.failed("OnInput"); n != 1 {
 		t.Errorf("%d Error entries for OnInput, want 1", n)
 	}

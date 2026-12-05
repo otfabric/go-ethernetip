@@ -30,6 +30,10 @@ type DropStats struct {
 	// Metrics.OnPacketReceived: because 1024 waited for the hook, or
 	// because the client closed first.
 	ReportsDropped uint64
+	// TLSSessionsDropped counts the TLS sessions not handed to the
+	// ClientSessionCache's Put (WithTLS): because 16 waited for it, or
+	// because the client closed first.
+	TLSSessionsDropped uint64
 }
 
 // Reasons of a dropped packet, in the order of the counters of dropReports.
@@ -98,11 +102,10 @@ func (r *dropReports) add(reason int, remote net.Addr, err error) {
 // deliver is the lane's: it takes the drops counted so far and reports
 // each reason among them once, as application code of the lane's worker.
 func (r *dropReports) deliver() {
-	id, ok := r.lw.begin()
-	if !ok {
+	if !r.lw.begin() {
 		return
 	}
-	defer r.lw.end(id)
+	defer r.lw.end()
 	r.mu.Lock()
 	pending, remote, lastErr := r.pending, r.remote, r.lastErr
 	r.pending = [dropReasons]uint64{}
@@ -141,12 +144,13 @@ func (r *dropReports) stats() DropStats {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return DropStats{
-		ForeignSession:    r.total[dropForeignSession],
-		Malformed:         r.total[dropMalformed],
-		UnknownConnection: r.total[dropUnknownConnection],
-		Unmatched:         r.total[dropUnmatched],
-		ReportsCoalesced:  r.coalesced,
-		ReportsDropped:    r.c.packets.droppedReports(),
+		ForeignSession:     r.total[dropForeignSession],
+		Malformed:          r.total[dropMalformed],
+		UnknownConnection:  r.total[dropUnknownConnection],
+		Unmatched:          r.total[dropUnmatched],
+		ReportsCoalesced:   r.coalesced,
+		ReportsDropped:     r.c.packets.droppedReports(),
+		TLSSessionsDropped: r.c.puts.droppedPuts(),
 	}
 }
 
