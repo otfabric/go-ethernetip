@@ -32,6 +32,7 @@ type packetReport struct {
 type packetReports struct {
 	c    *Client
 	lane *latest.Lane
+	lw   *laneWorker
 
 	mu         sync.Mutex
 	ring       [maxPacketReports]packetReport
@@ -47,7 +48,7 @@ type packetReports struct {
 }
 
 func newPacketReports(c *Client) *packetReports {
-	r := &packetReports{c: c}
+	r := &packetReports{c: c, lw: newLaneWorker(c)}
 	r.lane = latest.New(r.deliver)
 	return r
 }
@@ -68,8 +69,13 @@ func (r *packetReports) add(remote net.Addr, cmd encap.Command, size int) {
 }
 
 // deliver is the lane's: it takes the packets put so far and calls the hook
-// for each.
+// for each, as application code of the lane's worker.
 func (r *packetReports) deliver() {
+	id, ok := r.lw.begin()
+	if !ok {
+		return
+	}
+	defer r.lw.end(id)
 	r.mu.Lock()
 	n := r.n
 	for i := range n {
@@ -80,22 +86,26 @@ func (r *packetReports) deliver() {
 	r.delivering = true
 	r.mu.Unlock()
 	m := r.c.opts.metrics
-	i := 0
+	called := 0 // the hooks started
 	defer func() {
 		r.mu.Lock()
-		if i < n {
-			// The hook ended the goroutine (runtime.Goexit) at packet i:
-			// the rest of the batch is not reported, and is counted.
-			r.dropped += uint64(n - i - 1)
-		}
+		// The hook ended the goroutine (runtime.Goexit), or Shutdown
+		// abandoned it or stopped the client: the rest of the batch is not
+		// reported, and is counted.
+		r.dropped += uint64(n - called)
 		clear(r.batch[:n])
 		r.delivering = false
 		r.signalIdle()
 		r.mu.Unlock()
 	}()
-	for ; i < n; i++ {
+	for i := range n {
 		p := r.batch[i]
-		r.c.call("Metrics.OnPacketReceived", func() { m.OnPacketReceived(p.remote, p.cmd, int(p.size)) })
+		if !r.lw.w.App(func() {
+			called++
+			r.c.call("Metrics.OnPacketReceived", func() { m.OnPacketReceived(p.remote, p.cmd, int(p.size)) })
+		}) {
+			return
+		}
 	}
 }
 
@@ -125,10 +135,11 @@ func (r *packetReports) drain(ctx context.Context) {
 	}
 }
 
-// close stops the lane, without waiting for a call in progress; the packets
-// still waiting are counted as not reported.
+// close stops the lane; the packets still waiting are counted as not
+// reported. Shutdown waits for a call in progress within its bound.
 func (r *packetReports) close() {
 	r.lane.Close()
+	r.lw.close()
 	r.mu.Lock()
 	r.dropped += uint64(r.n)
 	clear(r.ring[:])

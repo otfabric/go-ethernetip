@@ -95,9 +95,10 @@ return normally at the library's boundary and logs it.
 starts) → connected → on error disconnected; `WithAutoReconnect` reconnects
 on the next request. The session's reader runs no application code: the
 packets it reads are reported to `OnPacketReceived` from a ring of 1024,
-and the end of a session (log entry, state handler, `OnDisconnect`) on a
-goroutine of the client's that `Close` and `Shutdown` wait for within
-their bound.
+the packets it drops (log entries, `OnDecodeError`) and the end of a
+session (log entry, state handler, `OnDisconnect`) on goroutines of the
+client's that `Close` and `Shutdown` wait for within their bound and
+count as abandoned past it.
 
 **Forward_Open (server).** decode → triad unique → connection limit →
 route prefix is this slot → path: electronic key (vendor, device type,

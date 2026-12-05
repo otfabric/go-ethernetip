@@ -1,5 +1,45 @@
 # go-ethernetip Releases
 
+## v0.15.1
+
+**Date:** 2026-12-05
+**Previous release:** v0.15.0
+
+## Summary
+
+A patch release on v0.15.0: `Client.Close` and `Client.Shutdown` account
+for the application code the client's report goroutines run for the
+packets its session reads and drops, as they do for its state reports. No
+API change.
+
+## Changes
+
+### Fixes
+
+- **client**: `Close` and `Shutdown` wait, within their bound
+  (`WithCloseTimeout`, the context of `Shutdown`), for a report of dropped
+  packets in progress (the log entry, `Metrics.OnDecodeError`) and for a
+  `Metrics.OnPacketReceived` call in progress; past the bound they count
+  it (`Abandoned`), `Shutdown` returns an error that matches
+  `ethernetip.ErrClosed` and ctx's error, and nothing is reported after
+  it. Before, `Close` returned while such a call ran, without counting it.
+- **client**: `Close` called from `Metrics.OnPacketReceived` returns at
+  once; before, it waited for its own goroutine until its bound.
+
+### Tests
+
+- **client**: `TestCloseWaitsForDropReport`, `TestShutdownAbandonsDropReport`
+  (replacing `TestCloseAbandonsDropReport`) and
+  `TestShutdownAbandonsPacketReport` (C11); `TestReaderHookCallsClose`
+  (C4) bounds `Close` from `OnPacketReceived` at one second.
+
+### Documentation
+
+- `Client.Shutdown`, `Client.Drops` and ARCHITECTURE.md; TESTING.md rows
+  L10 and C11 of the client.
+
+---
+
 ## v0.15.0
 
 **Date:** 2026-12-05

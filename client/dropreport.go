@@ -61,6 +61,7 @@ var dropMessages = [dropReasons]string{
 type dropReports struct {
 	c    *Client
 	lane *latest.Lane
+	lw   *laneWorker
 
 	mu        sync.Mutex
 	total     [dropReasons]uint64
@@ -71,7 +72,7 @@ type dropReports struct {
 }
 
 func newDropReports(c *Client) *dropReports {
-	r := &dropReports{c: c}
+	r := &dropReports{c: c, lw: newLaneWorker(c)}
 	r.lane = latest.New(r.deliver)
 	return r
 }
@@ -95,8 +96,13 @@ func (r *dropReports) add(reason int, remote net.Addr, err error) {
 }
 
 // deliver is the lane's: it takes the drops counted so far and reports
-// each reason among them once.
+// each reason among them once, as application code of the lane's worker.
 func (r *dropReports) deliver() {
+	id, ok := r.lw.begin()
+	if !ok {
+		return
+	}
+	defer r.lw.end(id)
 	r.mu.Lock()
 	pending, remote, lastErr := r.pending, r.remote, r.lastErr
 	r.pending = [dropReasons]uint64{}
@@ -105,16 +111,29 @@ func (r *dropReports) deliver() {
 		if n == 0 {
 			continue
 		}
-		if i == dropForeignSession || i == dropMalformed {
-			r.c.log.Warn(dropMessages[i], "count", n, "remote", remote[i])
-		} else {
-			r.c.log.Debug(dropMessages[i], "count", n, "remote", remote[i])
-		}
-		if m := r.c.opts.metrics; m != nil && i == dropMalformed {
-			from := remote[i]
-			r.c.call("Metrics.OnDecodeError", func() { m.OnDecodeError(from, lastErr) })
+		valid := r.lw.w.App(func() {
+			if i == dropForeignSession || i == dropMalformed {
+				r.c.log.Warn(dropMessages[i], "count", n, "remote", remote[i])
+			} else {
+				r.c.log.Debug(dropMessages[i], "count", n, "remote", remote[i])
+			}
+			if m := r.c.opts.metrics; m != nil && i == dropMalformed {
+				from := remote[i]
+				r.c.call("Metrics.OnDecodeError", func() { m.OnDecodeError(from, lastErr) })
+			}
+		})
+		if !valid {
+			// Shutdown abandoned the report: nothing after it.
+			return
 		}
 	}
+}
+
+// close stops the reports: nothing is reported after the report in
+// progress, which Shutdown waits for within its bound.
+func (r *dropReports) close() {
+	r.lane.Close()
+	r.lw.close()
 }
 
 // stats returns the counters.
@@ -138,6 +157,7 @@ func (r *dropReports) stats() DropStats {
 // others) with the drops since its previous report, and calls
 // Metrics.OnDecodeError once for the malformed packets among them, with
 // the latest error. Drops counted while a report runs are reported
-// together next. Close stops the reports; a report in progress is not
-// waited for, and nothing is reported after it.
+// together next. Close stops the reports: it waits for a report in
+// progress within its bound (WithCloseTimeout), counts it past the bound
+// (Abandoned), and nothing is reported after it.
 func (c *Client) Drops() DropStats { return c.drops.stats() }

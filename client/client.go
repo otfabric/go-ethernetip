@@ -499,15 +499,15 @@ func (c *Client) Close() error {
 // the session's reader, which runs no application code and ends once the
 // connection is closed. The client's reports then run on goroutines of the
 // client's, never on Shutdown's caller: the packets read before
-// (Metrics.OnPacketReceived), the end of a session lost before (the state
-// handler, Metrics.OnDisconnect, the log entry), StateDisconnected, and,
-// when WithAllowedCommands does not allow UnRegisterSession, the refusal
-// (WithSecurityEvents; the connection is then only closed). Shutdown waits
-// for them until ctx ends. Past that bound, the goroutines inside
-// application code are counted (Abandoned) and not waited for, and no
-// state change or session end is reported once Shutdown returned; a
-// packet report in progress is not waited for either, and the packets not
-// reported yet are counted (DropStats.ReportsDropped). Shutdown then
+// (Metrics.OnPacketReceived), a report of dropped packets in progress (the
+// log entry, Metrics.OnDecodeError), the end of a session lost before (the
+// state handler, Metrics.OnDisconnect, the log entry), StateDisconnected,
+// and, when WithAllowedCommands does not allow UnRegisterSession, the
+// refusal (WithSecurityEvents; the connection is then only closed).
+// Shutdown waits for them until ctx ends. Past that bound, the goroutines
+// inside application code are counted (Abandoned) and not waited for, and
+// nothing is reported once Shutdown returned; the packets not reported yet
+// are counted (DropStats.ReportsDropped). Shutdown then
 // returns an error that matches ethernetip.ErrClosed and ctx's error, with
 // the number abandoned. Shutdown called from the state handler or a
 // metrics hook does not wait for its own goroutine. Shutdown and Close are
@@ -543,7 +543,7 @@ func (c *Client) Shutdown(ctx context.Context) error {
 		s.close(ethernetip.ErrClosed)
 		<-s.done
 	}
-	c.drops.lane.Close()
+	c.drops.close()
 	c.mu.Lock()
 	announce := !connecting && c.state != ethernetip.StateDisconnected && c.queueLocked(stateReport{ethernetip.StateDisconnected, nil})
 	c.state = ethernetip.StateDisconnected
@@ -560,7 +560,10 @@ func (c *Client) Shutdown(ctx context.Context) error {
 			}
 		})
 	}
-	c.packets.drain(ctx)
+	if !c.packets.lw.owns(own) {
+		// Not called from OnPacketReceived, which would wait for itself.
+		c.packets.drain(ctx)
+	}
 	c.packets.close()
 	if own != nil {
 		// Called from the application's code on own: Shutdown does not
