@@ -14,7 +14,9 @@ returns with a `Rand` fails that handshake (`EventHandshakeFailed`).
 crypto/tls reads `Rand` for records it writes after the handshake (with
 TLS 1.2 CBC suites, alerts and close_notify included), on the library's
 goroutines and on the caller of `Close`. Leave it unset; crypto/tls then
-uses crypto/rand:
+uses crypto/rand. `WithTLS` uses a copy of the configuration, taken when
+the option is applied: set every field before it, as a later change no
+longer reaches the connections:
 
 ```go
 cfg := &tls.Config{Certificates: []tls.Certificate{cert}} // Rand unset

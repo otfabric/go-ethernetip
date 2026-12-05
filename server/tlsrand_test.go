@@ -52,7 +52,18 @@ func (r *blockingRand) Read(p []byte) (int, error) {
 // Shutdown, on its caller. WithTLS refuses a configuration with a Rand, so
 // that no application code runs there; were it accepted, Close would have
 // to stay bounded while that Rand blocks.
-func TestTLSApplicationRandNotUsedAfterHandshake(t *testing.T) {
+func TestTLSApplicationRandNotUsedAfterHandshake(t *testing.T) { tlsRandAfterHandshake(t, false) }
+
+// TestTLSConfigChangedAfterOptionNotUsed: WithTLS uses a copy of the
+// configuration, so a Rand set on it after the server serves never reaches
+// crypto/tls: in the scenarios of TestTLSApplicationRandNotUsedAfterHandshake
+// with the Rand set late, no application Rand is called and Close stays
+// bounded.
+func TestTLSConfigChangedAfterOptionNotUsed(t *testing.T) { tlsRandAfterHandshake(t, true) }
+
+// tlsRandAfterHandshake runs the scenarios; late sets the Rand on the
+// configuration after the server serves instead of before WithTLS.
+func tlsRandAfterHandshake(t *testing.T, late bool) {
 	for _, tc := range []struct {
 		name  string
 		where string
@@ -72,11 +83,17 @@ func TestTLSApplicationRandNotUsedAfterHandshake(t *testing.T) {
 			cert := selfSigned(t)
 			r := &blockingRand{entered: make(chan string, 1), release: make(chan struct{})}
 			t.Cleanup(func() { close(r.release) })
-			cfg := &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12, Rand: r}
-			if _, err := New(WithTLS(cfg)); errors.Is(err, ethernetip.ErrInvalidOption) {
-				return // the application's Rand cannot run after the handshake
+			cfg := &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+			if !late {
+				cfg.Rand = r
+				if _, err := New(WithTLS(cfg)); errors.Is(err, ethernetip.ErrInvalidOption) {
+					return // the application's Rand cannot run after the handshake
+				}
 			}
 			s, _ := serving(t, WithCloseTimeout(bound), WithTLS(cfg))
+			if late {
+				cfg.Rand = r // a change after the option
+			}
 			pool := x509.NewCertPool()
 			leaf, _ := x509.ParseCertificate(cert.Certificate[0])
 			pool.AddCert(leaf)
@@ -90,6 +107,24 @@ func TestTLSApplicationRandNotUsedAfterHandshake(t *testing.T) {
 			tc.arm(p, r)
 			var stack string
 			closed := make(chan struct{})
+			if late {
+				// No Rand is expected: the reply comes (with crypto/rand),
+				// Close is bounded, and the Rand is not called.
+				if tc.where == "(*session).write" {
+					_, _ = p.tryRecv(time.Second)
+				}
+				go func() { defer close(closed); _ = s.Close() }()
+				if !returnsWithin(testenv.LeakWait, func() { <-closed }) {
+					t.Fatalf("Close has not returned after %v (WithCloseTimeout %v) with a Rand set after WithTLS; Abandoned=%d",
+						testenv.LeakWait, bound, s.Abandoned())
+				}
+				select {
+				case <-r.entered:
+					t.Fatal("the Rand set on the configuration after WithTLS was called")
+				default:
+				}
+				return
+			}
 			if tc.where == "(*session).write" {
 				select {
 				case stack = <-r.entered:
@@ -161,6 +196,72 @@ func TestTLSConfigForClientWithRandFailsHandshake(t *testing.T) {
 	_ = c.Close()
 	if !returnsWithin(testenv.LeakWait, func() { _ = s.Close() }) {
 		t.Fatal("Close has not returned")
+	}
+}
+
+// TestTLSConfigForClientChangedAfterHandshakeNotUsed: the server uses a
+// copy of the configuration that GetConfigForClient returns, so a Rand the
+// application sets on it after the handshake never reaches crypto/tls: the
+// reply of a TLS 1.2 CBC session calls no application Rand, and Close is
+// bounded.
+func TestTLSConfigForClientChangedAfterHandshakeNotUsed(t *testing.T) {
+	cert := selfSigned(t)
+	r := &blockingRand{entered: make(chan string, 1), release: make(chan struct{})}
+	t.Cleanup(func() { close(r.release) })
+	inner := &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+	s, _ := serving(t, WithCloseTimeout(100*time.Millisecond),
+		WithTLS(&tls.Config{GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) { return inner, nil }}))
+	pool := x509.NewCertPool()
+	leaf, _ := x509.ParseCertificate(cert.Certificate[0])
+	pool.AddCert(leaf)
+	c, err := tls.Dial("tcp4", s.Addr().String(), &tls.Config{RootCAs: pool, ServerName: "127.0.0.1",
+		MaxVersion: tls.VersionTLS12, CipherSuites: []uint16{tls.TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	inner.Rand = r // a change after the handshake
+	r.armed.Store(true)
+	p := &peer{t: t, c: c}
+	p.send(encap.CommandRegisterSession, 0, encap.Register{ProtocolVersion: 1}.Encode())
+	_, _ = p.tryRecv(time.Second)
+	if !returnsWithin(testenv.LeakWait, func() { _ = s.Close() }) {
+		t.Fatalf("Close has not returned after %v with a Rand set after the handshake; Abandoned=%d", testenv.LeakWait, s.Abandoned())
+	}
+	select {
+	case <-r.entered:
+		t.Fatal("the Rand set on GetConfigForClient's configuration after the handshake was called")
+	default:
+	}
+}
+
+// TestTLSConfigForClientErrorPassedOn: an error of the application's
+// GetConfigForClient fails the handshake with that error, as crypto/tls
+// does without WithTLS's copy.
+func TestTLSConfigForClientErrorPassedOn(t *testing.T) {
+	refuse := errors.New("no configuration for this client")
+	failed := make(chan error, 1)
+	s, _ := serving(t, WithCloseTimeout(100*time.Millisecond),
+		WithSecurityEvents(func(e SecurityEvent) {
+			if e.Kind == EventHandshakeFailed {
+				select {
+				case failed <- e.Err:
+				default:
+				}
+			}
+		}),
+		WithTLS(&tls.Config{GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) { return nil, refuse }}))
+	if c, err := tls.Dial("tcp4", s.Addr().String(), &tls.Config{InsecureSkipVerify: true}); err == nil {
+		_ = c.Close()
+		t.Fatal("the handshake succeeded")
+	}
+	select {
+	case err := <-failed:
+		if !errors.Is(err, refuse) {
+			t.Errorf("EventHandshakeFailed with %v, want the error of GetConfigForClient", err)
+		}
+	case <-time.After(testenv.LeakWait):
+		t.Fatal("no EventHandshakeFailed")
 	}
 }
 

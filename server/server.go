@@ -227,7 +227,9 @@ func (s *Server) Listen(addr string) error {
 		return err
 	}
 	if s.opts.tls != nil {
-		l = tls.NewListener(l, s.opts.tls)
+		cfg := s.opts.tls.Clone()
+		cfg.Rand = nil // crypto/rand (WithTLS)
+		l = tls.NewListener(l, cfg)
 	}
 	// The UDP socket of the explicit port first, then the I/O endpoint: an
 	// I/O endpoint on an ephemeral port could otherwise take the explicit

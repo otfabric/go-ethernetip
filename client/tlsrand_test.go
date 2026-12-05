@@ -3,6 +3,7 @@
 package client
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/tls"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	ethernetip "github.com/otfabric/go-ethernetip"
 	"github.com/otfabric/go-ethernetip/encap"
@@ -54,11 +56,27 @@ func TestTLSApplicationRandNotUsedAfterHandshake(t *testing.T) {
 		if inject {
 			name = "alert on the reader"
 		}
-		t.Run(name, func(t *testing.T) { tlsRandAfterHandshake(t, inject) })
+		t.Run(name, func(t *testing.T) { tlsRandAfterHandshake(t, inject, false) })
 	}
 }
 
-func tlsRandAfterHandshake(t *testing.T, bad bool) {
+// TestTLSConfigChangedAfterOptionNotUsed: WithTLS uses a copy of the
+// configuration, so a Rand set on it after New never reaches crypto/tls:
+// the scenarios of TestTLSApplicationRandNotUsedAfterHandshake with the
+// Rand set late call no application Rand, and Close stays bounded.
+func TestTLSConfigChangedAfterOptionNotUsed(t *testing.T) {
+	for _, inject := range []bool{true, false} {
+		name := "UnRegisterSession on Close's caller"
+		if inject {
+			name = "alert on the reader"
+		}
+		t.Run(name, func(t *testing.T) { tlsRandAfterHandshake(t, inject, true) })
+	}
+}
+
+// tlsRandAfterHandshake runs the scenario; late sets the Rand on the
+// configuration after New instead of before WithTLS.
+func tlsRandAfterHandshake(t *testing.T, bad, late bool) {
 	scfg, pool := selfSigned(t)
 	scfg = scfg.Clone()
 	scfg.MaxVersion = tls.VersionTLS12
@@ -69,8 +87,14 @@ func tlsRandAfterHandshake(t *testing.T, bad bool) {
 	}
 	t.Cleanup(func() { _ = ln.Close() })
 	r := &blockingRand{g: newReleaseGate(t), entered: make(chan string, 1)}
-	c, err := New(ln.Addr().String(), WithCloseTimeout(100e6), WithTLS(&tls.Config{RootCAs: pool, Rand: r}))
-	if errors.Is(err, ethernetip.ErrInvalidOption) {
+	cfg := &tls.Config{RootCAs: pool}
+	if !late {
+		cfg.Rand = r
+	}
+	c, err := New(ln.Addr().String(), WithCloseTimeout(100e6), WithTLS(cfg))
+	if late {
+		cfg.Rand = r // a change after the option
+	} else if errors.Is(err, ethernetip.ErrInvalidOption) {
 		// Refused: crypto/tls uses crypto/rand, never the application's.
 		return
 	}
@@ -122,10 +146,23 @@ func tlsRandAfterHandshake(t *testing.T, bad bool) {
 	where := "Close's caller"
 	if bad {
 		var stack string
+		wait := ctxT(t)
+		if late {
+			// No Rand is expected; give the reader the time to answer the
+			// bad record.
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			wait = ctx
+		}
 		select {
 		case stack = <-r.entered:
-		case <-ctxT(t).Done():
-			t.Fatal("tls.Config.Rand was not called after the bad record")
+		case <-wait.Done():
+			if !late {
+				t.Fatal("tls.Config.Rand was not called after the bad record")
+			}
+		}
+		if late && stack != "" {
+			t.Error("the Rand set on the configuration after New was called")
 		}
 		where = "another goroutine"
 		if strings.Contains(stack, "readLoop") {
@@ -134,5 +171,12 @@ func tlsRandAfterHandshake(t *testing.T, bad bool) {
 	}
 	if !boundedBy(t, budgetWait, func() { _ = c.Close() }, r.g) {
 		t.Errorf("Close has not returned after %v (WithCloseTimeout 100ms) while tls.Config.Rand blocks on %s", budgetWait, where)
+	}
+	if late {
+		select {
+		case <-r.entered:
+			t.Error("the Rand set on the configuration after New was called")
+		default:
+		}
 	}
 }

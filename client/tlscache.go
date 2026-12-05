@@ -31,6 +31,7 @@ func (c *Client) tlsConfig() (*tls.Config, *tlsClock) {
 		cfg.ServerName, _, _ = net.SplitHostPort(c.addr)
 	}
 	cfg.Renegotiation = tls.RenegotiateNever
+	cfg.Rand = nil // crypto/rand (WithTLS)
 	var clock *tlsClock
 	if cfg.ClientSessionCache != nil {
 		cfg.ClientSessionCache = &sessionCache{app: cfg.ClientSessionCache, puts: c.puts}

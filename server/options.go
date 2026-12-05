@@ -160,8 +160,9 @@ func WithMetrics(m ethernetip.Metrics) Option {
 // opens the I/O endpoint, the Class 0/1 connections a Forward_Open over
 // TLS opens run on it unprotected (refuse them with [WithAuthorizer] for
 // secure-only operation), and another server of the application's may
-// serve plain EtherNet/IP. The configuration is used as given; require
-// client certificates with ClientAuth, and the peer's verified
+// serve plain EtherNet/IP. WithTLS uses a copy of the configuration, taken
+// when the option is applied: a later change to cfg does not reach the
+// server. Require client certificates with ClientAuth, and the peer's verified
 // certificate is in Peer.TLS ([Peer.Verified]). Listen opens no UDP socket
 // on the TLS port (its UDP side is EtherNet/IP over DTLS, not
 // implemented). A handshake that has not ended after 10 seconds fails.
@@ -173,26 +174,32 @@ func WithMetrics(m ethernetip.Metrics) Option {
 // for the close_notify of a connection's Close, on the server's goroutines
 // and on Shutdown's caller. WithTLS therefore refuses a configuration with
 // a Rand (ErrInvalidOption); crypto/tls then uses crypto/rand. When
-// GetConfigForClient is set, the server uses a copy of cfg whose
-// GetConfigForClient fails the handshake when the configuration the
-// application's returns has a Rand; the handshake is reported as
-// EventHandshakeFailed.
+// GetConfigForClient is set, the configuration it returns is copied as
+// well, and one with a Rand fails the handshake (EventHandshakeFailed).
 func WithTLS(cfg *tls.Config) Option {
 	return func(o *options) error {
 		if cfg == nil {
 			return invalidOption("nil TLS configuration")
 		}
+		// A copy: a change the application makes to cfg later does not
+		// reach the server.
+		cfg = cfg.Clone()
 		if cfg.Rand != nil {
 			return invalidOption("TLS configuration with a Rand")
 		}
 		if get := cfg.GetConfigForClient; get != nil {
-			cfg = cfg.Clone()
 			cfg.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
 				c, err := get(hello)
-				if err == nil && c != nil && c.Rand != nil {
+				if err != nil || c == nil {
+					return c, err
+				}
+				// A copy too, checked: crypto/tls gets a configuration the
+				// application cannot change during the connection.
+				c = c.Clone()
+				if c.Rand != nil {
 					return nil, errTLSRand
 				}
-				return c, err
+				return c, nil
 			}
 		}
 		o.tls = cfg

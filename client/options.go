@@ -144,7 +144,8 @@ func WithDialer(d Dialer) Option {
 // certificate is verified against ServerName or, when it is empty, the
 // host dialed (as tls.Dial does), with RootCAs or the system's roots.
 //
-// Each connection uses a copy of cfg. Its callbacks (VerifyConnection,
+// WithTLS uses a copy of cfg, taken when the option is applied: a later
+// change to cfg does not reach the client. Its callbacks (VerifyConnection,
 // VerifyPeerCertificate, GetClientCertificate, Time, KeyLogWriter, the
 // ClientSessionCache's Get) run during the handshake, on the goroutine of
 // the connection attempt, which Connect and Shutdown bound (see
@@ -167,6 +168,9 @@ func WithTLS(cfg *tls.Config) Option {
 		if cfg == nil {
 			return invalidOption("nil TLS configuration")
 		}
+		// A copy: a change the application makes to cfg later does not
+		// reach the client.
+		cfg = cfg.Clone()
 		if cfg.Renegotiation != tls.RenegotiateNever {
 			return invalidOption("TLS renegotiation %d: only tls.RenegotiateNever", cfg.Renegotiation)
 		}

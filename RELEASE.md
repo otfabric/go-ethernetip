@@ -60,9 +60,14 @@ separate queue of connection-end security events changes nothing for them.
   alerts and close_notify included, on the server's session goroutines and
   the client's reader, and on the caller of `Close` and `Shutdown`, with no
   bound. A server configuration returned by `GetConfigForClient` with a
-  `Rand` now fails that handshake (`EventHandshakeFailed`). Who notices: an
-  application that sets `tls.Config.Rand`; leave it unset, and crypto/tls
-  uses crypto/rand.
+  `Rand` now fails that handshake (`EventHandshakeFailed`). `WithTLS` uses
+  a copy of the configuration, taken when the option is applied, and the
+  server uses a copy of what `GetConfigForClient` returns: a change the
+  application makes to its configuration afterwards no longer reaches the
+  connections. Who notices: an application that sets `tls.Config.Rand`
+  (leave it unset, and crypto/tls uses crypto/rand), and one that changes
+  its `tls.Config` after `WithTLS` (pass the final configuration, or use
+  `GetConfigForClient` on the server).
 - **scanner**: `Close`, `Shutdown` and `IO.Close` send each Forward_Close on
   a goroutine of the IO, all at once, within min(ctx, `WithCloseTimeout`);
   past it the call is counted (`Abandoned`, `AbandonedRunning`) and
@@ -95,11 +100,14 @@ separate queue of connection-end security events changes nothing for them.
   `ServerMetrics.OnConnectionClosed` and `Metrics.OnDisconnect`: a metrics
   hook that blocked held them, a full lane dropped them, and
   `DroppedReports` counted them. `DroppedReports` now counts only the
-  metrics and log reports, and a connection's security event may be
-  reported before or after its metrics hook. Who notices: monitoring that
-  reads `DroppedReports` or `DroppedEvents`, and a consumer that relied on
-  the order of a security event and the metrics hook of the same
-  connection.
+  metrics and log reports. Each queue keeps its own order, but a
+  connection's security event may be reported before or after its metrics
+  hook, and `WithSecurityEvents` may now run at the same time as
+  `ServerMetrics.OnConnectionClosed` or `Metrics.OnDisconnect`, on another
+  goroutine. Who notices: monitoring that reads `DroppedReports` or
+  `DroppedEvents`, a consumer that relied on the order of a security event
+  and the metrics hook of the same connection, and one that shares state
+  between them without synchronising it.
 - **server**: an I/O connection timeout no longer raises `Abandoned` (of
   the server and of its I/O endpoint); before, each timeout counted one.
   Who notices: monitoring that reads `Abandoned`.
@@ -158,7 +166,11 @@ New regression and coverage tests, by package:
   `TestShutdownAccountsForUDPEvents`, `TestEventsAfterCloseCounted`,
   `TestShutdownEventLaneFromConsumer`, `TestShutdownAccountsForPendingOnWrite`,
   `TestIOTimeoutIsNotAbandoned`, `TestBlockingHandlerHoldsItsSession`,
-  `TestSecurityEventsNotHeldByMetrics`.
+  `TestSecurityEventsNotHeldByMetrics`,
+  `TestSecurityEventsNotHeldByServerMetrics`,
+  `TestTLSConfigChangedAfterOptionNotUsed`,
+  `TestTLSConfigForClientChangedAfterHandshakeNotUsed`,
+  `TestTLSConfigForClientErrorPassedOn`.
 - **implicit**: `TestEndpointLogDropsCounted`;
   `TestCloseWaitsForOnDataWithinBound` now expects the waiting value.
 - **scanner**: `TestCloseRunsNoClientHookOnItsCaller`,
@@ -168,7 +180,8 @@ New regression and coverage tests, by package:
 - **client**: `TestTLSApplicationRandNotUsedAfterHandshake`,
   `TestAbandonedDialsBounded`, `TestReadersBoundedAcrossReconnects`,
   `TestCloseFromDialerConnReadNoSelfWait`,
-  `TestReconnectWaitsForReaderWithinContext`.
+  `TestReconnectWaitsForReaderWithinContext`,
+  `TestTLSConfigChangedAfterOptionNotUsed`.
 - **internal**: `TestAccountedLaneDrains`, `TestOverrunReported`; the
   module's tests now fail when a `Close` or `Shutdown` joins a goroutine
   in the library's own code for 1 s past its bound.
