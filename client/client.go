@@ -100,6 +100,10 @@ type connectAttempt struct {
 type stateReport struct {
 	state ethernetip.State
 	err   error
+	// after, when set, is application code to run in the report's place,
+	// after the state changes queued before it: the Metrics.OnDisconnect
+	// of a session whose loss another goroutine reports (endSession).
+	after func()
 }
 
 // session is one TCP connection with its registered session handle and the
@@ -281,6 +285,10 @@ func (c *Client) announce(w *workers.Worker) {
 		r := c.queued[0]
 		c.queued = c.queued[1:]
 		c.mu.Unlock()
+		if r.after != nil {
+			w.App(r.after)
+			continue
+		}
 		w.App(func() { c.call("state handler", func() { f(r.state, r.err) }) })
 	}
 }
@@ -382,7 +390,7 @@ func (c *Client) Connect(ctx context.Context) error {
 	a := &connectAttempt{done: make(chan struct{}), cancel: cancel}
 	c.attempt = a
 	c.state = ethernetip.StateConnecting
-	announce := c.queueLocked(stateReport{ethernetip.StateConnecting, nil})
+	announce := c.queueLocked(stateReport{state: ethernetip.StateConnecting, err: nil})
 	c.mu.Unlock()
 	if announce {
 		c.announceOn()
@@ -439,11 +447,11 @@ func (c *Client) connect(ctx context.Context, a *connectAttempt) error {
 		}
 	case err != nil:
 		c.state = ethernetip.StateDisconnected
-		reports = append(reports, stateReport{ethernetip.StateDisconnected, err})
+		reports = append(reports, stateReport{state: ethernetip.StateDisconnected, err: err})
 	default:
 		c.sess, c.lastErr = s, nil
 		c.state = ethernetip.StateConnected
-		reports = append(reports, stateReport{ethernetip.StateConnected, nil})
+		reports = append(reports, stateReport{state: ethernetip.StateConnected, err: nil})
 		// The reader is a worker of the client's from now: Shutdown, which
 		// takes the session under c.mu, waits for it.
 		rw = c.wg.Add()
@@ -763,7 +771,7 @@ func (c *Client) Shutdown(ctx context.Context) error {
 	c.puts.close()
 	c.mu.Lock()
 	// A connection attempt in progress leaves the report to Shutdown.
-	announce := c.state != ethernetip.StateDisconnected && c.queueLocked(stateReport{ethernetip.StateDisconnected, nil})
+	announce := c.state != ethernetip.StateDisconnected && c.queueLocked(stateReport{state: ethernetip.StateDisconnected, err: nil})
 	c.state = ethernetip.StateDisconnected
 	c.mu.Unlock()
 	m := c.opts.metrics
@@ -901,7 +909,9 @@ func readEndErr(err error) error {
 // endSession ends s after its reader stopped with err: the session closes
 // and done is closed, and its end is reported on a goroutine of the
 // client's (report): the log entry and the state handler when the session
-// was lost, then Metrics.OnDisconnect.
+// was lost, then Metrics.OnDisconnect. When another goroutine reports the
+// queued state changes, OnDisconnect is queued after them, so that it
+// still follows the report of the loss.
 func (c *Client) endSession(s *session, err error) {
 	lost, announce := s.end(err)
 	close(s.done)
@@ -912,14 +922,26 @@ func (c *Client) endSession(s *session, err error) {
 	s.mu.Lock()
 	cause := s.err
 	s.mu.Unlock()
+	if errors.Is(cause, ethernetip.ErrClosed) {
+		cause = nil
+	}
+	disconnect := func() { c.call("Metrics.OnDisconnect", func() { m.OnDisconnect(s.remote, cause) }) }
 	c.report(func(w *workers.Worker) {
+		here := m != nil
+		if here && !announce {
+			// Another goroutine reports the queued state changes, this
+			// session's among them: OnDisconnect follows them there.
+			c.mu.Lock()
+			if c.announcing {
+				c.queued = append(c.queued, stateReport{after: disconnect})
+				here = false
+			}
+			c.mu.Unlock()
+		}
 		// Deferred: each runs also when the code before it ends the
 		// goroutine (runtime.Goexit).
-		if m != nil {
-			if errors.Is(cause, ethernetip.ErrClosed) {
-				cause = nil
-			}
-			defer w.App(func() { c.call("Metrics.OnDisconnect", func() { m.OnDisconnect(s.remote, cause) }) })
+		if here {
+			defer w.App(disconnect)
 		}
 		c.reportLoss(w, lost, announce, err)
 	})
@@ -952,7 +974,7 @@ func (c *Client) detach(s *session, err error) (lost, announce bool) {
 	if s.ext {
 		c.ended = s
 	}
-	announce = c.state != ethernetip.StateDisconnected && c.queueLocked(stateReport{ethernetip.StateDisconnected, err})
+	announce = c.state != ethernetip.StateDisconnected && c.queueLocked(stateReport{state: ethernetip.StateDisconnected, err: err})
 	c.state = ethernetip.StateDisconnected
 	c.mu.Unlock()
 	return true, announce

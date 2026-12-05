@@ -145,6 +145,11 @@ separate queue of connection-end security events changes nothing for them.
 - **scanner**: a reopen attempt that `Close` abandoned opens nothing once
   `Close` began; before, it could still open the I/O connection and the
   target's connection, then close them again outside the accounting.
+- **client**: when a session is lost while the state handler still runs
+  for an earlier change (for example `StateConnected`), `Metrics.OnDisconnect`
+  now follows the report of the loss, as documented; before, it could run
+  first, while the handler still reported the earlier change, and so also
+  after a `Shutdown` that abandoned that handler had returned.
 
 ### Corrections to v0.16.0
 
@@ -181,7 +186,7 @@ New regression and coverage tests, by package:
   `TestAbandonedDialsBounded`, `TestReadersBoundedAcrossReconnects`,
   `TestCloseFromDialerConnReadNoSelfWait`,
   `TestReconnectWaitsForReaderWithinContext`,
-  `TestTLSConfigChangedAfterOptionNotUsed`.
+  `TestTLSConfigChangedAfterOptionNotUsed`, `TestDisconnectFollowsLossReport`.
 - **internal**: `TestAccountedLaneDrains`, `TestOverrunReported`; the
   module's tests now fail when a `Close` or `Shutdown` joins a goroutine
   in the library's own code for 1 s past its bound.

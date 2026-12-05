@@ -337,3 +337,80 @@ func TestNoReportAfterClose(t *testing.T) {
 		t.Fatalf("%d hook calls after Close", n)
 	}
 }
+
+// orderLog records the state handler's reports and Metrics.OnDisconnect in
+// the order they run.
+type orderLog struct {
+	ethernetip.NopMetrics
+	mu      sync.Mutex
+	events  []string
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (o *orderLog) add(s string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.events = append(o.events, s)
+}
+
+func (o *orderLog) snapshot() []string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return append([]string(nil), o.events...)
+}
+
+func (o *orderLog) handle(s ethernetip.State, err error) {
+	o.add(s.String())
+	if s == ethernetip.StateConnected {
+		o.once.Do(func() { close(o.entered); <-o.release })
+	}
+}
+
+func (o *orderLog) OnDisconnect(net.Addr, error) { o.add("OnDisconnect") }
+
+// TestDisconnectFollowsLossReport (C8): when the session is lost while the
+// state handler still runs for an earlier change (StateConnected), the
+// loss is reported on that goroutine, after it, and Metrics.OnDisconnect
+// follows the report of the loss: it is not called while the handler
+// still reports the earlier change.
+func TestDisconnectFollowsLossReport(t *testing.T) {
+	f := newFakeTarget(t, nil)
+	o := &orderLog{entered: make(chan struct{}), release: make(chan struct{})}
+	c := dialT(t, f.addr(), WithStateHandler(o.handle), WithMetrics(o))
+	select {
+	case <-o.entered:
+	case <-time.After(testenv.LeakWait):
+		close(o.release)
+		t.Fatal("StateConnected was not reported")
+	}
+	f.close()
+	deadline := time.Now().Add(testenv.LeakWait)
+	for c.State() != ethernetip.StateDisconnected && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	// The session's end is reported meanwhile; give it the time to run.
+	time.Sleep(200 * time.Millisecond)
+	early := o.snapshot()
+	close(o.release)
+	for _, e := range early {
+		if e == "OnDisconnect" {
+			t.Fatalf("OnDisconnect ran while the state handler still reported StateConnected: %v", early)
+		}
+	}
+	eventually(t, testenv.LeakWait, "OnDisconnect", func() bool {
+		ev := o.snapshot()
+		return len(ev) > 0 && ev[len(ev)-1] == "OnDisconnect"
+	})
+	ev := o.snapshot()
+	lost := -1
+	for i, e := range ev {
+		if e == ethernetip.StateDisconnected.String() {
+			lost = i
+		}
+	}
+	if lost < 0 || lost > len(ev)-2 {
+		t.Fatalf("reports %v: want the loss (StateDisconnected) before OnDisconnect", ev)
+	}
+}
