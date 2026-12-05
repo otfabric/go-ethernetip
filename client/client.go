@@ -56,6 +56,10 @@ type Client struct {
 	// stopped waiting (goApp); lateRunning those still running.
 	lateAbandoned atomic.Uint64
 	lateRunning   atomic.Int64
+	// dialing is set from the start of a connection attempt's transport
+	// until it returned, also past the bound Connect waits for it: one
+	// attempt's application code runs at a time (dial).
+	dialing atomic.Bool
 
 	// turn admits WithMaxPending unconnected requests at a time.
 	turn   chan struct{}
@@ -71,6 +75,11 @@ type Client struct {
 	// single-flight, and its other callers wait for it within their own
 	// context.
 	attempt *connectAttempt
+	// ended is the last session over a WithDialer connection that was
+	// lost, until its reader ended: a new attempt waits for that reader
+	// within its context, and fails while it is abandoned inside the
+	// connection's Read (Connect).
+	ended *session
 	// queued holds the state changes to report to the state handler, in
 	// the order they happened; announcing is set while a goroutine reports
 	// them (report). Another goroutine's state change is queued, never
@@ -109,6 +118,11 @@ type session struct {
 	ext bool
 	// rd is what the reader reads: conn, or an appReader of it.
 	rd io.Reader
+	// rw is the reader's worker; readerAbandoned is closed when the
+	// reader was abandoned inside a WithDialer connection's Read after
+	// the session ended (boundReader).
+	rw              *workers.Worker
+	readerAbandoned chan struct{}
 
 	// wmu is the write lock, a slot of one (lock): a writer waits for it
 	// within its context.
@@ -314,6 +328,16 @@ func (c *Client) call(name string, f func()) bool { return callback.Do(c.log, na
 // StateDisconnected. The session's reader runs before StateConnected is
 // reported, so the state handler may send requests; a session lost at
 // once is reported after StateConnected.
+//
+// The application code of one connection attempt runs at a time: while
+// the transport of an abandoned attempt has not returned, Connect, and a
+// reconnect (WithAutoReconnect), fail at once with an error that matches
+// ErrConnectFailed and ErrBusy, and dial nothing. Likewise, when a
+// session over a WithDialer connection ended, Connect waits within its
+// context for that session's reader to leave the connection's Read; a
+// reader still inside Read 100 ms after the connection's Close started is
+// abandoned and counted (Abandoned, AbandonedRunning until Read returns),
+// and Connect fails with the same error until that Read returns.
 func (c *Client) Connect(ctx context.Context) error {
 	wctx, cancel := c.deadline(ctx)
 	defer cancel()
@@ -329,6 +353,13 @@ func (c *Client) Connect(ctx context.Context) error {
 		}
 		a := c.attempt
 		if a == nil {
+			if e := c.ended; e != nil {
+				c.mu.Unlock()
+				if err := c.awaitReader(wctx, e); err != nil {
+					return err
+				}
+				continue
+			}
 			break
 		}
 		c.mu.Unlock()
@@ -359,6 +390,37 @@ func (c *Client) Connect(ctx context.Context) error {
 	return c.connect(actx, a)
 }
 
+// errDialBusy is the error of a connection attempt while the transport of
+// an abandoned one has not returned; errReaderBusy while the reader of an
+// ended session is abandoned inside a WithDialer connection's Read.
+var (
+	errDialBusy   = fmt.Errorf("%w: %w: an abandoned connection attempt has not returned", ethernetip.ErrConnectFailed, ethernetip.ErrBusy)
+	errReaderBusy = fmt.Errorf("%w: %w: the reader of the previous session is abandoned inside the WithDialer connection's Read", ethernetip.ErrConnectFailed, ethernetip.ErrBusy)
+)
+
+// awaitReader waits within ctx for the reader of e, an ended session over
+// a WithDialer connection, to end; it fails at once while that reader is
+// abandoned inside the connection's Read (boundReader).
+func (c *Client) awaitReader(ctx context.Context, e *session) error {
+	select {
+	case <-e.done:
+	case <-e.readerAbandoned:
+		select {
+		case <-e.done:
+		default:
+			return errReaderBusy
+		}
+	case <-ctx.Done():
+		return fmt.Errorf("%w: %w", ethernetip.ErrConnectFailed, ctx.Err())
+	}
+	c.mu.Lock()
+	if c.ended == e {
+		c.ended = nil
+	}
+	c.mu.Unlock()
+	return nil
+}
+
 // connect makes the attempt a, which Connect registered.
 func (c *Client) connect(ctx context.Context, a *connectAttempt) error {
 	s, err := c.dial(ctx)
@@ -385,6 +447,7 @@ func (c *Client) connect(ctx context.Context, a *connectAttempt) error {
 		// The reader is a worker of the client's from now: Shutdown, which
 		// takes the session under c.mu, waits for it.
 		rw = c.wg.Add()
+		s.rw = rw
 	}
 	// Queued with the change, before the reader starts: a loss it sees at
 	// once is reported after them.
@@ -437,11 +500,16 @@ var errDialFailed = fmt.Errorf("%w: the dial did not return normally", etherneti
 
 // dial makes a connection attempt: the transport on a goroutine of the
 // client's, bounded by ctx and the client's timeout (callBounded), then
-// the reports of the attempt on the caller.
+// the reports of the attempt on the caller. It fails at once while the
+// transport of an earlier attempt, abandoned, has not returned (dialing).
 func (c *Client) dial(ctx context.Context) (*session, error) {
 	ctx, cancel := c.deadline(ctx)
 	defer cancel()
+	if !c.dialing.CompareAndSwap(false, true) {
+		return nil, errDialBusy
+	}
 	r, out := callBounded(c, ctx, nil, func() dialResult {
+		defer c.dialing.Store(false)
 		var r dialResult
 		if !c.call("dial (Dialer, net.Conn, TLS)", func() { r = c.dialTransport(ctx) }) {
 			r = dialResult{err: errDialFailed}
@@ -489,18 +557,20 @@ func (c *Client) dial(ctx context.Context) (*session, error) {
 	}
 	registered = true
 	return &session{
-		c:       c,
-		conn:    r.conn,
-		handle:  r.reply.Session,
-		remote:  r.remote,
-		local:   r.local,
-		tls:     r.tls,
-		ext:     r.ext,
-		wmu:     make(chan struct{}, 1),
-		pending: make(map[uint64]chan reply),
-		conns:   make(map[uint32]*Conn),
-		ended:   make(chan struct{}),
-		done:    make(chan struct{}),
+		c:      c,
+		conn:   r.conn,
+		handle: r.reply.Session,
+		remote: r.remote,
+		local:  r.local,
+		tls:    r.tls,
+		ext:    r.ext,
+		wmu:    make(chan struct{}, 1),
+
+		readerAbandoned: make(chan struct{}),
+		pending:         make(map[uint64]chan reply),
+		conns:           make(map[uint32]*Conn),
+		ended:           make(chan struct{}),
+		done:            make(chan struct{}),
 	}, nil
 }
 
@@ -679,9 +749,14 @@ func (c *Client) Shutdown(ctx context.Context) error {
 		}
 		// The client let go of s above: closing it reports nothing.
 		s.close(ethernetip.ErrClosed)
-		select {
-		case <-s.done:
-		case <-ctx.Done():
+		if !inside {
+			// Called from application code, Shutdown does not wait for
+			// the reader, which may be its caller (a WithDialer
+			// connection's Read): Wait below counts it.
+			select {
+			case <-s.done:
+			case <-ctx.Done():
+			}
 		}
 	}
 	c.drops.close()
@@ -731,7 +806,9 @@ func (c *Client) Shutdown(ctx context.Context) error {
 // attempt, a WithDialer connection's method), the goroutine of the
 // application code that called them, a connection attempt or a WithDialer
 // connection's Write that did not return within its bound and 100 ms more,
-// and a WithDialer connection's Close that runs after Shutdown returned.
+// the reader of an ended session still inside a WithDialer connection's
+// Read 100 ms after the connection's Close started, and a WithDialer
+// connection's Close that runs after Shutdown returned.
 // It is cumulative; AbandonedRunning says how many still run.
 func (c *Client) Abandoned() uint64 { return c.wg.Abandoned() + c.lateAbandoned.Load() }
 
@@ -872,6 +949,9 @@ func (c *Client) detach(s *session, err error) (lost, announce bool) {
 	}
 	c.sess = nil
 	c.lastErr = err
+	if s.ext {
+		c.ended = s
+	}
 	announce = c.state != ethernetip.StateDisconnected && c.queueLocked(stateReport{ethernetip.StateDisconnected, err})
 	c.state = ethernetip.StateDisconnected
 	c.mu.Unlock()
@@ -928,6 +1008,9 @@ func (s *session) end(err error) (lost, announce bool) {
 	s.conns = map[uint32]*Conn{}
 	s.mu.Unlock()
 	s.closeConn()
+	if s.ext && !s.closing.Load() {
+		s.boundReader()
+	}
 	for _, ch := range pending {
 		ch <- reply{err: err}
 	}
@@ -939,6 +1022,25 @@ func (s *session) end(err error) (lost, announce bool) {
 		}
 	}
 	return
+}
+
+// boundReader bounds the reader of the ended session s over a WithDialer
+// connection: when it has not ended connGrace after the connection's Close
+// started (closeConn), it is abandoned and counted (Group.Abandon:
+// Abandoned, and AbandonedRunning until Read returns), and a new
+// connection attempt fails until it ended (Connect). Shutdown bounds the
+// reader itself.
+func (s *session) boundReader() {
+	time.AfterFunc(connGrace, func() {
+		select {
+		case <-s.done:
+			return
+		default:
+		}
+		if s.rw != nil && s.c.wg.Abandon(s.rw) {
+			close(s.readerAbandoned)
+		}
+	})
 }
 
 // endErr returns the error the session ended with, nil while it runs.
