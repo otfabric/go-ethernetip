@@ -36,6 +36,9 @@ type closedReport struct {
 // runs. It holds at most maxQueuedReports; a report that finds it full is
 // dropped and counted (Server.DroppedReports). At most one goroutine runs
 // the application's code, whatever the number of connections that end.
+// The security events of those connections do not wait here: push hands
+// them to a lane of their own (Server.connEvents), with its own capacity
+// and count (Server.DroppedEvents).
 // close stops it: it waits for an idle goroutine, which ends at once, never
 // for one inside application code; s.wg's Wait waits for that one within
 // its bound and counts it as abandoned past it, and it reports nothing
@@ -60,8 +63,15 @@ func newReportLane(s *Server) *reportLane {
 }
 
 // push queues r, or drops and counts it when the lane is full or closed.
-// It never blocks.
+// Its security event goes to a lane of its own (Server.connEvents), so that
+// a ServerMetrics or Metrics hook that blocks holds no security event, and
+// a full report lane drops none. It never blocks.
 func (l *reportLane) push(r closedReport) {
+	l.s.connEvents.push(r.event())
+	if r.end != 0 && l.s.opts.metrics == nil {
+		// Nothing else to report.
+		return
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.closed || len(l.queue) >= maxQueuedReports {
@@ -128,13 +138,22 @@ func (l *reportLane) run(exited chan struct{}, w *workers.Worker) {
 	}
 }
 
-// report makes the report r; inside the lane's App.
+// report makes the report r but its security event; inside the lane's
+// App.
 func (l *reportLane) report(r closedReport) {
 	if r.end != 0 {
 		l.s.reportEnd(r)
 	} else {
-		l.s.cm.reportClosed(r)
+		l.s.cm.reportClosed(r, false)
 	}
+}
+
+// event returns the security event of r.
+func (r closedReport) event() SecurityEvent {
+	if r.end != 0 {
+		return SecurityEvent{Kind: r.end, Peer: r.peer, Err: r.err}
+	}
+	return SecurityEvent{Kind: EventCIPConnectionClosed, Peer: r.peer, Connection: r.info, Err: r.err}
 }
 
 // signalIdle wakes the waiters of drain when nothing is left; l.mu is held.
@@ -186,10 +205,9 @@ func (l *reportLane) close() {
 }
 
 // DroppedReports returns the number of ended connections whose report (the
-// log entry, the security event EventCIPConnectionClosed and
-// ServerMetrics.OnConnectionClosed), or TCP connections whose end (the
-// security event that reports it and Metrics.OnDisconnect), was not
-// reported: because 64 reports waited for the ones before them, or because
+// log entry and ServerMetrics.OnConnectionClosed), or TCP connections
+// whose end (Metrics.OnDisconnect), was not reported; their security
+// events are counted apart (DroppedEvents): because 64 reports waited for the ones before them, or because
 // the server closed first (Shutdown drops those still waiting at its
 // bound, and those waiting when it is called from application code while
 // a report is in progress). The reports of CIP connections that end on a

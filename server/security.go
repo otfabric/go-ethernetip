@@ -690,14 +690,16 @@ type SecurityEvent struct {
 // decision's goroutine for the EventDecision of a UDP discovery request,
 // the goroutine of a connection refused at LimitTCPConnections, after that
 // connection closed (one report at a time, see SecurityEvent.Count), the
-// server's report lane for the EventCIPConnectionClosed of a connection
-// that timed out, that ended with its TCP connection or that Close or
-// Shutdown ended, and for the EventConnectionClosed,
+// server's lane of connection-end events for the EventCIPConnectionClosed
+// of a connection that timed out, that ended with its TCP connection or
+// that Close or Shutdown ended, and for the EventConnectionClosed,
 // EventConnectionRefused and EventHandshakeFailed of a TCP connection that
 // ended while the server serves (one call at a time, never on the timer,
 // the I/O connection or the TCP connection that ended, nor on the caller
 // of Close; at most 64 wait, and those beyond are dropped and counted,
-// Server.DroppedReports), and the caller's for Disconnect and
+// Server.DroppedEvents; the metrics hooks of those connections run on
+// another goroutine, so a hook that blocks delays none of these events),
+// and the caller's for Disconnect and
 // CloseConnection. Every one of these goroutines, apart from the caller's,
 // is the server's: Close and Shutdown wait for a call in progress within
 // their bound and count it as abandoned past it (Server.Abandoned), and f

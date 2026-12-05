@@ -16,8 +16,11 @@ const maxQueuedEvents = 64
 
 // eventLane reports security events to WithSecurityEvents on a goroutine
 // of its own, a worker of the server's s.wg that calls it inside
-// workers.Worker.App, so that the goroutine that detects them (the UDP
-// socket's) runs no application code. It holds at most maxQueuedEvents;
+// workers.Worker.App, so that the goroutine that detects them runs no
+// application code. The server has two: one for the events of the UDP
+// socket, one for those of connections that ended (reportLane.push), so
+// that neither the UDP socket nor a metrics hook that blocks the report
+// lane holds a connection's security event. It holds at most maxQueuedEvents;
 // an event that finds it full is dropped and counted
 // (Server.DroppedEvents). Shutdown drains it within its bound (drain),
 // then stops it (close): the events still queued then, and those pushed
@@ -162,14 +165,22 @@ func (l *eventLane) close() {
 	}
 }
 
-// DroppedEvents returns the number of security events of the UDP socket
-// (malformed datagrams, discovery limits, discovery decisions that did not
-// return normally) that were not reported: because WithSecurityEvents had
-// not yet taken the 64 before them, or because the server closed first.
-// Shutdown reports those that wait within its bound; it drops and counts
-// those still waiting then, and those made after it.
+// DroppedEvents returns the number of security events that were not
+// reported to WithSecurityEvents from one of its two queues: the events of
+// the UDP socket (malformed datagrams, discovery limits, discovery
+// decisions that did not return normally), and the events of connections
+// that ended (see WithSecurityEvents). An event is dropped because 64 of
+// its queue waited for the calls before them, or because the server closed
+// first: Shutdown reports those that wait within its bound, and drops and
+// counts those still waiting then and those made after it. Losses of
+// other reports are counted apart (DroppedReports).
 func (s *Server) DroppedEvents() uint64 {
-	s.udpEvents.mu.Lock()
-	defer s.udpEvents.mu.Unlock()
-	return s.udpEvents.dropped
+	return s.udpEvents.droppedCount() + s.connEvents.droppedCount()
+}
+
+// droppedCount returns the number of events l dropped.
+func (l *eventLane) droppedCount() uint64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.dropped
 }

@@ -94,6 +94,7 @@ type Server struct {
 	udpDecisions atomic.Int32
 	udpPlaces    udpDecisionPlaces
 	udpEvents    *eventLane
+	connEvents   *eventLane // security events of connection ends (reportLane)
 	// reports reports the connections that end by timeout, off the
 	// goroutines that detect it (reportLane).
 	reports    *reportLane
@@ -131,6 +132,7 @@ func New(opts ...Option) (*Server, error) {
 	s.log = logx.New(o.logger, "server").OnLane(s.logs)
 	s.sm, _ = o.metrics.(ethernetip.ServerMetrics)
 	s.udpEvents = &eventLane{s: s, wake: make(chan struct{}, 1)}
+	s.connEvents = &eventLane{s: s, wake: make(chan struct{}, 1)}
 	s.reports = newReportLane(s)
 	s.udpRefused = newUDPRefusals(s)
 	s.identity = newIdentityObject(s)
@@ -425,10 +427,10 @@ func (s *Server) Close() error {
 // error reports it.
 //
 // The reports of the connections Shutdown ends, and of those that timed
-// out before (security events, ServerMetrics, logging), are made on a
-// goroutine of the server's own, never on Shutdown's caller, within the
-// bound; those still waiting then are dropped and counted
-// (DroppedReports). Called from application code, Shutdown does not wait
+// out before (security events, then ServerMetrics and logging), are made
+// on goroutines of the server's own, never on Shutdown's caller, within
+// the bound; those still waiting then are dropped and counted
+// (DroppedEvents, DroppedReports). Called from application code, Shutdown does not wait
 // for a report in progress, which may be its caller. The log entries of
 // the server are written on a goroutine of the server's own as well:
 // Shutdown waits within the bound for those made before it closes that
@@ -490,8 +492,11 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	s.udpEvents.drain(ctx)
 	s.udpEvents.close()
 	s.udpRefused.lane.Close()
-	// The reports of connections that timed out before: what the lane holds
-	// is reported within the bound, the rest is dropped and counted.
+	// The security events of connections that ended before, then their
+	// other reports: what each lane holds is reported within the bound,
+	// the rest is dropped and counted.
+	s.connEvents.drain(ctx)
+	s.connEvents.close()
 	s.reports.drain(ctx)
 	s.reports.close()
 	// Then the log entries made so far, those of the reports included.

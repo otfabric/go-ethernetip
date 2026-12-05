@@ -271,8 +271,9 @@ code that ended a server goroutine. Each names its stage (a decision is not
 the answer sent) and carries keys (`Peer.Conn`, `Packet`, the connection
 triad) that join it to the decisions and requests of the same connection. f
 cannot change what the server does. It runs on a goroutine of the server
-(the connection's, or the server's report lane for the end of a
-connection, at most 64 waiting, those beyond dropped and counted) or on
+(the connection's, or the server's lane of connection-end events, at
+most 64 waiting, those beyond dropped and counted in `DroppedEvents`; a
+metrics hook that blocks does not hold it) or on
 the caller of `Disconnect` and `CloseConnection`; `Close` waits for a
 call in progress within its bound and counts it past it (`Abandoned`).
 Unset, the events cost nothing (allocation tests pin it). See

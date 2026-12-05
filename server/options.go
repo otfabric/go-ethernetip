@@ -142,9 +142,11 @@ func WithLogger(l ethernetip.Logger) Option {
 // events too. OnDisconnect of a TCP connection that ended while the server
 // serves, and ServerMetrics.OnConnectionClosed of a CIP connection that
 // timed out, ended with its TCP connection or that Close or Shutdown
-// ended, are called on the server's report lane, after the connection's
-// security event, as WithSecurityEvents describes; at most 64 such reports
-// wait, and those beyond are dropped and counted (Server.DroppedReports).
+// ended, are called on the server's report lane, one call at a time; at
+// most 64 such reports wait, and those beyond are dropped and counted
+// (Server.DroppedReports). The security events of those connections have a
+// lane of their own (see WithSecurityEvents): a hook that blocks holds
+// none of them.
 // The other hooks are called on the goroutine of the TCP connection they
 // concern. Close and Shutdown wait for a hook in progress within their
 // bound and count it as abandoned past it (Server.Abandoned).

@@ -71,9 +71,9 @@ func TestConnectionEndReportsBounded(t *testing.T) {
 					s.mu.Lock()
 					open := len(s.conns)
 					s.mu.Unlock()
-					s.reports.mu.Lock()
-					defer s.reports.mu.Unlock()
-					return open == 0 && in.Load()+int64(len(s.reports.queue))+int64(s.reports.dropped) >= int64(i+1)
+					s.connEvents.mu.Lock()
+					defer s.connEvents.mu.Unlock()
+					return open == 0 && in.Load()+int64(len(s.connEvents.queue))+int64(s.connEvents.dropped) >= int64(i+1)
 				})
 			}
 			if got := in.Load(); got > 1 {

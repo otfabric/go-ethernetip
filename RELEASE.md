@@ -11,6 +11,9 @@ A minor release on v0.16.0 that closes the remaining unbounded or
 unaccounted paths of the CONC-R01 and CONC-R02 remediation (engineering
 policy 1.10):
 
+- The security events of connections that ended are reported from a
+  queue of their own: a metrics hook that blocks delays none of them, and
+  their losses are counted apart (`DroppedEvents`).
 - `server.WithTLS` and `client.WithTLS` refuse a `tls.Config.Rand`, which
   crypto/tls reads after the handshake on the library's goroutines and on
   the caller of `Close`.
@@ -37,8 +40,9 @@ pinning v0.16.0. Both set `scanner.IOConfig.OnInput`
 bumps. Neither sets a `tls.Config.Rand` or a server `WithTLS`.
 ethernetipctl's `WithDialer` dialer wraps `net.Dialer` and returns its
 `*net.TCPConn`, which honours its context and `Close`, so the new refusals
-of the client do not apply to it. Neither reads `Abandoned` or
-`DroppedEvents`.
+of the client do not apply to it. Neither reads `Abandoned`,
+`DroppedEvents` or `DroppedReports`, nor sets `WithSecurityEvents`, so the
+separate queue of connection-end security events changes nothing for them.
 
 ## Changes
 
@@ -82,6 +86,20 @@ of the client do not apply to it. Neither reads `Abandoned` or
   and not counted. Who notices: a `WithSecurityEvents` consumer that sees
   events during `Shutdown`, or monitoring that expects `DroppedEvents` to
   stay unchanged at `Shutdown`.
+- **server**: the security events of connections that ended
+  (`EventCIPConnectionClosed`, and `EventConnectionClosed`,
+  `EventConnectionRefused` and `EventHandshakeFailed` of a TCP connection
+  that ended while the server serves) are reported from a queue of their
+  own, with its own capacity (64), and their losses are counted in
+  `DroppedEvents`. Before, they shared the report lane with
+  `ServerMetrics.OnConnectionClosed` and `Metrics.OnDisconnect`: a metrics
+  hook that blocked held them, a full lane dropped them, and
+  `DroppedReports` counted them. `DroppedReports` now counts only the
+  metrics and log reports, and a connection's security event may be
+  reported before or after its metrics hook. Who notices: monitoring that
+  reads `DroppedReports` or `DroppedEvents`, and a consumer that relied on
+  the order of a security event and the metrics hook of the same
+  connection.
 - **server**: an I/O connection timeout no longer raises `Abandoned` (of
   the server and of its I/O endpoint); before, each timeout counted one.
   Who notices: monitoring that reads `Abandoned`.
@@ -139,7 +157,8 @@ New regression and coverage tests, by package:
   `TestWithTLSRefusesRand`, `TestTLSConfigForClientWithRandFailsHandshake`,
   `TestShutdownAccountsForUDPEvents`, `TestEventsAfterCloseCounted`,
   `TestShutdownEventLaneFromConsumer`, `TestShutdownAccountsForPendingOnWrite`,
-  `TestIOTimeoutIsNotAbandoned`, `TestBlockingHandlerHoldsItsSession`.
+  `TestIOTimeoutIsNotAbandoned`, `TestBlockingHandlerHoldsItsSession`,
+  `TestSecurityEventsNotHeldByMetrics`.
 - **implicit**: `TestEndpointLogDropsCounted`;
   `TestCloseWaitsForOnDataWithinBound` now expects the waiting value.
 - **scanner**: `TestCloseRunsNoClientHookOnItsCaller`,

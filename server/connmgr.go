@@ -234,7 +234,7 @@ func (cm *connectionManager) removeAll(cs []conn, err error) {
 // on the calling goroutine.
 func (cm *connectionManager) remove(c conn, err error) {
 	if r, ok := cm.detach(c, err); ok {
-		cm.reportClosed(r)
+		cm.reportClosed(r, true)
 	}
 }
 
@@ -281,12 +281,15 @@ func (cm *connectionManager) detach(c conn, err error) (closedReport, bool) {
 	return closedReport{peer: c.opener(), remote: remote, info: info, err: err}, true
 }
 
-// reportClosed reports the connection that ended: log, security event,
+// reportClosed reports the connection that ended: log, security event
+// (when event is set; the report lane's go to Server.connEvents),
 // ServerMetrics.OnConnectionClosed.
-func (cm *connectionManager) reportClosed(r closedReport) {
+func (cm *connectionManager) reportClosed(r closedReport, event bool) {
 	info := r.info
 	cm.s.log.Info("connection closed", "ot", info.OTConnID, "to", info.TOConnID, "class", info.Class, "error", r.err)
-	cm.s.observe(SecurityEvent{Kind: EventCIPConnectionClosed, Peer: r.peer, Connection: info, Err: r.err})
+	if event {
+		cm.s.observe(r.event())
+	}
 	if m := cm.s.sm; m != nil {
 		cm.s.call("ServerMetrics.OnConnectionClosed", func() { m.OnConnectionClosed(r.remote, info, r.err) })
 	}

@@ -260,9 +260,9 @@ func (ss *session) reportEnd(kind SecurityEventKind, p Peer, err error) {
 }
 
 // reportEnd makes the report r of a TCP connection's end on the report
-// lane.
+// lane: Metrics.OnDisconnect. Its security event went to Server.connEvents
+// (reportLane.push).
 func (s *Server) reportEnd(r closedReport) {
-	s.observe(SecurityEvent{Kind: r.end, Peer: r.peer, Err: r.err})
 	if m := s.opts.metrics; m != nil {
 		s.call("Metrics.OnDisconnect", func() { m.OnDisconnect(r.remote, r.err) })
 	}

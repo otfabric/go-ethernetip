@@ -15,8 +15,8 @@ import (
 
 // TestShutdownBoundedByCloseReports (C8, C11): Shutdown returns within its
 // context while the consumer of the security events blocks on the report
-// of a connection Shutdown ended; that report runs on the server's report
-// lane, not on Shutdown's caller, it is counted as abandoned, and its
+// of a connection Shutdown ended; that report runs on the server's lane of
+// connection-end events, not on Shutdown's caller, it is counted as abandoned, and its
 // goroutine is the only one left until it returns.
 func TestShutdownBoundedByCloseReports(t *testing.T) {
 	entered, release := make(chan struct{}, 4), make(chan struct{})
@@ -53,8 +53,8 @@ func TestShutdownBoundedByCloseReports(t *testing.T) {
 	if n := s.Abandoned(); n != 1 {
 		t.Fatalf("Abandoned = %d while the report blocks, want 1", n)
 	}
-	if n := s.DroppedReports(); n != 1 {
-		t.Fatalf("%d reports dropped, want 1 (the second connection's, waiting when Shutdown returned)", n)
+	if n := s.DroppedEvents(); n != 1 {
+		t.Fatalf("%d security events dropped, want 1 (the second connection's, waiting when Shutdown returned)", n)
 	}
 	testenv.Abandoned(t, "server.TestShutdownBoundedByCloseReports.func1")
 	close(release)

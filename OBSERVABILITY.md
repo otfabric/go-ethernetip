@@ -124,6 +124,22 @@ kind per fact, each at the stage its kind documents:
 | `EventCIPConnectionOpened` / `EventCIPConnectionClosed` | a CIP connection is registered (the reply is written next) / stopped (`Err` as `OnConnectionClosed`) |
 | `EventCallbackExited` | application code ended a server goroutine with `runtime.Goexit` |
 
+Security events that the server reports off the goroutine that detected
+them wait in queues of their own, apart from the metrics and log reports:
+
+| Queue | Events | Capacity | Losses counted in |
+|---|---|---|---|
+| UDP socket | `EventMalformed`, `EventLimit`, `EventCallbackExited` of UDP discovery | 64 | `Server.DroppedEvents()` |
+| connection ends | `EventCIPConnectionClosed`; `EventConnectionClosed`, `EventConnectionRefused`, `EventHandshakeFailed` of a TCP connection that ended while the server serves | 64 | `Server.DroppedEvents()` |
+| reports (not security events) | `ServerMetrics.OnConnectionClosed`, `Metrics.OnDisconnect` and the log entry of those connections | 64 | `Server.DroppedReports()` |
+
+Each queue keeps its order and has a goroutine of its own: a metrics hook
+or a logger that blocks, or a full report queue, delays and drops no
+security event. A connection's security event and its metrics hook may
+therefore run at the same time, on two goroutines. `Shutdown` reports what
+each queue holds within its one bound and counts the rest in that queue's
+counter.
+
 The UDP discovery requests the server does not answer because of a limit
 (`LimitDiscoveryDecisions`, `LimitDiscoveryDecisionsPerSender`,
 `LimitPendingDiscovery`) are also counted (`Server.DiscoveryRefusals`) and
@@ -137,9 +153,9 @@ connection, `Remote`, `Session`, `TLS`) and, about a packet, `Packet`, its
 number on the connection: `Peer.Conn` and `Packet` join an event to the
 decision and the request handler (`Request.Peer`, `server.PeerOf`) of the
 same packet. They are keys, not metric labels. f runs on the goroutine
-that detected the event, or on the server's report lane for the end of a
-connection (see `WithSecurityEvents`), and must return at once; a panic is
-logged and changes nothing. Unset, the events and the decision points cost
+that detected the event, or on a queue of the server's own (see
+`WithSecurityEvents`), and must return at once; a panic is logged and
+changes nothing. Unset, the events and the decision points cost
 nothing: allocation tests pin the explicit request path and the I/O receive
 path.
 

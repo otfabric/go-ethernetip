@@ -56,6 +56,22 @@ log.Printf("OnWrite values not delivered: %d", asm.Discarded())
 The server's UDP security events still queued at `Shutdown` are reported
 within the bound too, and the rest are counted in `DroppedEvents()`.
 
+### Connection-end security events have a queue of their own
+
+The security events of connections that ended (`EventCIPConnectionClosed`,
+and `EventConnectionClosed`, `EventConnectionRefused`,
+`EventHandshakeFailed` of a TCP connection that ended while the server
+serves) no longer wait behind `ServerMetrics.OnConnectionClosed` and
+`Metrics.OnDisconnect`: a hook that blocks delays none of them. Their
+losses are counted in `DroppedEvents()`; `DroppedReports()` counts only
+the metrics and log reports. A monitor that read the loss of those events
+from `DroppedReports` reads both:
+
+```go
+log.Printf("security events dropped: %d, other reports dropped: %d",
+	srv.DroppedEvents(), srv.DroppedReports())
+```
+
 ### The scanner's Forward_Close runs off the caller of `Close`
 
 `Scanner.Close`, `Scanner.Shutdown` and `IO.Close` send each Forward_Close

@@ -79,8 +79,8 @@ func TestClass3TimeoutReportsBounded(t *testing.T) {
 	}
 	close(k.release)
 	waitFor(t, "every report", func() bool { return k.all.Load() == n })
-	if d := s.DroppedReports(); d != 0 {
-		t.Fatalf("%d reports dropped below the lane's capacity", d)
+	if d, e := s.DroppedReports(), s.DroppedEvents(); d != 0 || e != 0 {
+		t.Fatalf("%d reports and %d security events dropped below the lanes' capacity", d, e)
 	}
 	if m := k.most.Load(); m != 1 {
 		t.Fatalf("%d reports in the consumer at once, want 1", m)
@@ -112,21 +112,22 @@ func TestIOTimeoutReportsBounded(t *testing.T) {
 	waitFor(t, "every report", func() bool { return k.all.Load() == n })
 }
 
-// TestTimeoutReportsOverflow (C5, C8): past the lane's capacity, reports
-// are dropped and counted (DroppedReports), and the connections still end:
+// TestTimeoutReportsOverflow (C5, C8): past the capacity of the lane of
+// connection-end events, those events are dropped and counted
+// (DroppedEvents), and the connections still end:
 // the consumer's stall changes no protocol outcome.
 func TestTimeoutReportsOverflow(t *testing.T) {
 	k := newStalledReports()
 	s := startServer(t, WithMaxConnections(1), WithSecurityEvents(k.observe), WithCloseTimeout(50*time.Millisecond))
 	p := dialPeer(t, s)
 	p.register()
-	const n = 1 + maxQueuedReports + 5
+	const n = 1 + maxQueuedEvents + 5
 	timeoutAgain(t, s, n, func(int) {
 		fo := fwdOpen(3, cip.TriggerApplication, explicitPath)
 		fo.OTRPI, fo.TimeoutMultiplier = 1000, 0
 		p.mustOpen(fo)
 	})
-	waitFor(t, "the dropped reports", func() bool { return s.DroppedReports() == 5 })
+	waitFor(t, "the dropped events", func() bool { return s.DroppedEvents() == 5 })
 	close(k.release)
 	waitFor(t, "the queued reports", func() bool { return k.all.Load() == n-5 })
 	if err := s.Close(); err != nil {
@@ -223,7 +224,7 @@ func TestReportLaneOutlivesGoexit(t *testing.T) {
 	case <-time.After(testenv.LeakWait):
 		t.Fatal("the report waiting behind a Goexit was not made")
 	}
-	if n := s.DroppedReports(); n != 0 {
-		t.Fatalf("DroppedReports = %d", n)
+	if n, e := s.DroppedReports(), s.DroppedEvents(); n != 0 || e != 0 {
+		t.Fatalf("DroppedReports = %d, DroppedEvents = %d", n, e)
 	}
 }
