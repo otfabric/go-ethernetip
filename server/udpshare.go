@@ -113,7 +113,9 @@ var refusedMessages = [refusedReasons]string{
 // socket counts and signals a lane (internal/latest), which does not
 // block; the lane's goroutine, a worker of the server's s.wg, logs one
 // entry per reason with the count since its previous delivery and the
-// latest sender.
+// latest sender. Shutdown still writes the entries that wait, within its
+// bound; an entry that is not written then is not counted as a log entry,
+// but every refusal stays counted (DiscoveryRefusals).
 type udpRefusals struct {
 	s    *Server
 	lane *latest.Lane

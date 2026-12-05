@@ -61,7 +61,10 @@ func (c *ioConn) shutdown(error) {
 	c.closed = true
 	consumer := c.consumer
 	c.mu.Unlock()
-	if consumer != nil {
+	// A consumer that timed out stopped already; it ends once its
+	// OnTimeout (cm.removeLater, which may be this call) returned. Closing
+	// it from there would count that goroutine as abandoned.
+	if consumer != nil && !consumer.TimedOut() {
 		consumer.Close()
 	}
 	c.releaseOutput()

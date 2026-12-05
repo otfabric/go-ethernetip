@@ -4,6 +4,7 @@ package server
 
 import (
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"math"
 	"net"
@@ -162,15 +163,44 @@ func WithMetrics(m ethernetip.Metrics) Option {
 // certificate is in Peer.TLS ([Peer.Verified]). Listen opens no UDP socket
 // on the TLS port (its UDP side is EtherNet/IP over DTLS, not
 // implemented). A handshake that has not ended after 10 seconds fails.
+//
+// The application's TLS callbacks run during the handshake, which the
+// server accounts as application code (see Server.Shutdown). A random
+// source of the application's (tls.Config.Rand) would also run after it:
+// crypto/tls reads it for records it writes (with some cipher suites) and
+// for the close_notify of a connection's Close, on the server's goroutines
+// and on Shutdown's caller. WithTLS therefore refuses a configuration with
+// a Rand (ErrInvalidOption); crypto/tls then uses crypto/rand. When
+// GetConfigForClient is set, the server uses a copy of cfg whose
+// GetConfigForClient fails the handshake when the configuration the
+// application's returns has a Rand; the handshake is reported as
+// EventHandshakeFailed.
 func WithTLS(cfg *tls.Config) Option {
 	return func(o *options) error {
 		if cfg == nil {
 			return invalidOption("nil TLS configuration")
 		}
+		if cfg.Rand != nil {
+			return invalidOption("TLS configuration with a Rand")
+		}
+		if get := cfg.GetConfigForClient; get != nil {
+			cfg = cfg.Clone()
+			cfg.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+				c, err := get(hello)
+				if err == nil && c != nil && c.Rand != nil {
+					return nil, errTLSRand
+				}
+				return c, err
+			}
+		}
 		o.tls = cfg
 		return nil
 	}
 }
+
+// errTLSRand fails a handshake whose configuration, returned by the
+// application's GetConfigForClient, has a Rand (see WithTLS).
+var errTLSRand = errors.New("server: the TLS configuration of GetConfigForClient has a Rand")
 
 // WithMaxSessions limits the registered sessions; RegisterSession beyond
 // it is refused with insufficient memory. Default 64. It bounds the TCP

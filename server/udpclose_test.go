@@ -297,7 +297,7 @@ func TestUDPEventsExit(t *testing.T) {
 	if n := seen.Load(); n != 3 {
 		t.Fatalf("%d events reported, want 3", n)
 	}
-	if n := s.DroppedEvents(); n != 0 {
-		t.Fatalf("%d events dropped", n)
+	if n := s.DroppedEvents(); n != 1 {
+		t.Fatalf("%d events dropped, want 1 (the event pushed after Close)", n)
 	}
 }

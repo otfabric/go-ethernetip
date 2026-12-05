@@ -413,8 +413,9 @@ func (s *Server) Close() error {
 // an application's connection that is due then (see UseListeners). It
 // then returns an error that matches ethernetip.ErrClosed, and ctx's
 // error when the bound was reached, with the number abandoned. Shutdown
-// calls no application code on its caller; nothing is logged about the
-// abandoned goroutines.
+// calls no application code on its caller (the close_notify of a TLS
+// connection reads crypto/rand: WithTLS refuses a tls.Config.Rand);
+// nothing is logged about the abandoned goroutines.
 //
 // Shutdown called from application code that the library runs (a
 // handler, a callback, a hook, the logger, of this server or of another
@@ -483,8 +484,10 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	// OnWrite stop; s.wg waits for one in progress.
 	s.assemblies.closeLanes()
 	// No UDP datagram is read any more: the security events of the UDP
-	// socket and the logs of its refusals stop; s.wg waits for one in
+	// socket that wait are reported within the bound, the rest is dropped
+	// and counted; the logs of its refusals stop; s.wg waits for one in
 	// progress.
+	s.udpEvents.drain(ctx)
 	s.udpEvents.close()
 	s.udpRefused.lane.Close()
 	// The reports of connections that timed out before: what the lane holds

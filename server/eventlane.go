@@ -3,8 +3,10 @@
 package server
 
 import (
+	"context"
 	"sync"
 
+	"github.com/otfabric/go-ethernetip/internal/appframe"
 	"github.com/otfabric/go-ethernetip/internal/workers"
 )
 
@@ -17,7 +19,9 @@ const maxQueuedEvents = 64
 // workers.Worker.App, so that the goroutine that detects them (the UDP
 // socket's) runs no application code. It holds at most maxQueuedEvents;
 // an event that finds it full is dropped and counted
-// (Server.DroppedEvents). close stops it: it waits for an idle goroutine,
+// (Server.DroppedEvents). Shutdown drains it within its bound (drain),
+// then stops it (close): the events still queued then, and those pushed
+// after it, are dropped and counted. close waits for an idle goroutine,
 // which ends at once, never for one inside WithSecurityEvents; s.wg's Wait
 // waits for that one within its bound and counts it as abandoned past it,
 // and it reports nothing after it.
@@ -31,20 +35,20 @@ type eventLane struct {
 	closed  bool
 	exited  chan struct{} // closed when the goroutine ends; nil without one
 	dropped uint64
+	// idle is closed, and replaced, each time the lane has nothing left to
+	// report; drain waits for it.
+	idle chan struct{}
 }
 
-// push queues e, or drops and counts it when the lane is full. It never
-// blocks.
+// push queues e, or drops and counts it when the lane is full or closed.
+// It never blocks.
 func (l *eventLane) push(e SecurityEvent) {
 	if l.s.opts.events == nil {
 		return
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.closed {
-		return
-	}
-	if len(l.queue) >= maxQueuedEvents {
+	if l.closed || len(l.queue) >= maxQueuedEvents {
 		l.dropped++
 		return
 	}
@@ -83,11 +87,15 @@ func (l *eventLane) run(exited chan struct{}, w *workers.Worker) {
 		l.exited = nil
 		if !returned && len(l.queue) > 0 && !l.closed {
 			l.start()
+			return
 		}
+		l.signalIdle()
 	}()
 	for {
 		l.mu.Lock()
 		for len(l.queue) == 0 && !l.closed {
+			l.calling = false
+			l.signalIdle()
 			l.mu.Unlock()
 			<-l.wake
 			l.mu.Lock()
@@ -106,16 +114,45 @@ func (l *eventLane) run(exited chan struct{}, w *workers.Worker) {
 			returned = true
 			return
 		}
-		l.mu.Lock()
-		l.calling = false
-		l.mu.Unlock()
 	}
 }
 
-// close stops the lane; see eventLane.
+// signalIdle wakes the waiters of drain when nothing is left; l.mu is held.
+func (l *eventLane) signalIdle() {
+	if l.idle != nil && len(l.queue) == 0 && !l.calling {
+		close(l.idle)
+		l.idle = nil
+	}
+}
+
+// drain waits until the lane reported what it holds, or ctx ends. Called
+// from application code (appframe.Inside), such as a Shutdown from
+// WithSecurityEvents, it does not wait for an event in progress, which may
+// be its caller's own: it returns at once while one is.
+func (l *eventLane) drain(ctx context.Context) {
+	self := appframe.Inside()
+	l.mu.Lock()
+	if (len(l.queue) == 0 && !l.calling) || (self && l.calling) {
+		l.mu.Unlock()
+		return
+	}
+	if l.idle == nil {
+		l.idle = make(chan struct{})
+	}
+	idle := l.idle
+	l.mu.Unlock()
+	select {
+	case <-idle:
+	case <-ctx.Done():
+	}
+}
+
+// close stops the lane; see eventLane. The events still queued are
+// dropped and counted.
 func (l *eventLane) close() {
 	l.mu.Lock()
 	l.closed = true
+	l.dropped += uint64(len(l.queue))
 	l.queue = nil
 	exited, calling := l.exited, l.calling
 	l.mu.Unlock()
@@ -127,9 +164,10 @@ func (l *eventLane) close() {
 
 // DroppedEvents returns the number of security events of the UDP socket
 // (malformed datagrams, discovery limits, discovery decisions that did not
-// return normally) that were not reported, because WithSecurityEvents had
-// not yet taken the 64 before them. Those still waiting when Shutdown
-// stops the UDP socket's events are not reported and not counted.
+// return normally) that were not reported: because WithSecurityEvents had
+// not yet taken the 64 before them, or because the server closed first.
+// Shutdown reports those that wait within its bound; it drops and counts
+// those still waiting then, and those made after it.
 func (s *Server) DroppedEvents() uint64 {
 	s.udpEvents.mu.Lock()
 	defer s.udpEvents.mu.Unlock()
