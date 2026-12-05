@@ -94,6 +94,10 @@ func TestIOMetricsExit(t *testing.T) {
 	if m := p.recv(); m.EncapSeq != 2 {
 		t.Errorf("second datagram with sequence %d", m.EncapSeq)
 	}
+	// The hooks are called off the cyclic goroutines, in batches; the rest
+	// of a batch whose hook ends the goroutine is not reported. OnIOSent
+	// ends it first, so that the datagrams received come in a later batch.
+	waitFor(t, "OnIOSent", mt.sent.Load)
 	p.send(0x99, 1, []byte{1, 0, 7})
 	p.send(0x54, 1, []byte{1, 0, 7})
 	p.send(0x54, 2, []byte{2, 0, 9})
@@ -110,9 +114,7 @@ func TestIOMetricsExit(t *testing.T) {
 		}
 	}
 	// OnIODropped is called off the receiving goroutine.
-	// The hooks are called off the cyclic goroutines.
 	waitFor(t, "OnIODropped", mt.dropped.Load)
-	waitFor(t, "OnIOSent", mt.sent.Load)
 	waitFor(t, "OnIOReceived", mt.received.Load)
 	// A datagram is counted after it was sent: the peer can have it first.
 	waitFor(t, "two datagrams counted as sent", func() bool { return c.Stats().Sent == 2 })

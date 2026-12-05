@@ -33,6 +33,9 @@ API change.
   `TestCloseAbandonsDropReport`), `TestShutdownAbandonsPacketReport` and
   `TestNoReportAfterClose` (C11); `TestReaderHookCallsClose` (C4) bounds
   `Close` from `OnPacketReceived` at one second.
+- **implicit**: `TestIOMetricsExit` lets `OnIOSent` end its goroutine before
+  the datagrams it receives are reported, so that they do not share its
+  batch.
 
 ### Documentation
 
