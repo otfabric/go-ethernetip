@@ -148,14 +148,20 @@ func WithDialer(d Dialer) Option {
 // VerifyPeerCertificate, GetClientCertificate, Time, KeyLogWriter, the
 // ClientSessionCache's Get) run during the handshake, on the goroutine of
 // the connection attempt, which Connect and Shutdown bound (see
-// Client.Connect). After the handshake no application code runs on the
-// session's reader: a ClientSessionCache's Put is handed to a goroutine
-// of the client's, at most 16 waiting (those beyond are dropped and
-// counted, DropStats.TLSSessionsDropped), and Time is not called any more:
-// a session ticket's time is the time Time gave at the end of the
-// handshake plus the time elapsed since. Renegotiation is never accepted:
-// a cfg whose Renegotiation is not tls.RenegotiateNever is refused with
-// ErrInvalidOption.
+// Client.Connect). After the handshake none of these callbacks runs on the
+// session's reader or on Close's caller: a ClientSessionCache's Put is
+// handed to a goroutine of the client's, at most 16 waiting (those beyond
+// are dropped and counted, DropStats.TLSSessionsDropped), and Time is not
+// called any more: a session ticket's time is the time Time gave at the
+// end of the handshake plus the time elapsed since. A KeyLogWriter is
+// written only during the handshake.
+//
+// cfg.Rand must be nil: crypto/tls reads it for every record it writes
+// with some cipher suites, alerts and close_notify included, on the
+// session's reader and on Close's caller, where no bound applies. A cfg
+// with a Rand is refused with ErrInvalidOption; crypto/tls then uses
+// crypto/rand. Renegotiation is never accepted: a cfg whose Renegotiation
+// is not tls.RenegotiateNever is refused with ErrInvalidOption.
 func WithTLS(cfg *tls.Config) Option {
 	return func(o *options) error {
 		if cfg == nil {
@@ -163,6 +169,9 @@ func WithTLS(cfg *tls.Config) Option {
 		}
 		if cfg.Renegotiation != tls.RenegotiateNever {
 			return invalidOption("TLS renegotiation %d: only tls.RenegotiateNever", cfg.Renegotiation)
+		}
+		if cfg.Rand != nil {
+			return invalidOption("TLS configuration with a Rand: only crypto/rand (nil)")
 		}
 		o.tls = cfg
 		return nil

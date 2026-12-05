@@ -393,9 +393,10 @@ func TestReconnect(t *testing.T) {
 }
 
 // stallConn fails writes on demand and holds back the read error that would
-// wake the client's reader, so that the reader cannot tidy up after a lost
-// session: what a request sees then is what it would see if the reader were
-// merely not scheduled yet.
+// wake the client's reader, for less than the 100 ms after which the client
+// abandons a reader left inside Read, so that the reader cannot tidy up
+// after a lost session at once: what a request sees then is what it would
+// see if the reader were merely not scheduled yet.
 type stallConn struct {
 	net.Conn
 	failWrites atomic.Bool
@@ -412,7 +413,10 @@ func (s *stallConn) Write(b []byte) (int, error) {
 func (s *stallConn) Read(b []byte) (int, error) {
 	n, err := s.Conn.Read(b)
 	if err != nil {
-		<-s.release
+		select {
+		case <-s.release:
+		case <-time.After(connGrace / 2):
+		}
 	}
 	return n, err
 }
