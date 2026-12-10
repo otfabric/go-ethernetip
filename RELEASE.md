@@ -10,38 +10,61 @@
 A minor release on v0.17.0: an I/O endpoint serves a socket of the
 application's, so that several endpoints share one UDP port, in one
 process or across processes (a scanner and an adapter on one host, both on
-2222, as a device that is both uses one port).
+2222, as a device that is both uses one port). Such a socket is
+application code, run within the bounds of the endpoint's `Close` and
+`Shutdown` (CONC-R01, CONC-R02).
 
 ## Changes
 
+### Breaking
+
+- **implicit**: `NewEndpoint` takes an `implicit.Conn` (was a
+  `*net.UDPConn`). A `*net.UDPConn` is a `Conn`, so every call compiles and
+  behaves as before. Who notices: code that stores `NewEndpoint` as a
+  function value of the old type, or implements an interface with its old
+  signature; it does not compile until the type is changed. Downstream:
+  ethernetipctl and ethernetip-interop do not call `NewEndpoint` and are
+  not affected. No behaviour changes for an endpoint on a `*net.UDPConn`.
+
 ### Added
 
-- **implicit**: `Conn`, the socket an endpoint reads and writes;
-  `NewEndpoint` takes one (a `*net.UDPConn` is one, so every call compiles
-  as before). `MulticastConn` is a `Conn` that joins groups and chooses
-  the interface of multicast datagrams itself; an endpoint on another
-  `Conn` opens no multicast connection (`ErrUnsupported`).
+- **implicit**: `Conn`, the socket an endpoint reads and writes, and
+  `MulticastConn`, a `Conn` that joins groups and chooses the interface of
+  multicast datagrams itself; an endpoint on another `Conn` opens no
+  multicast connection (`ErrUnsupported`).
 - **implicit**: `Endpoint.Consumes(id)` reports whether a connection of
   the endpoint consumes a connection ID, for a `Conn` that routes the
   datagrams of a shared port.
 - **implicit**: `Endpoint.LocalAddr` reads the address of a `Conn` whose
   `LocalAddr` is not a `*net.UDPAddr` from its text.
 
-The endpoint calls a `Conn`'s methods as a socket's, on the goroutine that
-needs them, `Close` and `Shutdown` included: they return promptly and do
-not call the endpoint's `Close` or `Shutdown`. `Close` of an endpoint on a
-`MulticastConn` leaves the groups its connections still hold before it
-closes the `Conn`, whose socket may outlive the endpoint, and the
-receiving goroutine ends at `Close` whatever error the closed `Conn`
-reports.
-
-No change in behaviour for an endpoint on a `*net.UDPConn` (`Listen`).
+A `Conn` that is not a `*net.UDPConn` is application code:
+- its read runs inside the accounting of the receiving goroutine, and its
+  write inside that of the connection's cyclic goroutine;
+- `JoinGroup`, `LeaveGroup` and `Close` run in order on a goroutine of the
+  endpoint's own, never under the endpoint's lock (so they may call
+  `Consumes`) and never on the caller of `Close` or `Shutdown`, which stop
+  waiting for them at their bound and count them (`Abandoned`);
+- `Open` of a multicast consumer waits for `JoinGroup` until the close
+  timeout, then fails with `ErrTimeout`, and a join that succeeds later is
+  left;
+- `Close` of the endpoint leaves the groups its connections still hold
+  before it closes the `Conn`, and the receiving goroutine ends on any
+  error once the endpoint is closing;
+- `LocalAddr` and `SetMulticastInterface` are called once, by
+  `NewEndpoint`.
 
 ### Tests
 
 `TestEndpointOnSuppliedConn`, `TestSuppliedConnWithoutMulticast`,
 `TestMulticastConnJoinsOnce`, `TestLocalAddrOfAnyConn`,
-`TestCloseLeavesGroupsOfMulticastConn`, `TestCloseOfConnWithOtherError`.
+`TestCloseLeavesGroupsOfMulticastConn`, `TestCloseOfConnWithOtherError`,
+`TestMulticastConnRoutingNoDeadlock` (a `Conn` that holds a lock of its own
+across `Consumes` in its read, which `JoinGroup` takes too),
+`TestShutdownBoundedOnStuckConn` (a read that does not return at `Close`,
+a `Close` and a write that hang) and `TestJoinGroupBoundedByCloseTimeout`.
+Against the endpoint as first proposed, the last three deadlock or do not
+return: the findings of the independent review of this release (Q24).
 
 Thanks to MatthewReed303 for this release's contribution (#60).
 

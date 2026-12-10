@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"maps"
 	"net"
 	"net/netip"
 	"sync"
@@ -774,7 +773,7 @@ func TestMulticastJoinLeave(t *testing.T) {
 		n := 0
 		for m, k := range e.groups {
 			if m.group == group {
-				n += k
+				n += k.n
 			}
 		}
 		return n
@@ -853,7 +852,11 @@ func TestMulticastGroupPerInterface(t *testing.T) {
 	members := func() map[membership]int {
 		e.mu.Lock()
 		defer e.mu.Unlock()
-		return maps.Clone(e.groups)
+		out := make(map[membership]int, len(e.groups))
+		for m, g := range e.groups {
+			out[m] = g.n
+		}
+		return out
 	}
 	sys, onLo := e.membershipOf(group, nil), e.membershipOf(group, lo)
 	if sys == onLo {
