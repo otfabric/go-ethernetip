@@ -22,7 +22,7 @@ import (
 // and sends the datagrams of its connections. Several connections share
 // one endpoint. An Endpoint is safe for concurrent use.
 type Endpoint struct {
-	conn    *net.UDPConn
+	conn    Conn
 	log     *logx.Logger
 	metrics ethernetip.IOMetrics
 
@@ -201,9 +201,47 @@ func Listen(addr string, opts ...EndpointOption) (*Endpoint, error) {
 	return NewEndpoint(c, opts...), nil
 }
 
-// NewEndpoint returns an endpoint serving an open UDP socket. The endpoint
-// owns it and closes it on Close.
-func NewEndpoint(c *net.UDPConn, opts ...EndpointOption) *Endpoint {
+// Conn is the socket of an endpoint. A *net.UDPConn is one; an application
+// supplies another to share one UDP port between endpoints, of its process
+// or of others (each routes the datagrams it receives with Decode and
+// Endpoint.Consumes). The endpoint's receiving goroutine reads it, and the
+// cyclic goroutines of its connections write it concurrently; Close makes a
+// read in progress return (an error that matches net.ErrClosed, or any
+// error once the endpoint is closing; past the bound of Close the receiving
+// goroutine is counted as abandoned). A read
+// returns one whole datagram and its sender. The endpoint calls the
+// methods as a socket's, on the goroutine that needs them (that of Open,
+// Close or Shutdown included): they must return promptly and must not call
+// the endpoint's Close or Shutdown. LocalAddr returns the address
+// the endpoint's peers send to, a *net.UDPAddr: a server announces its port
+// in a Sockaddr Info item when it is not 2222.
+type Conn interface {
+	ReadFromUDPAddrPort(b []byte) (n int, addr netip.AddrPort, err error)
+	WriteToUDPAddrPort(b []byte, addr netip.AddrPort) (int, error)
+	LocalAddr() net.Addr
+	Close() error
+}
+
+// MulticastConn is a Conn that joins multicast groups and chooses the
+// interface of its multicast datagrams itself. An endpoint on a
+// *net.UDPConn sets those socket options; an endpoint on another Conn calls
+// these methods, and opens no multicast connection when its Conn is not a
+// MulticastConn (ErrUnsupported). The address ifaddr is an interface's IPv4
+// address, or 0.0.0.0 for the system's choice. The endpoint counts its
+// joins: it joins a group on an interface once and leaves it when its last
+// connection on it closes, and Close of the endpoint leaves the groups it
+// still holds before it closes the Conn.
+type MulticastConn interface {
+	Conn
+	JoinGroup(group, ifaddr netip.Addr) error
+	LeaveGroup(group, ifaddr netip.Addr) error
+	SetMulticastInterface(ifaddr netip.Addr) error
+}
+
+// NewEndpoint returns an endpoint serving an open UDP socket, a
+// *net.UDPConn or a Conn of the application's. The endpoint owns it and
+// closes it on Close.
+func NewEndpoint(c Conn, opts ...EndpointOption) *Endpoint {
 	e := &Endpoint{conn: c, conns: map[uint32][]*Connection{}, all: map[*Connection]struct{}{}, groups: map[membership]int{},
 		closeTimeout: DefaultCloseTimeout, abandonedConns: map[*Connection]struct{}{}}
 	for _, o := range opts {
@@ -223,7 +261,7 @@ func NewEndpoint(c *net.UDPConn, opts ...EndpointOption) *Endpoint {
 		ip = interfaceAddr(e.mcastIf)
 	}
 	if ip.Is4() && !ip.IsUnspecified() && !ip.IsMulticast() {
-		if err := multicastInterface(c, ip); err != nil {
+		if err := e.setMulticastInterface(ip); err != nil {
 			e.log.Warn("multicast interface not set", "addr", ip, "err", err)
 		} else {
 			e.local = ip
@@ -236,7 +274,27 @@ func NewEndpoint(c *net.UDPConn, opts ...EndpointOption) *Endpoint {
 
 // LocalAddr returns the address the endpoint is bound to.
 func (e *Endpoint) LocalAddr() netip.AddrPort {
-	return e.conn.LocalAddr().(*net.UDPAddr).AddrPort()
+	a := e.conn.LocalAddr()
+	if ua, ok := a.(*net.UDPAddr); ok {
+		return ua.AddrPort()
+	}
+	if a == nil {
+		return netip.AddrPort{}
+	}
+	ap, _ := netip.ParseAddrPort(a.String())
+	return ap
+}
+
+// Consumes reports whether a connection of the endpoint consumes the
+// datagrams that carry the connection ID id: those the endpoint hands to a
+// connection rather than dropping as DropUnknownConnection. A Conn that
+// shares its port with other endpoints routes each datagram it receives
+// with it, from the ID Decode gives. It is safe to call from the Conn's
+// ReadFromUDPAddrPort.
+func (e *Endpoint) Consumes(id uint32) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.conns[id]) > 0
 }
 
 // Close closes the endpoint and every connection on it: Shutdown with no
@@ -266,7 +324,9 @@ func (e *Endpoint) Close() error {
 // error that matches ethernetip.ErrClosed and the error of the bound that
 // ended, when one did, with their number; otherwise the error of closing
 // the socket. Shutdown runs no application code on its caller. Shutdown
-// and Close are idempotent.
+// and Close are idempotent. The methods of a Conn of the application's
+// (LeaveGroup, Close) are its socket's, not application callbacks: they
+// run on the caller, and must return promptly.
 func (e *Endpoint) Shutdown(ctx context.Context) error {
 	n, cause, err := e.shutdown(ctx)
 	if n > 0 {
@@ -302,10 +362,23 @@ func (e *Endpoint) shutdown(ctx context.Context) (n uint64, cause, err error) {
 	for c := range e.all {
 		conns = append(conns, c)
 	}
+	joined := e.groups
 	e.groups = map[membership]int{}
 	e.mu.Unlock()
 	for _, c := range conns {
 		n += c.close(ctx)
+	}
+	// Closing a socket of its own drops its memberships; a MulticastConn
+	// may share its socket with other endpoints, so the endpoint leaves
+	// the groups it still holds on it.
+	if mc, ok := e.conn.(MulticastConn); ok {
+		if _, isUDP := e.conn.(*net.UDPConn); !isUDP {
+			for m := range joined {
+				if lerr := mc.LeaveGroup(m.group, m.ifaddr); lerr != nil {
+					e.laneLog.Warn("multicast group not left", "group", m.group, "err", lerr)
+				}
+			}
+		}
 	}
 	err = e.conn.Close()
 	n += uint64(e.wg.Wait(ctx))
@@ -377,7 +450,9 @@ func (e *Endpoint) receive(c datagramReader, w *workers.Worker) {
 	for {
 		n, from, err := c.ReadFromUDPAddrPort(buf)
 		if err != nil {
-			if errors.Is(err, net.ErrClosed) {
+			if errors.Is(err, net.ErrClosed) || e.isClosed() {
+				// A Conn of the application's may report its end with
+				// another error.
 				return
 			}
 			var ne net.Error
@@ -396,6 +471,13 @@ func (e *Endpoint) receive(c datagramReader, w *workers.Worker) {
 		burst = 0
 		e.handle(from, buf[:n])
 	}
+}
+
+// isClosed reports whether Close or Shutdown was called.
+func (e *Endpoint) isClosed() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.closed
 }
 
 func (e *Endpoint) handle(from netip.AddrPort, b []byte) {
@@ -482,7 +564,7 @@ func (e *Endpoint) join(m membership) error {
 		e.groups[m]++
 		return nil
 	}
-	if err := setMembership(e.conn, m.group, m.ifaddr, true); err != nil {
+	if err := e.setMembership(m, true); err != nil {
 		return err
 	}
 	e.groups[m] = 1
@@ -501,9 +583,36 @@ func (e *Endpoint) leave(m membership) {
 		// the one joined.
 		delete(e.groups, m)
 		if !e.closed {
-			_ = setMembership(e.conn, m.group, m.ifaddr, false)
+			_ = e.setMembership(m, false)
 		}
 	}
+}
+
+// setMembership joins (or leaves) a membership on the endpoint's socket:
+// the socket option of a *net.UDPConn, the method of a MulticastConn.
+func (e *Endpoint) setMembership(m membership, join bool) error {
+	switch c := e.conn.(type) {
+	case *net.UDPConn:
+		return setMembership(c, m.group, m.ifaddr, join)
+	case MulticastConn:
+		if join {
+			return c.JoinGroup(m.group, m.ifaddr)
+		}
+		return c.LeaveGroup(m.group, m.ifaddr)
+	}
+	return fmt.Errorf("%w: multicast on an endpoint whose Conn is not a MulticastConn", ethernetip.ErrUnsupported)
+}
+
+// setMulticastInterface makes the endpoint's socket send multicast
+// datagrams from the interface of ifaddr.
+func (e *Endpoint) setMulticastInterface(ifaddr netip.Addr) error {
+	switch c := e.conn.(type) {
+	case *net.UDPConn:
+		return multicastInterface(c, ifaddr)
+	case MulticastConn:
+		return c.SetMulticastInterface(ifaddr)
+	}
+	return fmt.Errorf("%w: multicast on an endpoint whose Conn is not a MulticastConn", ethernetip.ErrUnsupported)
 }
 
 // interfaceAddr returns the first IPv4 address of ifi, or 0.0.0.0 to let

@@ -175,6 +175,19 @@ type Config struct {
 
 Config describes one I/O connection as seen from one end. "Produce" is the direction this end sends, "consume" the one it receives: for an originator O->T and T->O, for a target the reverse.
 
+### type Conn
+
+```go
+type Conn interface {
+	ReadFromUDPAddrPort(b []byte) (n int, addr netip.AddrPort, err error)
+	WriteToUDPAddrPort(b []byte, addr netip.AddrPort) (int, error)
+	LocalAddr() net.Addr
+	Close() error
+}
+```
+
+Conn is the socket of an endpoint. A \*net.UDPConn is one; an application supplies another to share one UDP port between endpoints, of its process or of others (each routes the datagrams it receives with Decode and Endpoint.Consumes). The endpoint's receiving goroutine reads it, and the cyclic goroutines of its connections write it concurrently; Close makes a read in progress return (an error that matches net.ErrClosed, or any error once the endpoint is closing; past the bound of Close the receiving goroutine is counted as abandoned). A read returns one whole datagram and its sender. The endpoint calls the methods as a socket's, on the goroutine that needs them (that of Open, Close or Shutdown included): they must return promptly and must not call the endpoint's Close or Shutdown. LocalAddr returns the address the endpoint's peers send to, a \*net.UDPAddr: a server announces its port in a Sockaddr Info item when it is not 2222.
+
 ### type Connection
 
 ```go
@@ -346,10 +359,10 @@ Listen opens an endpoint on a UDP address, "host:2222" or ":0" for any port.
 #### func NewEndpoint
 
 ```go
-func NewEndpoint(c *net.UDPConn, opts ...EndpointOption) *Endpoint
+func NewEndpoint(c Conn, opts ...EndpointOption) *Endpoint
 ```
 
-NewEndpoint returns an endpoint serving an open UDP socket. The endpoint owns it and closes it on Close.
+NewEndpoint returns an endpoint serving an open UDP socket, a \*net.UDPConn or a Conn of the application's. The endpoint owns it and closes it on Close.
 
 #### func (Endpoint) Abandoned
 
@@ -383,6 +396,14 @@ func (e *Endpoint) Connections() int
 
 Connections returns the number of open consuming connections on the endpoint.
 
+#### func (Endpoint) Consumes
+
+```go
+func (e *Endpoint) Consumes(id uint32) bool
+```
+
+Consumes reports whether a connection of the endpoint consumes the datagrams that carry the connection ID id: those the endpoint hands to a connection rather than dropping as DropUnknownConnection. A Conn that shares its port with other endpoints routes each datagram it receives with it, from the ID Decode gives. It is safe to call from the Conn's ReadFromUDPAddrPort.
+
 #### func (Endpoint) LocalAddr
 
 ```go
@@ -405,7 +426,7 @@ Open opens a connection on the endpoint: it registers ConsumedID, joins Group, a
 func (e *Endpoint) Shutdown(ctx context.Context) error
 ```
 
-Shutdown closes the endpoint and every connection on it. It waits for the goroutines of the endpoint and of its connections until ctx ends or WithCloseTimeout (5 s by default) passed, whichever comes first: a ctx without a deadline is bounded too. Of those goroutines, the application code runs on the connections' OnTimeout and OnData goroutines and on the goroutines that call IOMetrics and log off the cyclic ones; the receiving and production goroutines run none. Past the bound Shutdown still waits for the library's own work, but no longer for application code in progress: its goroutine is counted (Abandoned, AbandonedRunning) and nothing it returns is used; nothing is delivered or reported once Shutdown returned. Called from application code that the endpoint or another component of the library called (OnTimeout, OnData, a metrics hook, the logger), Shutdown does not wait for the one goroutine left inside application code, which may be its caller: it counts it as abandoned at once. When it abandoned goroutines, Shutdown returns an error that matches ethernetip.ErrClosed and the error of the bound that ended, when one did, with their number; otherwise the error of closing the socket. Shutdown runs no application code on its caller. Shutdown and Close are idempotent.
+Shutdown closes the endpoint and every connection on it. It waits for the goroutines of the endpoint and of its connections until ctx ends or WithCloseTimeout (5 s by default) passed, whichever comes first: a ctx without a deadline is bounded too. Of those goroutines, the application code runs on the connections' OnTimeout and OnData goroutines and on the goroutines that call IOMetrics and log off the cyclic ones; the receiving and production goroutines run none. Past the bound Shutdown still waits for the library's own work, but no longer for application code in progress: its goroutine is counted (Abandoned, AbandonedRunning) and nothing it returns is used; nothing is delivered or reported once Shutdown returned. Called from application code that the endpoint or another component of the library called (OnTimeout, OnData, a metrics hook, the logger), Shutdown does not wait for the one goroutine left inside application code, which may be its caller: it counts it as abandoned at once. When it abandoned goroutines, Shutdown returns an error that matches ethernetip.ErrClosed and the error of the bound that ended, when one did, with their number; otherwise the error of closing the socket. Shutdown runs no application code on its caller. Shutdown and Close are idempotent. The methods of a Conn of the application's (LeaveGroup, Close) are its socket's, not application callbacks: they run on the caller, and must return promptly.
 
 #### func (Endpoint) Stats
 
@@ -568,6 +589,19 @@ func (m Message) Encode() ([]byte, error)
 ```
 
 Encode returns the datagram: a common packet format of a sequenced address item and a connected data item.
+
+### type MulticastConn
+
+```go
+type MulticastConn interface {
+	Conn
+	JoinGroup(group, ifaddr netip.Addr) error
+	LeaveGroup(group, ifaddr netip.Addr) error
+	SetMulticastInterface(ifaddr netip.Addr) error
+}
+```
+
+MulticastConn is a Conn that joins multicast groups and chooses the interface of its multicast datagrams itself. An endpoint on a \*net.UDPConn sets those socket options; an endpoint on another Conn calls these methods, and opens no multicast connection when its Conn is not a MulticastConn (ErrUnsupported). The address ifaddr is an interface's IPv4 address, or 0.0.0.0 for the system's choice. The endpoint counts its joins: it joins a group on an interface once and leaves it when its last connection on it closes, and Close of the endpoint leaves the groups it still holds before it closes the Conn.
 
 ### type Payload
 

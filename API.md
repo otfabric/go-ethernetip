@@ -134,7 +134,10 @@ WithMaxTemplateReplies)` with `Read`, `Write`, `WriteBit`,
 
 `implicit`: `Message`, `Decode`, `Payload`, `AppendPayload`, `SplitPayload`,
 `Format`, `SeqNewer`; `Listen`/`NewEndpoint` → `*Endpoint` (`Open` →
-`*Connection`, `LocalAddr`, `Stats` → `EndpointStats`, `Close`); `Config`,
+`*Connection`, `LocalAddr`, `Consumes`, `Stats` → `EndpointStats`, `Close`);
+`Conn` (`ReadFromUDPAddrPort`, `WriteToUDPAddrPort`, `LocalAddr`, `Close`)
+and `MulticastConn` (`JoinGroup`, `LeaveGroup`, `SetMulticastInterface`),
+the socket `NewEndpoint` serves; `Config`,
 `Stats`; the drop reasons `DropMalformed`, `DropUnknownConnection`,
 `DropWrongSource`, `DropWrongSize`, `DropOldSequence`.
 

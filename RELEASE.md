@@ -1,5 +1,52 @@
 # go-ethernetip Releases
 
+## v0.18.0
+
+**Date:** 2026-12-11
+**Previous release:** v0.17.0
+
+## Summary
+
+A minor release on v0.17.0: an I/O endpoint serves a socket of the
+application's, so that several endpoints share one UDP port, in one
+process or across processes (a scanner and an adapter on one host, both on
+2222, as a device that is both uses one port).
+
+## Changes
+
+### Added
+
+- **implicit**: `Conn`, the socket an endpoint reads and writes;
+  `NewEndpoint` takes one (a `*net.UDPConn` is one, so every call compiles
+  as before). `MulticastConn` is a `Conn` that joins groups and chooses
+  the interface of multicast datagrams itself; an endpoint on another
+  `Conn` opens no multicast connection (`ErrUnsupported`).
+- **implicit**: `Endpoint.Consumes(id)` reports whether a connection of
+  the endpoint consumes a connection ID, for a `Conn` that routes the
+  datagrams of a shared port.
+- **implicit**: `Endpoint.LocalAddr` reads the address of a `Conn` whose
+  `LocalAddr` is not a `*net.UDPAddr` from its text.
+
+The endpoint calls a `Conn`'s methods as a socket's, on the goroutine that
+needs them, `Close` and `Shutdown` included: they return promptly and do
+not call the endpoint's `Close` or `Shutdown`. `Close` of an endpoint on a
+`MulticastConn` leaves the groups its connections still hold before it
+closes the `Conn`, whose socket may outlive the endpoint, and the
+receiving goroutine ends at `Close` whatever error the closed `Conn`
+reports.
+
+No change in behaviour for an endpoint on a `*net.UDPConn` (`Listen`).
+
+### Tests
+
+`TestEndpointOnSuppliedConn`, `TestSuppliedConnWithoutMulticast`,
+`TestMulticastConnJoinsOnce`, `TestLocalAddrOfAnyConn`,
+`TestCloseLeavesGroupsOfMulticastConn`, `TestCloseOfConnWithOtherError`.
+
+Thanks to MatthewReed303 for this release's contribution (#60).
+
+---
+
 ## v0.17.0
 
 **Date:** 2026-12-05
