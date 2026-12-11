@@ -767,11 +767,18 @@ func TestHostileNestingDepth(t *testing.T) {
 	if depth < 100 {
 		t.Fatalf("only %d levels", depth)
 	}
+	// The server's work is linear in the depth (about 40 ms of CPU for
+	// 2499 levels, mostly stack growth): the bound, the peer's read
+	// deadline of 5 s, only catches a pathological cost, not a slow
+	// runner. 3 s was exceeded on a macOS Intel runner under -race
+	// (2026-12-11); performance is not gated on shared runners (TESTING.md,
+	// Benchmarks).
 	start := time.Now()
 	r := p.do(req)
-	if d := time.Since(start); d > 3*time.Second {
+	if d := time.Since(start); d > 5*time.Second {
 		t.Fatalf("%d levels took %v", depth, d)
 	}
+	t.Logf("%d levels in %v", depth, time.Since(start))
 	_ = r
 	if r := p.get(cip.ClassIdentity, 1, 1); !r.OK() {
 		t.Fatalf("after %d levels: %s", depth, r.Status)

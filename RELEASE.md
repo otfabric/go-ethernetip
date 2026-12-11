@@ -50,6 +50,10 @@ Closes the gaps of the repository audit against otfabric/engineering policy
   open one. The nightly failures
   of 2026-11-15 to 11-29 are recorded (#66, #67).
 - The nightly `GOARCH=386` job runs every package, not only the codecs.
+- Two timing margins that a slow macOS Intel runner exceeded, with their
+  causes: `TestBlockedOnDataKeepsConnections` (a 100 ms timeout across a
+  round's waits) and `TestHostileNestingDepth` (a 3 s wall-clock bound on
+  linear work of about 40 ms).
 
 ### Errors
 
