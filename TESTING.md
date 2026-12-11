@@ -45,10 +45,10 @@ other over loopback TCP and UDP; no mocks stand in for the network.
 A test that fails on `main`, in a merge commit's run or in a scheduled
 run, is a finding (TEST-R01), not noise:
 
-- It is recorded in an issue. Scheduled runs (`fuzz.yml`, `interop.yml`)
-  do that themselves: a failed or timed-out job opens an issue titled
-  "Scheduled <workflow> failed on main" with the label `bug`, or comments
-  on the one still open.
+- It is recorded in an issue. For the scheduled runs (`fuzz.yml`,
+  `interop.yml`) `scheduled-failure.yml` does that: a run that does not
+  succeed opens an issue titled "Scheduled <workflow> failed on main" with
+  the label `bug`, or comments on the one still open.
 - A rerun may unblock work, but "it passed on rerun" is not a cause. The
   issue stays open until the failure has been reproduced (repeated under
   CPU contention if it is rare: `make stress`, `-count=N`, `-cpu=1,2,8`)
@@ -252,7 +252,7 @@ measurement.
 | Pull request | `pr.yml` | `docs.yml` (docsync, otfabric-policy) always; `ci.yml`, `interop.yml` unless every changed file is documentation; then `OT Fabric Required Checks` |
 | Push to a branch | none | nothing; dispatch `ci.yml`, `interop.yml` to test a branch without a pull request |
 | Push to `main` | `docs.yml` | the light checks; the merged commit was tested as the pull request's merge commit |
-| Schedule | `fuzz.yml`, `interop.yml` | the scheduled runs, on `main` |
+| Schedule | `fuzz.yml`, `interop.yml` | the scheduled runs, on `main`; `scheduled-failure.yml` opens an issue for one that does not succeed |
 | Release | `release.yml` | the release workflow tests the release commit again |
 
 Documentation means an added or modified `*.md` file outside `.github/`, `testdata/` and `vendor/`, other than `AGENTS.md` and `CLAUDE.md`. A deleted or renamed document, or any other file, runs everything. `OT Fabric Required Checks` fails unless every job that applies succeeded; its summary lists them.

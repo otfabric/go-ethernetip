@@ -45,8 +45,9 @@ Closes the gaps of the repository audit against otfabric/engineering policy
   digest of every reference implementation, and INTEROPERABILITY.md shows
   them.
 - Failures on main (TEST-R01): TESTING.md says how a failure on `main` is
-  handled. A failed or timed-out scheduled run (`fuzz.yml`, `interop.yml`)
-  now opens an issue, or comments on the open one. The nightly failures
+  handled. A scheduled run of `fuzz.yml` or `interop.yml` that does not
+  succeed now opens an issue (`scheduled-failure.yml`), or comments on the
+  open one. The nightly failures
   of 2026-11-15 to 11-29 are recorded (#66, #67).
 - The nightly `GOARCH=386` job runs every package, not only the codecs.
 
