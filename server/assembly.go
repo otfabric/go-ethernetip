@@ -107,8 +107,9 @@ func (a *Assembly) Run() bool {
 	return a.run
 }
 
-// SetData replaces the data; it must be exactly Size octets. Connections
-// producing the assembly send it from their next interval on.
+// SetData replaces the data; it must be exactly Size octets. data is
+// copied: the caller may reuse it. Connections producing the assembly send
+// it from their next interval on.
 func (a *Assembly) SetData(data []byte) error {
 	if len(data) != a.size {
 		return fmt.Errorf("%w: %d octets for assembly %d of %d", ethernetip.ErrInvalidOption, len(data), a.instance, a.size)

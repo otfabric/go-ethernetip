@@ -1136,7 +1136,8 @@ func (io *IO) finish(err error) bool {
 }
 
 // SetOutput sets the output (O->T) data, sent from the next interval on.
-// It must be exactly OutputSize octets.
+// It must be exactly OutputSize octets. data is copied: the caller may
+// reuse it.
 func (io *IO) SetOutput(data []byte) error {
 	if len(data) != io.cfg.OutputSize {
 		return fmt.Errorf("%w: %d octets of output, the connection has %d", ethernetip.ErrInvalidOption, len(data), io.cfg.OutputSize)

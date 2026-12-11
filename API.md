@@ -44,7 +44,18 @@ timeout rules.
   handler's request is answered with general status 0x10.
 - **Ownership**: byte slices returned by decoders alias their input unless
   documented otherwise; values returned by clients (`Response.Data`,
-  attribute values) are owned by the caller.
+  attribute values) are owned by the caller. Per surface:
+
+  | Surface | Data | Owned by | Test |
+  |---|---|---|---|
+  | `cip.DecodeRequest`, `cip.DecodeResponse`, `cip.Reader.Bytes`, `encap.Decode`, `encap.DecodeCPF`, `implicit.Decode`, `implicit.SplitPayload` | the decoded data | borrowed: aliases the input | the packages' decoder tests |
+  | `encap.ReadPacket` | the packet's data | borrowed: aliases the returned buffer, which the caller may pass back | `encap` tests |
+  | `client.Client.Do`, `client.Client.GetAttributeSingle` and the other requests; `client.Conn` (Class 3); `logix.Client.Read` | the reply's data | the caller: a copy, not changed by later requests | `TestResponseDataOwned` (client) |
+  | `scanner.IO.Input`, `server.Assembly.Data` | the last data | the caller: a copy | `TestInputOwned`, `TestAssemblyDataCopied` (server) |
+  | `scanner.IO.SetOutput`, `server.Assembly.SetData`, `implicit.Connection.SetProduced` | the data given | copied: the caller may reuse its slice | `TestAssemblyDataCopied`, `TestSetProducedCopies`, `TestSetOutputCopies` |
+  | `implicit.Config.OnData`, `scanner.IOConfig.OnInput`, `server.Assembly.OnWrite` | the data | borrowed for the call: copy what you keep | `TestOnDataBorrowed`, `TestOnInputBorrowed` |
+  | `server.Object.ServeCIP` (`Request.Data`), `server.Attribute.Set` | the request data | borrowed until the handler returns: it aliases the session's read buffer | `TestSetDataLifetime` |
+  | `server.SecurityEvent`, `server.Operation` (`ForwardOpen`, configuration data), `client.RefusedError.Path` | the event or decision data | the callee: a copy | the server's and client's security tests |
 - **Closing**: everything with a `Close` must be closed; `Close` is
   idempotent.
 
