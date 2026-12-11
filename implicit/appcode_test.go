@@ -27,7 +27,11 @@ import (
 func TestBlockedOnDataKeepsConnections(t *testing.T) {
 	e := listen(t)
 	p := newPeer(t, e.LocalAddr())
-	const timeout = 100 * time.Millisecond
+	// The timeout must leave room for a shared runner's stalls: a round
+	// waits for b's delivery and sleeps timeout/4 between a's datagrams,
+	// and 100 ms timed a out legitimately on a macOS Intel runner
+	// (2026-12-11), while OnData's block delayed nothing.
+	const timeout = 500 * time.Millisecond
 	entered, release := make(chan struct{}), make(chan struct{})
 	type delivery struct {
 		b      byte

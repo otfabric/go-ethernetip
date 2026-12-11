@@ -475,7 +475,11 @@ func TestConnectBoundedWhileDialerIgnoresContext(t *testing.T) {
 		cfg, pool := selfSigned(t)
 		_, addr := startServer(t, server.WithTLS(cfg))
 		g := newHoldGate(t)
-		c, err := New(addr, WithTimeout(200*time.Millisecond), WithCloseTimeout(100*time.Millisecond),
+		// The bound must leave the handshake time to reach VerifyConnection:
+		// 200 ms did not under GOARCH=386 on an emulated runner, where the
+		// key exchange alone took longer (a timeout in the handshake is
+		// TestConnectTimeoutClassified's case).
+		c, err := New(addr, WithTimeout(time.Second), WithCloseTimeout(100*time.Millisecond),
 			WithTLS(&tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12, VerifyConnection: func(tls.ConnectionState) error {
 				g.block()
 				return nil
@@ -486,7 +490,7 @@ func TestConnectBoundedWhileDialerIgnoresContext(t *testing.T) {
 		t.Cleanup(func() { _ = c.Close() })
 		if !returnsBy(t, func() { err = c.Connect(context.Background()) }) {
 			g.open()
-			t.Fatalf("Connect has not returned after %v while VerifyConnection ignores its context (WithTimeout 200ms)", returnBound)
+			t.Fatalf("Connect has not returned after %v while VerifyConnection ignores its context (WithTimeout 1s)", returnBound)
 		}
 		if !errors.Is(err, ethernetip.ErrConnectFailed) || !errors.Is(err, ethernetip.ErrTimeout) {
 			t.Errorf("Connect = %v, want ErrConnectFailed and ErrTimeout", err)
