@@ -1,5 +1,41 @@
 # go-ethernetip Releases
 
+## v0.18.1
+
+**Date:** 2026-12-11
+**Previous release:** v0.18.0
+
+## Summary
+
+A patch release on v0.18.0 that closes the notes of the independent
+review of v0.16.0..v0.18.0 (Q24).
+
+## Changes
+
+### Fixed
+
+- **client**: the timer that abandons the reader of a session lost over a
+  `WithDialer` connection, 100 ms after the connection's Close started,
+  no longer fires after `Shutdown`: `Shutdown` stops it (and bounds that
+  reader itself), and the reader's end stops it when the reader ends
+  first. Before, it could run once after `Shutdown` returned, with no
+  effect.
+- **implicit**: the joins of a `MulticastConn` that have not returned are
+  counted as they start and end, not by a scan of the memberships at each
+  new join; the bound (16) is unchanged.
+
+### Tests
+
+`TestShutdownStopsReaderGrace`, `TestReaderEndStopsGrace`,
+`TestGraceExpiredAfterShutdown`, `TestGraceNotStartedOrSpent`, and
+`TestSecurityEventsNotHeldByBlockedShutdownConsumer` (OBS-R03: while an
+`IOMetrics.OnIODropped` that blocks holds the I/O endpoint's Shutdown
+until the bound, the security events that wait are reported on their own
+lanes and none is dropped; the review's second note, which this shows
+needs no change).
+
+---
+
 ## v0.18.0
 
 **Date:** 2026-12-11

@@ -127,6 +127,9 @@ type Client struct {
 	// within its context, and fails while it is abandoned inside the
 	// connection's Read (Connect).
 
+	// graces are the timers of boundReader that have not fired, by
+	// session: the session's end (endSession) and Shutdown stop them.
+
 	// queued holds the state changes to report to the state handler, in
 	// the order they happened; announcing is set while a goroutine reports
 	// them (report). Another goroutine's state change is queued, never

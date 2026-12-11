@@ -80,6 +80,9 @@ type Client struct {
 	// within its context, and fails while it is abandoned inside the
 	// connection's Read (Connect).
 	ended *session
+	// graces are the timers of boundReader that have not fired, by
+	// session: the session's end (endSession) and Shutdown stop them.
+	graces map[*session]*time.Timer
 	// queued holds the state changes to report to the state handler, in
 	// the order they happened; announcing is set while a goroutine reports
 	// them (report). Another goroutine's state change is queued, never
@@ -740,6 +743,11 @@ func (c *Client) Shutdown(ctx context.Context) error {
 		return nil
 	}
 	c.closed = true
+	for gs, t := range c.graces {
+		// Wait below bounds the readers of ended sessions.
+		t.Stop()
+		delete(c.graces, gs)
+	}
 	s := c.sess
 	c.sess = nil
 	if c.attempt != nil {
@@ -915,6 +923,8 @@ func readEndErr(err error) error {
 func (c *Client) endSession(s *session, err error) {
 	lost, announce := s.end(err)
 	close(s.done)
+	// The reader ended: nothing is left to bound.
+	c.stopGrace(s)
 	m := c.opts.metrics
 	if !lost && !announce && m == nil {
 		return
@@ -1053,16 +1063,47 @@ func (s *session) end(err error) (lost, announce bool) {
 // connection attempt fails until it ended (Connect). Shutdown bounds the
 // reader itself.
 func (s *session) boundReader() {
-	time.AfterFunc(connGrace, func() {
-		select {
-		case <-s.done:
-			return
-		default:
-		}
-		if s.rw != nil && s.c.wg.Abandon(s.rw) {
-			close(s.readerAbandoned)
-		}
-	})
+	c := s.c
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		// Shutdown bounds the reader itself.
+		return
+	}
+	if c.graces == nil {
+		c.graces = map[*session]*time.Timer{}
+	}
+	c.graces[s] = time.AfterFunc(connGrace, func() { c.graceExpired(s) })
+}
+
+// graceExpired abandons the reader of s when it has not ended connGrace
+// after the connection's Close started. Under c.mu: a timer that fired as
+// Shutdown stopped it does nothing once the client is closed.
+func (c *Client) graceExpired(s *session) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.graces, s)
+	if c.closed {
+		return
+	}
+	select {
+	case <-s.done:
+		return
+	default:
+	}
+	if s.rw != nil && c.wg.Abandon(s.rw) {
+		close(s.readerAbandoned)
+	}
+}
+
+// stopGrace stops the timer of boundReader for s, if it has not fired.
+func (c *Client) stopGrace(s *session) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if t := c.graces[s]; t != nil {
+		t.Stop()
+		delete(c.graces, s)
+	}
 }
 
 // endErr returns the error the session ended with, nil while it runs.

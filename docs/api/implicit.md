@@ -319,6 +319,8 @@ type Endpoint struct {
 	// held are the memberships a Conn of the application's holds: joined,
 	// and not left yet. Shutdown's last lane operation leaves them.
 
+	// pending is the number of joins of the lane that have not returned.
+
 	// addr is the address of the socket, read once in NewEndpoint.
 
 	// lane runs JoinGroup, LeaveGroup and Close of a Conn of the
