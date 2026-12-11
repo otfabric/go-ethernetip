@@ -24,7 +24,11 @@ function.
 
 A cancelled context returns `context.Canceled` (not `ErrTimeout`); a
 deadline returns an error matching both `ErrTimeout` and
-`context.DeadlineExceeded`.
+`context.DeadlineExceeded`. One exception: a client's connection attempt
+whose transport (the dialer, the TLS handshake, RegisterSession) does not
+return within 100 ms of the end of its context is abandoned, and its error
+matches `ErrTimeout` and wraps the context's error, `context.Canceled`
+included.
 
 ## Sentinels of the subpackages
 
