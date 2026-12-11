@@ -224,7 +224,7 @@ func (s *Server) Listen(addr string) error {
 	host, _, _ := net.SplitHostPort(addr)
 	l, err := net.Listen("tcp4", addr)
 	if err != nil {
-		return err
+		return fmt.Errorf("server: %w", err) // listen tcp4 <addr>: ...
 	}
 	if s.opts.tls != nil {
 		cfg := s.opts.tls.Clone()
@@ -258,7 +258,7 @@ func (s *Server) Listen(addr string) error {
 		if udp != nil {
 			_ = udp.Close()
 		}
-		return fmt.Errorf("I/O endpoint: %w", err)
+		return fmt.Errorf("server: I/O endpoint: %w", err)
 	}
 	return s.serveOn(l, udp, ep, true)
 }

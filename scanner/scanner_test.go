@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -821,5 +822,18 @@ func TestIOConfigPathNamesConfigInstance(t *testing.T) {
 				t.Fatalf("path % x, want % x", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestNewEndpointErrorNamed (ERR-R01): when the scanner cannot open its own
+// I/O endpoint, the error names the package and the operation.
+func TestNewEndpointErrorNamed(t *testing.T) {
+	c, err := client.New("127.0.0.1:1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	if _, err := New(c, WithLocalAddr("192.0.2.1:0")); err == nil || !strings.HasPrefix(err.Error(), "scanner: I/O endpoint: implicit: listen udp4 ") {
+		t.Errorf("New with an unusable local address = %v", err)
 	}
 }

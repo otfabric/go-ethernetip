@@ -215,7 +215,7 @@ func Listen(addr string, opts ...EndpointOption) (*Endpoint, error) {
 	}
 	c, err := net.ListenUDP("udp4", ua)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("implicit: %w", err) // listen udp4 <addr>: ...
 	}
 	return NewEndpoint(c, opts...), nil
 }

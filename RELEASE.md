@@ -45,6 +45,18 @@ Closes the gaps of the repository audit against otfabric/engineering policy
   digest of every reference implementation, and INTEROPERABILITY.md shows
   them.
 
+### Errors
+
+- ERRORS.md says for every sentinel whether retrying can help (ERR-R01),
+  and lists the errors that were missing: `encap.ErrTruncated`,
+  `encap.ErrMalformed`, `encap.ErrTooLarge`, `implicit.ErrMalformed`,
+  `*client.RefusedError` and `*eds.SyntaxError`.
+- A listener that cannot be opened now fails with an error that names the
+  package: `server.Listen` ("server: listen tcp4 …"), the I/O endpoint of
+  `server.New` and `scanner.New` ("server: I/O endpoint: implicit: listen
+  udp4 …", "scanner: I/O endpoint: …") and `implicit.Listen`. The
+  `*net.OpError` is still wrapped, so `errors.As` finds it.
+
 ---
 
 ## v0.18.2
