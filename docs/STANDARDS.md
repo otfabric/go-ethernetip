@@ -20,7 +20,11 @@ The implementation is built from:
   2222, 2221), vendor documentation of CIP Security ports, ODVA's public
   *Specification Mandatory Change List* (PUB00317) for what Volume 8
   changed;
-- the codes recorded per entry in [CATALOG.md](../CATALOG.md).
+- the codes recorded per entry in [CATALOG.md](../CATALOG.md): every entry
+  names its source (OpENer, pycomm3, eds_pie, 1756-PM020, or the value
+  tables of Wireshark's CIP dissector, `packet-cip.c`, cited for the general
+  and Connection Manager extended status names, no code used), and
+  `make generate` refuses an entry without one.
 
 Where public information is missing, the library follows what the
 references accept and says so (the notes of

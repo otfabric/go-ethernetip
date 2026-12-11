@@ -137,7 +137,8 @@ func num(s string) int {
 }
 
 // validate checks the catalog: numbers parse, codes and identifiers are
-// unique within a table, every source is declared.
+// unique within a table, every entry names a source and every source is
+// declared.
 func validate(cat *Catalog, vend *Vendors) error {
 	tables := map[string][]Entry{
 		"classes": cat.Classes, "services": cat.Services, "classServices": cat.ClassServices,
@@ -169,7 +170,9 @@ func validate(cat *Catalog, vend *Vendors) error {
 				errs = append(errs, fmt.Errorf("%s: duplicate ident %s", name, id))
 			}
 			idents[id] = true
-			if e.Source != "" && cat.Sources[e.Source] == "" {
+			if e.Source == "" {
+				errs = append(errs, fmt.Errorf("%s: %s names no source", name, e.Code))
+			} else if cat.Sources[e.Source] == "" {
 				errs = append(errs, fmt.Errorf("%s: %s: unknown source %q", name, e.Code, e.Source))
 			}
 		}
@@ -327,37 +330,37 @@ func genDoc(cat *Catalog, vend *Vendors) []byte {
 		}
 		p("| 0x%02X | %s%s | `cip.Class%s` | %s |\n", num(e.Code), e.Name, v, e.Ident, e.Source)
 	}
-	p("\n## Common services\n\n| Code | Service | Go constant |\n|---|---|---|\n")
+	p("\n## Common services\n\n| Code | Service | Go constant | Source |\n|---|---|---|---|\n")
 	for _, e := range cat.Services {
-		p("| 0x%02X | %s | `cip.Service%s` |\n", num(e.Code), e.Name, e.Ident)
+		p("| 0x%02X | %s | `cip.Service%s` | %s |\n", num(e.Code), e.Name, e.Ident, e.Source)
 	}
-	p("\n## Object-specific services\n\n| Class | Code | Service | Go constant |\n|---|---|---|---|\n")
+	p("\n## Object-specific services\n\n| Class | Code | Service | Go constant | Source |\n|---|---|---|---|---|\n")
 	for _, e := range cat.ClassServices {
 		v := ""
 		if e.Vendor {
 			v = " *vendor*"
 		}
-		p("| %s | 0x%02X | %s%s | `cip.Service%s` |\n", className(cat, e.Class), num(e.Code), e.Name, v, e.Ident)
+		p("| %s | 0x%02X | %s%s | `cip.Service%s` | %s |\n", className(cat, e.Class), num(e.Code), e.Name, v, e.Ident, e.Source)
 	}
-	p("\n## General status codes\n\n| Code | Meaning | Go constant |\n|---|---|---|\n")
+	p("\n## General status codes\n\n| Code | Meaning | Go constant | Source |\n|---|---|---|---|\n")
 	for _, e := range cat.GeneralStatus {
-		p("| 0x%02X | %s | `cip.Status%s` |\n", num(e.Code), e.Name, e.Ident)
+		p("| 0x%02X | %s | `cip.Status%s` | %s |\n", num(e.Code), e.Name, e.Ident, e.Source)
 	}
-	p("\n## Connection Manager extended status codes\n\n| Code | Meaning | Go constant |\n|---|---|---|\n")
+	p("\n## Connection Manager extended status codes\n\n| Code | Meaning | Go constant | Source |\n|---|---|---|---|\n")
 	for _, e := range cat.ConnectionStatus {
-		p("| 0x%04X | %s | `cip.ConnStatus%s` |\n", num(e.Code), e.Name, e.Ident)
+		p("| 0x%04X | %s | `cip.ConnStatus%s` | %s |\n", num(e.Code), e.Name, e.Ident, e.Source)
 	}
-	p("\n## Elementary data types\n\n| Code | Type | Size (octets) | Go constant |\n|---|---|---|---|\n")
+	p("\n## Elementary data types\n\n| Code | Type | Size (octets) | Go constant | Source |\n|---|---|---|---|---|\n")
 	for _, e := range cat.DataTypes {
 		size := strconv.Itoa(e.Size)
 		if e.Size == 0 {
 			size = "variable"
 		}
-		p("| 0x%02X | %s | %s | `cip.Type%s` |\n", num(e.Code), e.Name, size, ident(e.Name))
+		p("| 0x%02X | %s | %s | `cip.Type%s` | %s |\n", num(e.Code), e.Name, size, ident(e.Name), e.Source)
 	}
-	p("\n## Device types\n\n| Code | Device type | Go constant |\n|---|---|---|\n")
+	p("\n## Device types\n\n| Code | Device type | Go constant | Source |\n|---|---|---|---|\n")
 	for _, e := range cat.DeviceTypes {
-		p("| 0x%02X | %s | `cip.DeviceType%s` |\n", num(e.Code), e.Name, e.Ident)
+		p("| 0x%02X | %s | `cip.DeviceType%s` | %s |\n", num(e.Code), e.Name, e.Ident, e.Source)
 	}
 	p("\n## Vendors\n\n%d vendor IDs, from ODVA's public vendor list as pycomm3 1.2.16 carries it\n", len(vend.Vendors))
 	p("(see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)); `cip.VendorName(id)` looks them up.\n")

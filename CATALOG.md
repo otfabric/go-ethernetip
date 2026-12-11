@@ -18,6 +18,7 @@ code below is a fact published in at least the source named in its row:
 | `opener` | OpENer (EIPStackGroup), adapted BSD licence: source/src/cip/ciptypes.h, cipconnectionmanager.h, ciperror.h |
 | `pycomm3` | pycomm3 1.2.16 (MIT): pycomm3/cip/status_info.py, object_library.py, data_types.py |
 | `rockwell` | Rockwell Automation, Logix 5000 Controllers Data Access (1756-PM020), public |
+| `wireshark` | Wireshark 5.0.0 (GPL-2.0-or-later): epan/dissectors/packet-cip.c, the value tables of the fields cip.genstat and cip.cm.ext_status as tshark -G values prints them; cited, no code used |
 
 ## Object classes
 
@@ -104,258 +105,258 @@ code below is a fact published in at least the source named in its row:
 
 ## Common services
 
-| Code | Service | Go constant |
-|---|---|---|
-| 0x01 | Get_Attributes_All | `cip.ServiceGetAttributesAll` |
-| 0x02 | Set_Attributes_All | `cip.ServiceSetAttributesAll` |
-| 0x03 | Get_Attribute_List | `cip.ServiceGetAttributeList` |
-| 0x04 | Set_Attribute_List | `cip.ServiceSetAttributeList` |
-| 0x05 | Reset | `cip.ServiceReset` |
-| 0x06 | Start | `cip.ServiceStart` |
-| 0x07 | Stop | `cip.ServiceStop` |
-| 0x08 | Create | `cip.ServiceCreate` |
-| 0x09 | Delete | `cip.ServiceDelete` |
-| 0x0A | Multiple_Service_Packet | `cip.ServiceMultipleServicePacket` |
-| 0x0D | Apply_Attributes | `cip.ServiceApplyAttributes` |
-| 0x0E | Get_Attribute_Single | `cip.ServiceGetAttributeSingle` |
-| 0x10 | Set_Attribute_Single | `cip.ServiceSetAttributeSingle` |
-| 0x11 | Find_Next_Object_Instance | `cip.ServiceFindNextObjectInstance` |
-| 0x14 | Error_Response | `cip.ServiceErrorResponse` |
-| 0x15 | Restore | `cip.ServiceRestore` |
-| 0x16 | Save | `cip.ServiceSave` |
-| 0x17 | No_Operation | `cip.ServiceNoOperation` |
-| 0x18 | Get_Member | `cip.ServiceGetMember` |
-| 0x19 | Set_Member | `cip.ServiceSetMember` |
-| 0x1A | Insert_Member | `cip.ServiceInsertMember` |
-| 0x1B | Remove_Member | `cip.ServiceRemoveMember` |
-| 0x1C | GroupSync | `cip.ServiceGroupSync` |
+| Code | Service | Go constant | Source |
+|---|---|---|---|
+| 0x01 | Get_Attributes_All | `cip.ServiceGetAttributesAll` | opener |
+| 0x02 | Set_Attributes_All | `cip.ServiceSetAttributesAll` | opener |
+| 0x03 | Get_Attribute_List | `cip.ServiceGetAttributeList` | opener |
+| 0x04 | Set_Attribute_List | `cip.ServiceSetAttributeList` | opener |
+| 0x05 | Reset | `cip.ServiceReset` | opener |
+| 0x06 | Start | `cip.ServiceStart` | opener |
+| 0x07 | Stop | `cip.ServiceStop` | opener |
+| 0x08 | Create | `cip.ServiceCreate` | opener |
+| 0x09 | Delete | `cip.ServiceDelete` | opener |
+| 0x0A | Multiple_Service_Packet | `cip.ServiceMultipleServicePacket` | opener |
+| 0x0D | Apply_Attributes | `cip.ServiceApplyAttributes` | opener |
+| 0x0E | Get_Attribute_Single | `cip.ServiceGetAttributeSingle` | opener |
+| 0x10 | Set_Attribute_Single | `cip.ServiceSetAttributeSingle` | opener |
+| 0x11 | Find_Next_Object_Instance | `cip.ServiceFindNextObjectInstance` | opener |
+| 0x14 | Error_Response | `cip.ServiceErrorResponse` | opener |
+| 0x15 | Restore | `cip.ServiceRestore` | opener |
+| 0x16 | Save | `cip.ServiceSave` | opener |
+| 0x17 | No_Operation | `cip.ServiceNoOperation` | opener |
+| 0x18 | Get_Member | `cip.ServiceGetMember` | opener |
+| 0x19 | Set_Member | `cip.ServiceSetMember` | opener |
+| 0x1A | Insert_Member | `cip.ServiceInsertMember` | opener |
+| 0x1B | Remove_Member | `cip.ServiceRemoveMember` | opener |
+| 0x1C | GroupSync | `cip.ServiceGroupSync` | opener |
 
 ## Object-specific services
 
-| Class | Code | Service | Go constant |
-|---|---|---|---|
-| Connection Manager | 0x4E | Forward_Close | `cip.ServiceForwardClose` |
-| Connection Manager | 0x52 | Unconnected_Send | `cip.ServiceUnconnectedSend` |
-| Connection Manager | 0x54 | Forward_Open | `cip.ServiceForwardOpen` |
-| Connection Manager | 0x56 | Get_Connection_Data | `cip.ServiceGetConnectionData` |
-| Connection Manager | 0x57 | Search_Connection_Data | `cip.ServiceSearchConnectionData` |
-| Connection Manager | 0x5A | Get_Connection_Owner | `cip.ServiceGetConnectionOwner` |
-| Connection Manager | 0x5B | Large_Forward_Open | `cip.ServiceLargeForwardOpen` |
-| Symbol (Rockwell) | 0x4C | Read_Tag *vendor* | `cip.ServiceReadTag` |
-| Symbol (Rockwell) | 0x4D | Write_Tag *vendor* | `cip.ServiceWriteTag` |
-| Symbol (Rockwell) | 0x4E | Read_Modify_Write_Tag *vendor* | `cip.ServiceReadModifyWriteTag` |
-| Symbol (Rockwell) | 0x52 | Read_Tag_Fragmented *vendor* | `cip.ServiceReadTagFragmented` |
-| Symbol (Rockwell) | 0x53 | Write_Tag_Fragmented *vendor* | `cip.ServiceWriteTagFragmented` |
-| Symbol (Rockwell) | 0x55 | Get_Instance_Attribute_List *vendor* | `cip.ServiceGetInstanceAttributeList` |
-| Template (Rockwell) | 0x4C | Read_Template *vendor* | `cip.ServiceReadTemplate` |
+| Class | Code | Service | Go constant | Source |
+|---|---|---|---|---|
+| Connection Manager | 0x4E | Forward_Close | `cip.ServiceForwardClose` | opener |
+| Connection Manager | 0x52 | Unconnected_Send | `cip.ServiceUnconnectedSend` | opener |
+| Connection Manager | 0x54 | Forward_Open | `cip.ServiceForwardOpen` | opener |
+| Connection Manager | 0x56 | Get_Connection_Data | `cip.ServiceGetConnectionData` | opener |
+| Connection Manager | 0x57 | Search_Connection_Data | `cip.ServiceSearchConnectionData` | opener |
+| Connection Manager | 0x5A | Get_Connection_Owner | `cip.ServiceGetConnectionOwner` | opener |
+| Connection Manager | 0x5B | Large_Forward_Open | `cip.ServiceLargeForwardOpen` | opener |
+| Symbol (Rockwell) | 0x4C | Read_Tag *vendor* | `cip.ServiceReadTag` | rockwell |
+| Symbol (Rockwell) | 0x4D | Write_Tag *vendor* | `cip.ServiceWriteTag` | rockwell |
+| Symbol (Rockwell) | 0x4E | Read_Modify_Write_Tag *vendor* | `cip.ServiceReadModifyWriteTag` | rockwell |
+| Symbol (Rockwell) | 0x52 | Read_Tag_Fragmented *vendor* | `cip.ServiceReadTagFragmented` | rockwell |
+| Symbol (Rockwell) | 0x53 | Write_Tag_Fragmented *vendor* | `cip.ServiceWriteTagFragmented` | rockwell |
+| Symbol (Rockwell) | 0x55 | Get_Instance_Attribute_List *vendor* | `cip.ServiceGetInstanceAttributeList` | rockwell |
+| Template (Rockwell) | 0x4C | Read_Template *vendor* | `cip.ServiceReadTemplate` | rockwell |
 
 ## General status codes
 
-| Code | Meaning | Go constant |
-|---|---|---|
-| 0x00 | success | `cip.StatusSuccess` |
-| 0x01 | connection failure | `cip.StatusConnectionFailure` |
-| 0x02 | resource unavailable | `cip.StatusResourceUnavailable` |
-| 0x03 | invalid parameter value | `cip.StatusInvalidParameterValue` |
-| 0x04 | path segment error | `cip.StatusPathSegmentError` |
-| 0x05 | path destination unknown | `cip.StatusPathDestinationUnknown` |
-| 0x06 | partial transfer | `cip.StatusPartialTransfer` |
-| 0x07 | connection lost | `cip.StatusConnectionLost` |
-| 0x08 | service not supported | `cip.StatusServiceNotSupported` |
-| 0x09 | invalid attribute value | `cip.StatusInvalidAttributeValue` |
-| 0x0A | attribute list error | `cip.StatusAttributeListError` |
-| 0x0B | already in requested mode/state | `cip.StatusAlreadyInRequestedState` |
-| 0x0C | object state conflict | `cip.StatusObjectStateConflict` |
-| 0x0D | object already exists | `cip.StatusObjectAlreadyExists` |
-| 0x0E | attribute not settable | `cip.StatusAttributeNotSettable` |
-| 0x0F | privilege violation | `cip.StatusPrivilegeViolation` |
-| 0x10 | device state conflict | `cip.StatusDeviceStateConflict` |
-| 0x11 | reply data too large | `cip.StatusReplyDataTooLarge` |
-| 0x12 | fragmentation of a primitive value | `cip.StatusFragmentationOfPrimitive` |
-| 0x13 | not enough data | `cip.StatusNotEnoughData` |
-| 0x14 | attribute not supported | `cip.StatusAttributeNotSupported` |
-| 0x15 | too much data | `cip.StatusTooMuchData` |
-| 0x16 | object does not exist | `cip.StatusObjectDoesNotExist` |
-| 0x17 | service fragmentation sequence not in progress | `cip.StatusFragmentationNotInProgress` |
-| 0x18 | no stored attribute data | `cip.StatusNoStoredAttributeData` |
-| 0x19 | store operation failure | `cip.StatusStoreOperationFailure` |
-| 0x1A | routing failure, request packet too large | `cip.StatusRoutingRequestTooLarge` |
-| 0x1B | routing failure, response packet too large | `cip.StatusRoutingResponseTooLarge` |
-| 0x1C | missing attribute list entry data | `cip.StatusMissingAttributeListEntry` |
-| 0x1D | invalid attribute value list | `cip.StatusInvalidAttributeValueList` |
-| 0x1E | embedded service error | `cip.StatusEmbeddedServiceError` |
-| 0x1F | vendor specific error | `cip.StatusVendorSpecific` |
-| 0x20 | invalid parameter | `cip.StatusInvalidParameter` |
-| 0x21 | write-once value or medium already written | `cip.StatusWriteOnceAlreadyWritten` |
-| 0x22 | invalid reply received | `cip.StatusInvalidReply` |
-| 0x23 | buffer overflow | `cip.StatusBufferOverflow` |
-| 0x24 | message format error | `cip.StatusMessageFormatError` |
-| 0x25 | key failure in path | `cip.StatusKeyFailureInPath` |
-| 0x26 | path size invalid | `cip.StatusPathSizeInvalid` |
-| 0x27 | unexpected attribute in list | `cip.StatusUnexpectedAttributeInList` |
-| 0x28 | invalid member ID | `cip.StatusInvalidMemberID` |
-| 0x29 | member not settable | `cip.StatusMemberNotSettable` |
-| 0x2A | group 2 only server general failure | `cip.StatusGroup2OnlyFailure` |
-| 0x2B | unknown Modbus error | `cip.StatusUnknownModbusError` |
-| 0x2C | attribute not gettable | `cip.StatusAttributeNotGettable` |
-| 0xFF | general error (vendor specific) | `cip.StatusGeneralError` |
+| Code | Meaning | Go constant | Source |
+|---|---|---|---|
+| 0x00 | success | `cip.StatusSuccess` | wireshark |
+| 0x01 | connection failure | `cip.StatusConnectionFailure` | wireshark |
+| 0x02 | resource unavailable | `cip.StatusResourceUnavailable` | wireshark |
+| 0x03 | invalid parameter value | `cip.StatusInvalidParameterValue` | wireshark |
+| 0x04 | path segment error | `cip.StatusPathSegmentError` | wireshark |
+| 0x05 | path destination unknown | `cip.StatusPathDestinationUnknown` | wireshark |
+| 0x06 | partial transfer | `cip.StatusPartialTransfer` | wireshark |
+| 0x07 | connection lost | `cip.StatusConnectionLost` | wireshark |
+| 0x08 | service not supported | `cip.StatusServiceNotSupported` | wireshark |
+| 0x09 | invalid attribute value | `cip.StatusInvalidAttributeValue` | wireshark |
+| 0x0A | attribute list error | `cip.StatusAttributeListError` | wireshark |
+| 0x0B | already in requested mode/state | `cip.StatusAlreadyInRequestedState` | wireshark |
+| 0x0C | object state conflict | `cip.StatusObjectStateConflict` | wireshark |
+| 0x0D | object already exists | `cip.StatusObjectAlreadyExists` | wireshark |
+| 0x0E | attribute not settable | `cip.StatusAttributeNotSettable` | wireshark |
+| 0x0F | privilege violation | `cip.StatusPrivilegeViolation` | wireshark |
+| 0x10 | device state conflict | `cip.StatusDeviceStateConflict` | wireshark |
+| 0x11 | reply data too large | `cip.StatusReplyDataTooLarge` | wireshark |
+| 0x12 | fragmentation of a primitive value | `cip.StatusFragmentationOfPrimitive` | wireshark |
+| 0x13 | not enough data | `cip.StatusNotEnoughData` | wireshark |
+| 0x14 | attribute not supported | `cip.StatusAttributeNotSupported` | wireshark |
+| 0x15 | too much data | `cip.StatusTooMuchData` | wireshark |
+| 0x16 | object does not exist | `cip.StatusObjectDoesNotExist` | wireshark |
+| 0x17 | service fragmentation sequence not in progress | `cip.StatusFragmentationNotInProgress` | wireshark |
+| 0x18 | no stored attribute data | `cip.StatusNoStoredAttributeData` | wireshark |
+| 0x19 | store operation failure | `cip.StatusStoreOperationFailure` | wireshark |
+| 0x1A | routing failure, request packet too large | `cip.StatusRoutingRequestTooLarge` | wireshark |
+| 0x1B | routing failure, response packet too large | `cip.StatusRoutingResponseTooLarge` | wireshark |
+| 0x1C | missing attribute list entry data | `cip.StatusMissingAttributeListEntry` | wireshark |
+| 0x1D | invalid attribute value list | `cip.StatusInvalidAttributeValueList` | wireshark |
+| 0x1E | embedded service error | `cip.StatusEmbeddedServiceError` | wireshark |
+| 0x1F | vendor specific error | `cip.StatusVendorSpecific` | wireshark |
+| 0x20 | invalid parameter | `cip.StatusInvalidParameter` | wireshark |
+| 0x21 | write-once value or medium already written | `cip.StatusWriteOnceAlreadyWritten` | wireshark |
+| 0x22 | invalid reply received | `cip.StatusInvalidReply` | wireshark |
+| 0x23 | buffer overflow | `cip.StatusBufferOverflow` | wireshark |
+| 0x24 | message format error | `cip.StatusMessageFormatError` | wireshark |
+| 0x25 | key failure in path | `cip.StatusKeyFailureInPath` | wireshark |
+| 0x26 | path size invalid | `cip.StatusPathSizeInvalid` | wireshark |
+| 0x27 | unexpected attribute in list | `cip.StatusUnexpectedAttributeInList` | wireshark |
+| 0x28 | invalid member ID | `cip.StatusInvalidMemberID` | wireshark |
+| 0x29 | member not settable | `cip.StatusMemberNotSettable` | wireshark |
+| 0x2A | group 2 only server general failure | `cip.StatusGroup2OnlyFailure` | wireshark |
+| 0x2B | unknown Modbus error | `cip.StatusUnknownModbusError` | wireshark |
+| 0x2C | attribute not gettable | `cip.StatusAttributeNotGettable` | wireshark |
+| 0xFF | general error (vendor specific) | `cip.StatusGeneralError` | pycomm3 |
 
 ## Connection Manager extended status codes
 
-| Code | Meaning | Go constant |
-|---|---|---|
-| 0x0100 | connection in use or duplicate forward open | `cip.ConnStatusInUse` |
-| 0x0103 | transport class and trigger combination not supported | `cip.ConnStatusTransportNotSupported` |
-| 0x0106 | ownership conflict | `cip.ConnStatusOwnershipConflict` |
-| 0x0107 | target connection not found | `cip.ConnStatusNotFound` |
-| 0x0108 | invalid network connection parameter | `cip.ConnStatusInvalidNetworkParameter` |
-| 0x0109 | invalid connection size | `cip.ConnStatusInvalidSize` |
-| 0x0110 | target for connection not configured | `cip.ConnStatusNotConfigured` |
-| 0x0111 | RPI not supported | `cip.ConnStatusRPINotSupported` |
-| 0x0112 | RPI value(s) not acceptable | `cip.ConnStatusRPINotAcceptable` |
-| 0x0113 | out of connections | `cip.ConnStatusOutOfConnections` |
-| 0x0114 | vendor ID or product code mismatch | `cip.ConnStatusVendorMismatch` |
-| 0x0115 | device type mismatch | `cip.ConnStatusDeviceTypeMismatch` |
-| 0x0116 | revision mismatch | `cip.ConnStatusRevisionMismatch` |
-| 0x0117 | invalid produced or consumed application path | `cip.ConnStatusInvalidApplicationPath` |
-| 0x0118 | invalid or inconsistent configuration application path | `cip.ConnStatusInvalidConfigurationPath` |
-| 0x0119 | non-listen only connection not opened | `cip.ConnStatusNonListenOnlyNotOpened` |
-| 0x011A | target object out of connections | `cip.ConnStatusTargetOutOfConnections` |
-| 0x011B | RPI is smaller than the production inhibit time | `cip.ConnStatusRPIBelowInhibitTime` |
-| 0x011C | transport class not supported | `cip.ConnStatusTransportClassNotSupported` |
-| 0x011D | production trigger not supported | `cip.ConnStatusTriggerNotSupported` |
-| 0x011E | direction not supported | `cip.ConnStatusDirectionNotSupported` |
-| 0x011F | invalid O->T network connection fixed/variable flag | `cip.ConnStatusInvalidOTFixedVariable` |
-| 0x0120 | invalid T->O network connection fixed/variable flag | `cip.ConnStatusInvalidTOFixedVariable` |
-| 0x0121 | invalid O->T network connection priority | `cip.ConnStatusInvalidOTPriority` |
-| 0x0122 | invalid T->O network connection priority | `cip.ConnStatusInvalidTOPriority` |
-| 0x0123 | invalid O->T network connection type | `cip.ConnStatusInvalidOTType` |
-| 0x0124 | invalid T->O network connection type | `cip.ConnStatusInvalidTOType` |
-| 0x0125 | invalid O->T network connection redundant owner flag | `cip.ConnStatusInvalidOTRedundantOwner` |
-| 0x0126 | invalid configuration size | `cip.ConnStatusInvalidConfigurationSize` |
-| 0x0127 | invalid O->T size | `cip.ConnStatusInvalidOTSize` |
-| 0x0128 | invalid T->O size | `cip.ConnStatusInvalidTOSize` |
-| 0x0129 | invalid configuration application path | `cip.ConnStatusInvalidConfigurationAppPath` |
-| 0x012A | invalid consuming application path | `cip.ConnStatusInvalidConsumingPath` |
-| 0x012B | invalid producing application path | `cip.ConnStatusInvalidProducingPath` |
-| 0x012C | configuration symbol does not exist | `cip.ConnStatusConfigurationSymbolMissing` |
-| 0x012D | consuming symbol does not exist | `cip.ConnStatusConsumingSymbolMissing` |
-| 0x012E | producing symbol does not exist | `cip.ConnStatusProducingSymbolMissing` |
-| 0x012F | inconsistent application path combination | `cip.ConnStatusInconsistentPathCombination` |
-| 0x0130 | inconsistent consume data format | `cip.ConnStatusInconsistentConsumeFormat` |
-| 0x0131 | inconsistent produce data format | `cip.ConnStatusInconsistentProduceFormat` |
-| 0x0132 | null forward open function not supported | `cip.ConnStatusNullForwardOpenNotSupported` |
-| 0x0133 | connection timeout multiplier not acceptable | `cip.ConnStatusTimeoutMultiplierNotAcceptable` |
-| 0x0203 | connection timed out | `cip.ConnStatusTimedOut` |
-| 0x0204 | unconnected request timed out | `cip.ConnStatusUnconnectedTimedOut` |
-| 0x0205 | parameter error in unconnected request | `cip.ConnStatusUnconnectedParameterError` |
-| 0x0206 | message too large for unconnected send | `cip.ConnStatusUnconnectedTooLarge` |
-| 0x0207 | unconnected acknowledge without reply | `cip.ConnStatusUnconnectedAckNoReply` |
-| 0x0301 | no buffer memory available | `cip.ConnStatusNoBufferMemory` |
-| 0x0302 | network bandwidth not available for data | `cip.ConnStatusNoBandwidth` |
-| 0x0303 | no consumed connection ID filter available | `cip.ConnStatusNoConnIDFilter` |
-| 0x0304 | not configured to send scheduled priority data | `cip.ConnStatusNotScheduled` |
-| 0x0305 | schedule signature mismatch | `cip.ConnStatusScheduleSignatureMismatch` |
-| 0x0306 | schedule signature validation not possible | `cip.ConnStatusScheduleValidationImpossible` |
-| 0x0311 | port not available | `cip.ConnStatusPortNotAvailable` |
-| 0x0312 | link address not valid | `cip.ConnStatusLinkAddressInvalid` |
-| 0x0315 | invalid segment in connection path | `cip.ConnStatusInvalidSegment` |
-| 0x0316 | error in forward close service connection path | `cip.ConnStatusForwardClosePathError` |
-| 0x0317 | scheduling not specified | `cip.ConnStatusSchedulingNotSpecified` |
-| 0x0318 | link address to self invalid | `cip.ConnStatusLinkAddressToSelf` |
-| 0x0319 | secondary resources unavailable | `cip.ConnStatusSecondaryResourcesUnavailable` |
-| 0x031A | rack connection already established | `cip.ConnStatusRackConnectionEstablished` |
-| 0x031B | module connection already established | `cip.ConnStatusModuleConnectionEstablished` |
-| 0x031C | miscellaneous | `cip.ConnStatusMiscellaneous` |
-| 0x031D | redundant connection mismatch | `cip.ConnStatusRedundantMismatch` |
-| 0x031E | no more user configurable link consumer resources | `cip.ConnStatusNoConsumerResources` |
-| 0x0800 | network link offline | `cip.ConnStatusLinkOffline` |
-| 0x0810 | no target application data available | `cip.ConnStatusNoTargetData` |
-| 0x0811 | no originator application data available | `cip.ConnStatusNoOriginatorData` |
-| 0x0812 | node address changed since the network was scheduled | `cip.ConnStatusNodeAddressChanged` |
-| 0x0813 | not configured for off-subnet multicast | `cip.ConnStatusNoOffSubnetMulticast` |
-| 0x0814 | invalid produce/consume data format | `cip.ConnStatusInvalidDataFormat` |
+| Code | Meaning | Go constant | Source |
+|---|---|---|---|
+| 0x0100 | connection in use or duplicate forward open | `cip.ConnStatusInUse` | wireshark |
+| 0x0103 | transport class and trigger combination not supported | `cip.ConnStatusTransportNotSupported` | wireshark |
+| 0x0106 | ownership conflict | `cip.ConnStatusOwnershipConflict` | wireshark |
+| 0x0107 | target connection not found | `cip.ConnStatusNotFound` | wireshark |
+| 0x0108 | invalid network connection parameter | `cip.ConnStatusInvalidNetworkParameter` | wireshark |
+| 0x0109 | invalid connection size | `cip.ConnStatusInvalidSize` | wireshark |
+| 0x0110 | target for connection not configured | `cip.ConnStatusNotConfigured` | wireshark |
+| 0x0111 | RPI not supported | `cip.ConnStatusRPINotSupported` | wireshark |
+| 0x0112 | RPI value(s) not acceptable | `cip.ConnStatusRPINotAcceptable` | wireshark |
+| 0x0113 | out of connections | `cip.ConnStatusOutOfConnections` | wireshark |
+| 0x0114 | vendor ID or product code mismatch | `cip.ConnStatusVendorMismatch` | wireshark |
+| 0x0115 | device type mismatch | `cip.ConnStatusDeviceTypeMismatch` | wireshark |
+| 0x0116 | revision mismatch | `cip.ConnStatusRevisionMismatch` | wireshark |
+| 0x0117 | invalid produced or consumed application path | `cip.ConnStatusInvalidApplicationPath` | wireshark |
+| 0x0118 | invalid or inconsistent configuration application path | `cip.ConnStatusInvalidConfigurationPath` | wireshark |
+| 0x0119 | non-listen only connection not opened | `cip.ConnStatusNonListenOnlyNotOpened` | wireshark |
+| 0x011A | target object out of connections | `cip.ConnStatusTargetOutOfConnections` | wireshark |
+| 0x011B | RPI is smaller than the production inhibit time | `cip.ConnStatusRPIBelowInhibitTime` | wireshark |
+| 0x011C | transport class not supported | `cip.ConnStatusTransportClassNotSupported` | wireshark |
+| 0x011D | production trigger not supported | `cip.ConnStatusTriggerNotSupported` | wireshark |
+| 0x011E | direction not supported | `cip.ConnStatusDirectionNotSupported` | wireshark |
+| 0x011F | invalid O->T network connection fixed/variable flag | `cip.ConnStatusInvalidOTFixedVariable` | wireshark |
+| 0x0120 | invalid T->O network connection fixed/variable flag | `cip.ConnStatusInvalidTOFixedVariable` | wireshark |
+| 0x0121 | invalid O->T network connection priority | `cip.ConnStatusInvalidOTPriority` | wireshark |
+| 0x0122 | invalid T->O network connection priority | `cip.ConnStatusInvalidTOPriority` | wireshark |
+| 0x0123 | invalid O->T network connection type | `cip.ConnStatusInvalidOTType` | wireshark |
+| 0x0124 | invalid T->O network connection type | `cip.ConnStatusInvalidTOType` | wireshark |
+| 0x0125 | invalid O->T network connection redundant owner flag | `cip.ConnStatusInvalidOTRedundantOwner` | wireshark |
+| 0x0126 | invalid configuration size | `cip.ConnStatusInvalidConfigurationSize` | wireshark |
+| 0x0127 | invalid O->T size | `cip.ConnStatusInvalidOTSize` | wireshark |
+| 0x0128 | invalid T->O size | `cip.ConnStatusInvalidTOSize` | wireshark |
+| 0x0129 | invalid configuration application path | `cip.ConnStatusInvalidConfigurationAppPath` | wireshark |
+| 0x012A | invalid consuming application path | `cip.ConnStatusInvalidConsumingPath` | wireshark |
+| 0x012B | invalid producing application path | `cip.ConnStatusInvalidProducingPath` | wireshark |
+| 0x012C | configuration symbol does not exist | `cip.ConnStatusConfigurationSymbolMissing` | wireshark |
+| 0x012D | consuming symbol does not exist | `cip.ConnStatusConsumingSymbolMissing` | wireshark |
+| 0x012E | producing symbol does not exist | `cip.ConnStatusProducingSymbolMissing` | wireshark |
+| 0x012F | inconsistent application path combination | `cip.ConnStatusInconsistentPathCombination` | wireshark |
+| 0x0130 | inconsistent consume data format | `cip.ConnStatusInconsistentConsumeFormat` | wireshark |
+| 0x0131 | inconsistent produce data format | `cip.ConnStatusInconsistentProduceFormat` | wireshark |
+| 0x0132 | null forward open function not supported | `cip.ConnStatusNullForwardOpenNotSupported` | wireshark |
+| 0x0133 | connection timeout multiplier not acceptable | `cip.ConnStatusTimeoutMultiplierNotAcceptable` | opener |
+| 0x0203 | connection timed out | `cip.ConnStatusTimedOut` | wireshark |
+| 0x0204 | unconnected request timed out | `cip.ConnStatusUnconnectedTimedOut` | wireshark |
+| 0x0205 | parameter error in unconnected request | `cip.ConnStatusUnconnectedParameterError` | wireshark |
+| 0x0206 | message too large for unconnected send | `cip.ConnStatusUnconnectedTooLarge` | wireshark |
+| 0x0207 | unconnected acknowledge without reply | `cip.ConnStatusUnconnectedAckNoReply` | wireshark |
+| 0x0301 | no buffer memory available | `cip.ConnStatusNoBufferMemory` | wireshark |
+| 0x0302 | network bandwidth not available for data | `cip.ConnStatusNoBandwidth` | wireshark |
+| 0x0303 | no consumed connection ID filter available | `cip.ConnStatusNoConnIDFilter` | wireshark |
+| 0x0304 | not configured to send scheduled priority data | `cip.ConnStatusNotScheduled` | wireshark |
+| 0x0305 | schedule signature mismatch | `cip.ConnStatusScheduleSignatureMismatch` | wireshark |
+| 0x0306 | schedule signature validation not possible | `cip.ConnStatusScheduleValidationImpossible` | wireshark |
+| 0x0311 | port not available | `cip.ConnStatusPortNotAvailable` | wireshark |
+| 0x0312 | link address not valid | `cip.ConnStatusLinkAddressInvalid` | wireshark |
+| 0x0315 | invalid segment in connection path | `cip.ConnStatusInvalidSegment` | wireshark |
+| 0x0316 | error in forward close service connection path | `cip.ConnStatusForwardClosePathError` | wireshark |
+| 0x0317 | scheduling not specified | `cip.ConnStatusSchedulingNotSpecified` | wireshark |
+| 0x0318 | link address to self invalid | `cip.ConnStatusLinkAddressToSelf` | wireshark |
+| 0x0319 | secondary resources unavailable | `cip.ConnStatusSecondaryResourcesUnavailable` | wireshark |
+| 0x031A | rack connection already established | `cip.ConnStatusRackConnectionEstablished` | wireshark |
+| 0x031B | module connection already established | `cip.ConnStatusModuleConnectionEstablished` | wireshark |
+| 0x031C | miscellaneous | `cip.ConnStatusMiscellaneous` | wireshark |
+| 0x031D | redundant connection mismatch | `cip.ConnStatusRedundantMismatch` | wireshark |
+| 0x031E | no more user configurable link consumer resources | `cip.ConnStatusNoConsumerResources` | wireshark |
+| 0x0800 | network link offline | `cip.ConnStatusLinkOffline` | wireshark |
+| 0x0810 | no target application data available | `cip.ConnStatusNoTargetData` | wireshark |
+| 0x0811 | no originator application data available | `cip.ConnStatusNoOriginatorData` | wireshark |
+| 0x0812 | node address changed since the network was scheduled | `cip.ConnStatusNodeAddressChanged` | wireshark |
+| 0x0813 | not configured for off-subnet multicast | `cip.ConnStatusNoOffSubnetMulticast` | wireshark |
+| 0x0814 | invalid produce/consume data format | `cip.ConnStatusInvalidDataFormat` | wireshark |
 
 ## Elementary data types
 
-| Code | Type | Size (octets) | Go constant |
-|---|---|---|---|
-| 0xC1 | BOOL | 1 | `cip.TypeBOOL` |
-| 0xC2 | SINT | 1 | `cip.TypeSINT` |
-| 0xC3 | INT | 2 | `cip.TypeINT` |
-| 0xC4 | DINT | 4 | `cip.TypeDINT` |
-| 0xC5 | LINT | 8 | `cip.TypeLINT` |
-| 0xC6 | USINT | 1 | `cip.TypeUSINT` |
-| 0xC7 | UINT | 2 | `cip.TypeUINT` |
-| 0xC8 | UDINT | 4 | `cip.TypeUDINT` |
-| 0xC9 | ULINT | 8 | `cip.TypeULINT` |
-| 0xCA | REAL | 4 | `cip.TypeREAL` |
-| 0xCB | LREAL | 8 | `cip.TypeLREAL` |
-| 0xCC | STIME | 4 | `cip.TypeSTIME` |
-| 0xCD | DATE | 2 | `cip.TypeDATE` |
-| 0xCE | TIME_OF_DAY | 4 | `cip.TypeTimeOfDay` |
-| 0xCF | DATE_AND_TIME | 6 | `cip.TypeDateAndTime` |
-| 0xD0 | STRING | variable | `cip.TypeSTRING` |
-| 0xD1 | BYTE | 1 | `cip.TypeBYTE` |
-| 0xD2 | WORD | 2 | `cip.TypeWORD` |
-| 0xD3 | DWORD | 4 | `cip.TypeDWORD` |
-| 0xD4 | LWORD | 8 | `cip.TypeLWORD` |
-| 0xD5 | STRING2 | variable | `cip.TypeSTRING2` |
-| 0xD6 | FTIME | 4 | `cip.TypeFTIME` |
-| 0xD7 | LTIME | 8 | `cip.TypeLTIME` |
-| 0xD8 | ITIME | 2 | `cip.TypeITIME` |
-| 0xD9 | STRINGN | variable | `cip.TypeSTRINGN` |
-| 0xDA | SHORT_STRING | variable | `cip.TypeShortString` |
-| 0xDB | TIME | 4 | `cip.TypeTIME` |
-| 0xDC | EPATH | variable | `cip.TypeEPATH` |
-| 0xDD | ENGUNIT | 2 | `cip.TypeENGUNIT` |
-| 0xDE | STRINGI | variable | `cip.TypeSTRINGI` |
+| Code | Type | Size (octets) | Go constant | Source |
+|---|---|---|---|---|
+| 0xC1 | BOOL | 1 | `cip.TypeBOOL` | pycomm3 |
+| 0xC2 | SINT | 1 | `cip.TypeSINT` | pycomm3 |
+| 0xC3 | INT | 2 | `cip.TypeINT` | pycomm3 |
+| 0xC4 | DINT | 4 | `cip.TypeDINT` | pycomm3 |
+| 0xC5 | LINT | 8 | `cip.TypeLINT` | pycomm3 |
+| 0xC6 | USINT | 1 | `cip.TypeUSINT` | pycomm3 |
+| 0xC7 | UINT | 2 | `cip.TypeUINT` | pycomm3 |
+| 0xC8 | UDINT | 4 | `cip.TypeUDINT` | pycomm3 |
+| 0xC9 | ULINT | 8 | `cip.TypeULINT` | pycomm3 |
+| 0xCA | REAL | 4 | `cip.TypeREAL` | pycomm3 |
+| 0xCB | LREAL | 8 | `cip.TypeLREAL` | pycomm3 |
+| 0xCC | STIME | 4 | `cip.TypeSTIME` | pycomm3 |
+| 0xCD | DATE | 2 | `cip.TypeDATE` | pycomm3 |
+| 0xCE | TIME_OF_DAY | 4 | `cip.TypeTimeOfDay` | pycomm3 |
+| 0xCF | DATE_AND_TIME | 6 | `cip.TypeDateAndTime` | pycomm3 |
+| 0xD0 | STRING | variable | `cip.TypeSTRING` | pycomm3 |
+| 0xD1 | BYTE | 1 | `cip.TypeBYTE` | pycomm3 |
+| 0xD2 | WORD | 2 | `cip.TypeWORD` | pycomm3 |
+| 0xD3 | DWORD | 4 | `cip.TypeDWORD` | pycomm3 |
+| 0xD4 | LWORD | 8 | `cip.TypeLWORD` | pycomm3 |
+| 0xD5 | STRING2 | variable | `cip.TypeSTRING2` | pycomm3 |
+| 0xD6 | FTIME | 4 | `cip.TypeFTIME` | pycomm3 |
+| 0xD7 | LTIME | 8 | `cip.TypeLTIME` | pycomm3 |
+| 0xD8 | ITIME | 2 | `cip.TypeITIME` | pycomm3 |
+| 0xD9 | STRINGN | variable | `cip.TypeSTRINGN` | pycomm3 |
+| 0xDA | SHORT_STRING | variable | `cip.TypeShortString` | pycomm3 |
+| 0xDB | TIME | 4 | `cip.TypeTIME` | pycomm3 |
+| 0xDC | EPATH | variable | `cip.TypeEPATH` | pycomm3 |
+| 0xDD | ENGUNIT | 2 | `cip.TypeENGUNIT` | pycomm3 |
+| 0xDE | STRINGI | variable | `cip.TypeSTRINGI` | pycomm3 |
 
 ## Device types
 
-| Code | Device type | Go constant |
-|---|---|---|
-| 0x00 | Generic Device (deprecated) | `cip.DeviceTypeGenericDeprecated` |
-| 0x02 | AC Drive | `cip.DeviceTypeACDrive` |
-| 0x03 | Motor Overload | `cip.DeviceTypeMotorOverload` |
-| 0x04 | Limit Switch | `cip.DeviceTypeLimitSwitch` |
-| 0x05 | Inductive Proximity Switch | `cip.DeviceTypeInductiveProximitySwitch` |
-| 0x06 | Photoelectric Sensor | `cip.DeviceTypePhotoelectricSensor` |
-| 0x07 | General Purpose Discrete I/O | `cip.DeviceTypeGeneralPurposeDiscreteIO` |
-| 0x09 | Resolver | `cip.DeviceTypeResolver` |
-| 0x0C | Communications Adapter | `cip.DeviceTypeCommunicationsAdapter` |
-| 0x0E | Programmable Logic Controller | `cip.DeviceTypePLC` |
-| 0x10 | Position Controller | `cip.DeviceTypePositionController` |
-| 0x13 | DC Drive | `cip.DeviceTypeDCDrive` |
-| 0x15 | Contactor | `cip.DeviceTypeContactor` |
-| 0x16 | Motor Starter | `cip.DeviceTypeMotorStarter` |
-| 0x17 | Soft Start | `cip.DeviceTypeSoftStart` |
-| 0x18 | Human-Machine Interface | `cip.DeviceTypeHMI` |
-| 0x1A | Mass Flow Controller | `cip.DeviceTypeMassFlowController` |
-| 0x1B | Pneumatic Valve | `cip.DeviceTypePneumaticValve` |
-| 0x1C | Vacuum Pressure Gauge | `cip.DeviceTypeVacuumPressureGauge` |
-| 0x1D | Process Control Value | `cip.DeviceTypeProcessControlValue` |
-| 0x1E | Residual Gas Analyzer | `cip.DeviceTypeResidualGasAnalyzer` |
-| 0x1F | DC Power Generator | `cip.DeviceTypeDCPowerGenerator` |
-| 0x20 | RF Power Generator | `cip.DeviceTypeRFPowerGenerator` |
-| 0x21 | Turbomolecular Vacuum Pump | `cip.DeviceTypeTurbomolecularVacuumPump` |
-| 0x22 | Encoder | `cip.DeviceTypeEncoder` |
-| 0x23 | Safety Discrete I/O Device | `cip.DeviceTypeSafetyDiscreteIO` |
-| 0x24 | Fluid Flow Controller | `cip.DeviceTypeFluidFlowController` |
-| 0x25 | CIP Motion Drive | `cip.DeviceTypeCIPMotionDrive` |
-| 0x26 | CompoNet Repeater | `cip.DeviceTypeCompoNetRepeater` |
-| 0x27 | Mass Flow Controller, Enhanced | `cip.DeviceTypeMassFlowControllerEnhanced` |
-| 0x28 | CIP Modbus Device | `cip.DeviceTypeCIPModbusDevice` |
-| 0x29 | CIP Modbus Translator | `cip.DeviceTypeCIPModbusTranslator` |
-| 0x2A | Safety Analog I/O Device | `cip.DeviceTypeSafetyAnalogIO` |
-| 0x2B | Generic Device (keyable) | `cip.DeviceTypeGenericKeyable` |
-| 0x2C | Managed Switch | `cip.DeviceTypeManagedSwitch` |
-| 0x2D | CIP Motion Safety Drive Device | `cip.DeviceTypeCIPMotionSafetyDrive` |
-| 0x2E | Safety Drive Device | `cip.DeviceTypeSafetyDrive` |
-| 0x2F | CIP Motion Encoder | `cip.DeviceTypeCIPMotionEncoder` |
-| 0x31 | CIP Motion I/O | `cip.DeviceTypeCIPMotionIO` |
-| 0x32 | ControlNet Physical Layer Component | `cip.DeviceTypeControlNetPhysicalLayer` |
-| 0xC8 | Embedded Component | `cip.DeviceTypeEmbeddedComponent` |
+| Code | Device type | Go constant | Source |
+|---|---|---|---|
+| 0x00 | Generic Device (deprecated) | `cip.DeviceTypeGenericDeprecated` | pycomm3 |
+| 0x02 | AC Drive | `cip.DeviceTypeACDrive` | pycomm3 |
+| 0x03 | Motor Overload | `cip.DeviceTypeMotorOverload` | pycomm3 |
+| 0x04 | Limit Switch | `cip.DeviceTypeLimitSwitch` | pycomm3 |
+| 0x05 | Inductive Proximity Switch | `cip.DeviceTypeInductiveProximitySwitch` | pycomm3 |
+| 0x06 | Photoelectric Sensor | `cip.DeviceTypePhotoelectricSensor` | pycomm3 |
+| 0x07 | General Purpose Discrete I/O | `cip.DeviceTypeGeneralPurposeDiscreteIO` | pycomm3 |
+| 0x09 | Resolver | `cip.DeviceTypeResolver` | pycomm3 |
+| 0x0C | Communications Adapter | `cip.DeviceTypeCommunicationsAdapter` | pycomm3 |
+| 0x0E | Programmable Logic Controller | `cip.DeviceTypePLC` | pycomm3 |
+| 0x10 | Position Controller | `cip.DeviceTypePositionController` | pycomm3 |
+| 0x13 | DC Drive | `cip.DeviceTypeDCDrive` | pycomm3 |
+| 0x15 | Contactor | `cip.DeviceTypeContactor` | pycomm3 |
+| 0x16 | Motor Starter | `cip.DeviceTypeMotorStarter` | pycomm3 |
+| 0x17 | Soft Start | `cip.DeviceTypeSoftStart` | pycomm3 |
+| 0x18 | Human-Machine Interface | `cip.DeviceTypeHMI` | pycomm3 |
+| 0x1A | Mass Flow Controller | `cip.DeviceTypeMassFlowController` | pycomm3 |
+| 0x1B | Pneumatic Valve | `cip.DeviceTypePneumaticValve` | pycomm3 |
+| 0x1C | Vacuum Pressure Gauge | `cip.DeviceTypeVacuumPressureGauge` | pycomm3 |
+| 0x1D | Process Control Value | `cip.DeviceTypeProcessControlValue` | pycomm3 |
+| 0x1E | Residual Gas Analyzer | `cip.DeviceTypeResidualGasAnalyzer` | pycomm3 |
+| 0x1F | DC Power Generator | `cip.DeviceTypeDCPowerGenerator` | pycomm3 |
+| 0x20 | RF Power Generator | `cip.DeviceTypeRFPowerGenerator` | pycomm3 |
+| 0x21 | Turbomolecular Vacuum Pump | `cip.DeviceTypeTurbomolecularVacuumPump` | pycomm3 |
+| 0x22 | Encoder | `cip.DeviceTypeEncoder` | pycomm3 |
+| 0x23 | Safety Discrete I/O Device | `cip.DeviceTypeSafetyDiscreteIO` | pycomm3 |
+| 0x24 | Fluid Flow Controller | `cip.DeviceTypeFluidFlowController` | pycomm3 |
+| 0x25 | CIP Motion Drive | `cip.DeviceTypeCIPMotionDrive` | pycomm3 |
+| 0x26 | CompoNet Repeater | `cip.DeviceTypeCompoNetRepeater` | pycomm3 |
+| 0x27 | Mass Flow Controller, Enhanced | `cip.DeviceTypeMassFlowControllerEnhanced` | pycomm3 |
+| 0x28 | CIP Modbus Device | `cip.DeviceTypeCIPModbusDevice` | pycomm3 |
+| 0x29 | CIP Modbus Translator | `cip.DeviceTypeCIPModbusTranslator` | pycomm3 |
+| 0x2A | Safety Analog I/O Device | `cip.DeviceTypeSafetyAnalogIO` | pycomm3 |
+| 0x2B | Generic Device (keyable) | `cip.DeviceTypeGenericKeyable` | pycomm3 |
+| 0x2C | Managed Switch | `cip.DeviceTypeManagedSwitch` | pycomm3 |
+| 0x2D | CIP Motion Safety Drive Device | `cip.DeviceTypeCIPMotionSafetyDrive` | pycomm3 |
+| 0x2E | Safety Drive Device | `cip.DeviceTypeSafetyDrive` | pycomm3 |
+| 0x2F | CIP Motion Encoder | `cip.DeviceTypeCIPMotionEncoder` | pycomm3 |
+| 0x31 | CIP Motion I/O | `cip.DeviceTypeCIPMotionIO` | pycomm3 |
+| 0x32 | ControlNet Physical Layer Component | `cip.DeviceTypeControlNetPhysicalLayer` | pycomm3 |
+| 0xC8 | Embedded Component | `cip.DeviceTypeEmbeddedComponent` | pycomm3 |
 
 ## Vendors
 
