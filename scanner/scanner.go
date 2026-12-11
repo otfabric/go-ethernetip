@@ -24,6 +24,7 @@ package scanner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"math/rand/v2"
@@ -79,6 +80,7 @@ type Scanner struct {
 	// after and rnd are the timer and the random source of the reopen
 	// delays (time.After and rand.Int64N; the tests replace them).
 	after func(time.Duration) <-chan time.Time
+	now   func() time.Time
 	rnd   func(n int64) int64
 }
 
@@ -162,7 +164,7 @@ func New(c *client.Client, opts ...Option) (*Scanner, error) {
 		}
 	}
 	s := &Scanner{c: c, ep: o.ep, log: logx.New(o.logger, "scanner", "remote", c.Addr()), ios: map[*IO]bool{},
-		after: time.After, rnd: rand.Int64N, closeTimeout: o.closeTimeout, accounts: map[account]struct{}{}}
+		after: time.After, now: time.Now, rnd: rand.Int64N, closeTimeout: o.closeTimeout, accounts: map[account]struct{}{}}
 	s.logLane = logx.NewLane(&s.wg)
 	s.laneLog = s.log.OnLane(s.logLane)
 	if s.ep == nil {
@@ -340,11 +342,39 @@ func (s *Scanner) DroppedLogEntries() uint64 { return s.logLane.Dropped() }
 // so that scanners that lose a target at the same moment do not retry in
 // step; d starts at MinDelay and doubles after each failed attempt, up to
 // MaxDelay.
+//
+// The reopening is bounded by MaxAttempts and MaxElapsed when they are set,
+// and ends at once on a failure that repeating the Forward_Open cannot
+// change: one that matches ErrInvalidOption (the configuration does not
+// encode), ErrRefused (an allow-list of the client refused it),
+// ErrUnsupported (the target does not support the service or path) or
+// ErrProtocol (a reply the scanner refuses, such as an actual packet
+// interval of 0). Other failures (the session lost or refused, no answer, a
+// Forward_Open refused with a CIP status, such as a target that still holds
+// the connection or is out of connections) are retried. When the reopening
+// ends, the connection ends too: Done is closed, and Err returns an error
+// that wraps the last failure.
 type Reconnect struct {
 	// MinDelay is d before the first attempt. Zero means 100 ms.
 	MinDelay time.Duration
 	// MaxDelay caps d. Zero means 10 seconds.
 	MaxDelay time.Duration
+	// MaxAttempts bounds the Forward_Open attempts; zero means no bound.
+	MaxAttempts int
+	// MaxElapsed bounds the time from the timeout to the start of the
+	// last attempt: no attempt starts later; zero means no bound.
+	MaxElapsed time.Duration
+}
+
+// permanent reports whether repeating a Forward_Open that failed with err
+// cannot change the outcome (Reconnect).
+func permanent(err error) bool {
+	for _, e := range []error{ethernetip.ErrInvalidOption, ethernetip.ErrRefused, ethernetip.ErrUnsupported, ethernetip.ErrProtocol} {
+		if errors.Is(err, e) {
+			return true
+		}
+	}
+	return false
 }
 
 // IOConfig describes an I/O connection.
@@ -991,7 +1021,31 @@ func (io *IO) afterTimeout(err error) {
 	if io.closed {
 		return
 	}
-	go io.reopen(io.wg.Add())
+	r := *io.cfg.Reconnect
+	go io.reopen(io.wg.Add(), &reopening{r: r, b: newBackoff(r, io.s.rnd), start: io.s.now(), last: err})
+}
+
+// reopening is the state of one reopening: kept across the goroutines that
+// run it, so that a goroutine ended by application code does not restart
+// its bounds.
+type reopening struct {
+	r        Reconnect
+	b        *backoff
+	start    time.Time
+	attempts int
+	last     error // why the connection failed last
+}
+
+// spent reports whether the reopening may not start another attempt after
+// a wait of d, and why.
+func (st *reopening) spent(now time.Time, d time.Duration) (bool, string) {
+	if st.r.MaxAttempts > 0 && st.attempts >= st.r.MaxAttempts {
+		return true, fmt.Sprintf("%d attempts", st.attempts)
+	}
+	if st.r.MaxElapsed > 0 && now.Add(d).Sub(st.start) > st.r.MaxElapsed {
+		return true, fmt.Sprintf("no attempt within %v", st.r.MaxElapsed)
+	}
+	return false, ""
 }
 
 // reopen retries Forward_Open with backoff until it succeeds or the
@@ -1006,7 +1060,7 @@ func (io *IO) afterTimeout(err error) {
 // When application code it calls (OnState, the client's Metrics) ends its
 // goroutine with runtime.Goexit, a new goroutine goes on reopening unless
 // the connection was reopened or closed.
-func (io *IO) reopen(w *workers.Worker) {
+func (io *IO) reopen(w *workers.Worker, st *reopening) {
 	connected, returned := false, false
 	defer callback.Resume(&returned, func() {
 		io.mu.Lock()
@@ -1015,16 +1069,28 @@ func (io *IO) reopen(w *workers.Worker) {
 			io.wg.Done(w)
 			return
 		}
-		go io.reopen(w)
+		go io.reopen(w, st)
 	})
-	b := newBackoff(*io.cfg.Reconnect, io.s.rnd)
+	// giveUp ends the connection with the last failure (Reconnect).
+	giveUp := func(why string) {
+		err := fmt.Errorf("reconnect gave up (%s): %w", why, st.last)
+		w.App(func() { io.s.log.Warn("I/O reconnect gave up", "reason", why, "error", st.last) })
+		io.finish(err)
+		returned = true
+		io.wg.Done(w)
+	}
 	for {
+		d := st.b.next()
+		if spent, why := st.spent(io.s.now(), d); spent {
+			giveUp(why)
+			return
+		}
 		select {
 		case <-io.stopping:
 			returned = true
 			io.wg.Done(w)
 			return
-		case <-io.s.after(b.next()):
+		case <-io.s.after(d):
 		}
 		// The target may still hold the timed-out connection: close it
 		// first, ignoring the outcome.
@@ -1044,6 +1110,7 @@ func (io *IO) reopen(w *workers.Worker) {
 		err := ethernetip.ErrClosed
 		valid := w.App(func() { err = io.open(ctx) })
 		cancel()
+		st.attempts++
 		if !valid {
 			// Abandoned by Close past its bound, or after it: the attempt
 			// opened nothing once the connection was closed (open), and
@@ -1059,10 +1126,15 @@ func (io *IO) reopen(w *workers.Worker) {
 			io.wg.Done(w)
 			return
 		}
+		st.last = err
 		w.App(func() { io.s.log.Warn("I/O reconnect failed", "error", err) })
 		if !io.report(ethernetip.StateTimedOut, err, w) {
 			returned = true
 			io.wg.Done(w)
+			return
+		}
+		if permanent(err) {
+			giveUp("a failure that repeating cannot change")
 			return
 		}
 	}
@@ -1178,8 +1250,8 @@ func (io *IO) Err() error {
 	return io.err
 }
 
-// Done is closed when the connection ends: by Close, or by a timeout
-// without Reconnect.
+// Done is closed when the connection ends: by Close, by a timeout without
+// Reconnect, or when Reconnect gives up.
 func (io *IO) Done() <-chan struct{} { return io.done }
 
 // Info returns the connection's IDs, triad and actual intervals.

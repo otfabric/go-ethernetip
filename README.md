@@ -243,11 +243,11 @@ s, err := scanner.New(c) // UDP port 2222
 io, err := s.Open(ctx, scanner.IOConfig{
     ConfigInstance: 151, OutputInstance: 150, InputInstance: 100,
     OutputSize: 32, InputSize: 32, RPI: 10 * time.Millisecond,
-    Reconnect: &scanner.Reconnect{}, // reopen after a timeout
+    Reconnect: &scanner.Reconnect{MaxElapsed: time.Minute}, // reopen after a timeout, for a minute at most
 })
 _ = io.SetOutput(out)       // sent from the next interval on
 in, run, at := io.Input()   // the last input and when it arrived
-<-io.Done()                 // only without Reconnect, after a timeout
+<-io.Done()                 // after a timeout, or once Reconnect gives up
 _ = io.Close(ctx)           // Forward_Close
 ```
 

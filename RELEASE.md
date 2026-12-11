@@ -87,6 +87,18 @@ Closes the gaps of the repository audit against otfabric/engineering policy
   it is converted (the conversion was done first, though its result was
   then discarded).
 
+### Scanner
+
+- `scanner.Reconnect` is bounded and classified (RES-R01).
+  - New `MaxAttempts` and `MaxElapsed` bound the reopening. When it gives
+    up, the connection ends: `Done` is closed, and `Err` wraps the last
+    failure ("reconnect gave up (…)").
+  - Behaviour change: the reopening now stops at once on a failure that
+    repeating cannot change (`ErrInvalidOption`, `ErrRefused`,
+    `ErrUnsupported`, `ErrProtocol`). Before, it retried those forever.
+  - CIP refusals, a lost or refused session and a missing answer are
+    still retried. Without a bound, it retries as before.
+
 ---
 
 ## v0.18.2
