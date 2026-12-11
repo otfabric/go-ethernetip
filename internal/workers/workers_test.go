@@ -350,3 +350,112 @@ func TestOverrunReported(t *testing.T) {
 		t.Fatal("reported without a hook")
 	}
 }
+
+// TestWaitOthersFromApplicationCode: called from application code, Wait
+// abandons at once the one worker left inside App (it may be its caller),
+// WaitOthers waits for it within its context.
+func TestWaitOthersFromApplicationCode(t *testing.T) {
+	for _, others := range []bool{false, true} {
+		var g Group
+		w := g.Add()
+		release := make(chan struct{})
+		inApp := make(chan struct{})
+		go func() {
+			defer g.Done(w)
+			w.App(func() { close(inApp); <-release })
+		}()
+		<-inApp
+		time.AfterFunc(20*time.Millisecond, func() { close(release) })
+		var n int
+		var outer Group
+		ow := outer.Add()
+		ow.App(func() {
+			if others {
+				n = g.WaitOthers(context.Background())
+			} else {
+				n = g.Wait(context.Background())
+			}
+		})
+		outer.Done(ow)
+		if want := map[bool]int{false: 1, true: 0}[others]; n != want {
+			t.Errorf("others=%v: abandoned %d, want %d", others, n, want)
+		}
+		if !others {
+			<-release
+		}
+	}
+}
+
+// TestAfterWait: AfterWait runs on an abandoned worker after Wait returned,
+// counted in AbandonedRunning while it runs.
+func TestAfterWait(t *testing.T) {
+	var g Group
+	w := g.Add()
+	g.Abandon(w)
+	if g.Wait(context.Background()) != 0 {
+		t.Fatal("Wait counted a worker abandoned before it")
+	}
+	ran := false
+	w.AfterWait(func() {
+		ran = true
+		if g.AbandonedRunning() != 1 {
+			t.Errorf("AbandonedRunning = %d inside AfterWait, want 1", g.AbandonedRunning())
+		}
+	})
+	if !ran || g.AbandonedRunning() != 0 {
+		t.Errorf("ran = %v, AbandonedRunning = %d after AfterWait", ran, g.AbandonedRunning())
+	}
+}
+
+// TestOweCarriesCount: an abandoned App call of a worker that owes a
+// release hands its count in AbandonedRunning to AfterWait without a gap;
+// a release run by App itself is counted once.
+func TestOweCarriesCount(t *testing.T) {
+	var g Group
+	w := g.Add()
+	w.Owe(true)
+	release := make(chan struct{})
+	inApp := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer g.Done(w)
+		valid := w.App(func() { close(inApp); <-release })
+		if valid {
+			t.Error("App valid after Wait abandoned it")
+		}
+		if n := g.AbandonedRunning(); n != 1 {
+			t.Errorf("AbandonedRunning = %d between App and AfterWait, want 1", n)
+		}
+		w.AfterWait(func() {})
+	}()
+	<-inApp
+	if n := g.Wait(expired()); n != 1 {
+		t.Fatalf("Wait abandoned %d", n)
+	}
+	close(release)
+	<-done
+	if n := g.AbandonedRunning(); n != 0 {
+		t.Errorf("AbandonedRunning = %d after AfterWait, want 0", n)
+	}
+	// Not owed (cleared before App runs the release): App's own count.
+	var h Group
+	v := h.Add()
+	v.Owe(true)
+	v.Owe(false)
+	rel2, in2 := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer h.Done(v)
+		v.App(func() { close(in2); <-rel2 })
+	}()
+	<-in2
+	h.Wait(expired())
+	close(rel2)
+	deadline := time.Now().Add(2 * time.Second)
+	for h.AbandonedRunning() != 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if n := h.AbandonedRunning(); n != 0 {
+		t.Errorf("AbandonedRunning = %d after the release returned, want 0", n)
+	}
+}

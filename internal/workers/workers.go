@@ -13,7 +13,8 @@
 // those inside application code. These are counted as abandoned
 // ([Group.Abandoned]); what their code returns is not used ([Worker.App]
 // reports false), and no application code starts on a worker of the group
-// once Wait returned.
+// once Wait returned, but the one release a component owes the
+// application ([Worker.AfterWait]).
 //
 // A Wait called from application code that the library called
 // ([appframe.Inside]), a Close from a callback, does not wait for one
@@ -100,7 +101,19 @@ type Worker struct {
 	g     *Group
 	state atomic.Int32
 	depth int // nested App calls; owned by the worker's goroutine
+	// owed is set (Owe) while the worker owes the application a release
+	// (AfterWait): an abandoned App that returns then keeps its count in
+	// AbandonedRunning for it, and carried records that it did.
+	owed    atomic.Bool
+	carried bool // owned by the worker's goroutine
 }
+
+// Owe sets whether w owes the application a release that it runs with
+// AfterWait once abandoned: while it does, an abandoned App call that
+// returns hands its count in AbandonedRunning over to AfterWait, so that
+// the count does not read 0 between the two. Clear it before App runs the
+// release itself.
+func (w *Worker) Owe(owed bool) { w.owed.Store(owed) }
 
 // Add counts a goroutine of the group and returns its worker. Call it
 // before the goroutine starts.
@@ -180,11 +193,29 @@ func (w *Worker) App(f func()) (valid bool) {
 		w.depth = 0
 		valid = w.state.CompareAndSwap(inApp, inLibrary)
 		if !valid && w.state.CompareAndSwap(abandoned, returned) {
-			w.g.running.Add(-1)
+			if w.owed.Load() {
+				w.carried = true // AfterWait takes the count over
+			} else {
+				w.g.running.Add(-1)
+			}
 		}
 	}()
 	appframe.Call(f)
 	return
+}
+
+// AfterWait runs f on the goroutine of w after a Wait or Abandon gave up
+// on w, as soon as w's abandoned application code returned: f is a
+// release the component owes the application (the Close of a socket the
+// application gave it), the one application call that starts on a worker
+// once Wait returned. It is counted in AbandonedRunning while it runs.
+func (w *Worker) AfterWait(f func()) {
+	if !w.carried {
+		w.g.running.Add(1)
+	}
+	w.carried = false
+	defer w.g.running.Add(-1)
+	appframe.Call(f)
 }
 
 // Wait waits until no goroutine of the group runs, or until ctx ends; it
@@ -194,8 +225,19 @@ func (w *Worker) App(f func()) (valid bool) {
 // caller. It returns the number of goroutines it abandoned inside App,
 // which Abandoned adds up.
 func (g *Group) Wait(ctx context.Context) int {
+	return g.wait(ctx, appframe.Inside())
+}
+
+// WaitOthers is Wait for a group none of whose goroutines can be its
+// caller: their application code may not close the component (a socket of
+// the application's). Called from application code, it still waits for
+// them within ctx rather than abandoning one inside App at once.
+func (g *Group) WaitOthers(ctx context.Context) int {
+	return g.wait(ctx, false)
+}
+
+func (g *Group) wait(ctx context.Context, self bool) int {
 	defer g.stopped.Store(true)
-	self := appframe.Inside()
 	for {
 		g.mu.Lock()
 		if len(g.workers) == 0 {
