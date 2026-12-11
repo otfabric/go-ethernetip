@@ -204,8 +204,20 @@ func (b *safeBuffer) String() string {
 
 func TestListenErrors(t *testing.T) {
 	s, _ := New(WithIOAddress("192.0.2.1:0"))
-	if err := s.Listen("127.0.0.1:0"); err == nil || !strings.Contains(err.Error(), "I/O endpoint") {
-		t.Errorf("Listen with an unusable I/O address = %v", err)
+	if err := s.Listen("127.0.0.1:0"); err == nil || !strings.HasPrefix(err.Error(), "server: I/O endpoint: implicit: listen udp4 ") {
+		t.Errorf("Listen with an unusable I/O address = %v, want the operation named (ERR-R01)", err)
+	}
+	// A TCP port that is taken: the error names the package and the
+	// operation, and still matches the net error.
+	taken, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = taken.Close() }()
+	s0, _ := New(WithIOAddress("127.0.0.1:0"))
+	var opErr *net.OpError
+	if err := s0.Listen(taken.Addr().String()); err == nil || !strings.HasPrefix(err.Error(), "server: listen tcp4 ") || !errors.As(err, &opErr) {
+		t.Errorf("Listen on a taken port = %v, want \"server: listen tcp4 ...\" wrapping a *net.OpError", err)
 	}
 	// The TCP listener was released: the server can listen again.
 	s.opts.ioAddr = "127.0.0.1:0"

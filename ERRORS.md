@@ -7,20 +7,20 @@ function.
 
 ## Sentinels
 
-| Sentinel | Meaning | Typical cause |
-|---|---|---|
-| `ErrClosed` | the client, connection, scanner or server was closed by the application | a call after `Close` |
-| `ErrNotConnected` | no registered session | a request after the session was lost, without `WithAutoReconnect` |
-| `ErrConnectFailed` | the session could not be established | dial refused, TLS handshake, RegisterSession refused (with an `*EncapError`) |
-| `ErrConnectionLost` | the TCP connection ended during a request | peer closed, reset, write failed |
-| `ErrTimeout` | no answer within the request's deadline (the earlier of the context's and `WithTimeout`); an I/O connection's consumed data stopped; the `JoinGroup` of an `implicit.MulticastConn` did not return within the endpoint's close timeout (`Open`), or its `Close` within the bound (`Endpoint.Close`) | silent peer; I/O timeout; an application `Conn` that hangs |
-| `ErrProtocol` | the peer violated the protocol | reply to another service, malformed reply, a Forward_Open reply for another triad, packet above `WithMaxPacket`; Logix: a type code that is neither one octet nor a structure, a fragment of another type, more data than the elements read, a fragmented read beyond 16 MiB or 65536 fragments, template attributes not requested or twice, a template definition above 1 MiB |
-| `ErrSession` | encapsulation-level refusal | every `*EncapError` matches it |
-| `ErrBusy` | a limit was reached | reserved for limits reported locally; 16 joins of an `implicit.MulticastConn` that have not returned (`Open`) |
-| `ErrUnsupported` | the peer does not support the service or attribute, or the platform lacks a feature | `*CIPError` with status 0x08 or 0x14; `*EncapError` invalid command; multicast on an unsupported OS, or on an `implicit.Endpoint` whose `Conn` is not a `MulticastConn` |
-| `ErrInvalidOption` | an option or argument cannot be used | bad option values, paths that do not encode, values that do not fit (a `Reset` type above 255, more than 65535 attributes for `GetAttributeList`, an RPI below 1 µs) |
-| `ErrRefused` | an application-defined decision refused the operation | a client's allow-lists: an encapsulation command `client.WithAllowedCommands`, a CIP service `client.WithAllowedServices` or a connection path `client.WithAllowedConnections` does not allow, or a request they cannot check (a carrier or a Forward_Open that does not decode); nothing is sent and the error is a `*client.RefusedError`; a refused RegisterSession also matches `ErrConnectFailed`. The reason in a server's security events |
-| `ErrCallbackExited` | application code ended the library goroutine it was called on with `runtime.Goexit` | the reason of a server security event, and of the closing of a connection whose Forward_Open's configuration `OnWrite` ended its goroutine |
+| Sentinel | Meaning | Typical cause | Retryable |
+|---|---|---|---|
+| `ErrClosed` | the client, connection, scanner or server was closed by the application | a call after `Close` | no |
+| `ErrNotConnected` | no registered session | a request after the session was lost, without `WithAutoReconnect` | after `Connect` (or with `WithAutoReconnect`) |
+| `ErrConnectFailed` | the session could not be established | dial refused, TLS handshake, RegisterSession refused (with an `*EncapError`) | yes, with a backoff; not a TLS verification failure |
+| `ErrConnectionLost` | the TCP connection ended during a request | peer closed, reset, write failed | a read, after reconnecting; a write or other state change had an unknown outcome: check before repeating it |
+| `ErrTimeout` | no answer within the request's deadline (the earlier of the context's and `WithTimeout`); an I/O connection's consumed data stopped; the `JoinGroup` of an `implicit.MulticastConn` did not return within the endpoint's close timeout (`Open`), or its `Close` within the bound (`Endpoint.Close`) | silent peer; I/O timeout; an application `Conn` that hangs | as `ErrConnectionLost`: a state-changing request may have been carried out |
+| `ErrProtocol` | the peer violated the protocol | reply to another service, malformed reply, a Forward_Open reply for another triad, packet above `WithMaxPacket`; Logix: a type code that is neither one octet nor a structure, a fragment of another type, more data than the elements read, a fragmented read beyond 16 MiB or 65536 fragments, template attributes not requested or twice, a template definition above 1 MiB | no |
+| `ErrSession` | encapsulation-level refusal | every `*EncapError` matches it | invalid session handle (0x64): after reconnecting; otherwise no |
+| `ErrBusy` | a limit was reached | reserved for limits reported locally; 16 joins of an `implicit.MulticastConn` that have not returned (`Open`) | yes, later |
+| `ErrUnsupported` | the peer does not support the service or attribute, or the platform lacks a feature | `*CIPError` with status 0x08 or 0x14; `*EncapError` invalid command; multicast on an unsupported OS, or on an `implicit.Endpoint` whose `Conn` is not a `MulticastConn` | no |
+| `ErrInvalidOption` | an option or argument cannot be used | bad option values, paths that do not encode, values that do not fit (a `Reset` type above 255, more than 65535 attributes for `GetAttributeList`, an RPI below 1 µs) | no |
+| `ErrRefused` | an application-defined decision refused the operation | a client's allow-lists: an encapsulation command `client.WithAllowedCommands`, a CIP service `client.WithAllowedServices` or a connection path `client.WithAllowedConnections` does not allow, or a request they cannot check (a carrier or a Forward_Open that does not decode); nothing is sent and the error is a `*client.RefusedError`; a refused RegisterSession also matches `ErrConnectFailed`. The reason in a server's security events | no (the application's decision) |
+| `ErrCallbackExited` | application code ended the library goroutine it was called on with `runtime.Goexit` | the reason of a server security event, and of the closing of a connection whose Forward_Open's configuration `OnWrite` ended its goroutine | no |
 
 A cancelled context returns `context.Canceled` (not `ErrTimeout`); a
 deadline returns an error matching both `ErrTimeout` and
@@ -32,15 +32,19 @@ These packages stand alone (a decoder, a file parser), so their input errors
 are their own. The client and server turn a bad frame into `ErrProtocol` or a
 CIP status; the sentinels below reach code that calls the packages directly.
 
-| Sentinel | Meaning | Typical cause |
-|---|---|---|
-| `cip.ErrTruncated` | data ends before the structure it encodes | a decoder given a short buffer |
-| `cip.ErrMalformed` | data that does not encode a valid structure | an unknown segment type, an inconsistent length, an out-of-range value |
-| `cip.ErrTooLarge` | a value too large for the field that carries its size | a path above 255 words, a string longer than its length prefix allows, a Multiple Service Packet above 65535 services, a connection size that needs Large_Forward_Open |
-| `eds.ErrSyntax` | text that is not an EDS file; every `*eds.SyntaxError` matches it and adds the position | `eds.Parse` on a file with a broken section or entry |
-| `logix.ErrTagName` | a tag name that does not parse | `logix.ParseTag` |
-| `logix.ErrType` | a value used with a type it does not have | `Value` accessors on another type, a template's data that does not fit the structure |
-| `server.ErrDecisionEnded` | an `Authorizer` allowed an operation after the server closed or the connection ended; it matches `ErrRefused` | a decision that blocked past `Close` or `Disconnect` |
+| Sentinel | Meaning | Typical cause | Retryable |
+|---|---|---|---|
+| `cip.ErrTruncated` | data ends before the structure it encodes | a decoder given a short buffer | no |
+| `cip.ErrMalformed` | data that does not encode a valid structure | an unknown segment type, an inconsistent length, an out-of-range value | no |
+| `cip.ErrTooLarge` | a value too large for the field that carries its size | a path above 255 words, a string longer than its length prefix allows, a Multiple Service Packet above 65535 services, a connection size that needs Large_Forward_Open | no |
+| `encap.ErrTruncated` | data ends before the encapsulation structure it encodes | a header, an item count or an item cut short; an item longer than the data left | no |
+| `encap.ErrMalformed` | data that does not encode a valid encapsulation structure | a header length that disagrees with the data, more than `encap.MaxItems` items, octets after the last item, an address item of the wrong size | no |
+| `encap.ErrTooLarge` | a packet longer than the limit given to `encap.ReadPacket`, or data that does not fit a length field | a peer's packet above `WithMaxPacket` | no |
+| `implicit.ErrMalformed` | a datagram that is not an I/O message | not two items, not a sequenced address and connected data, a payload shorter than its format needs | no |
+| `eds.ErrSyntax` | text that is not an EDS file; every `*eds.SyntaxError` matches it and adds the position | `eds.Parse` on a file with a broken section or entry | no |
+| `logix.ErrTagName` | a tag name that does not parse | `logix.ParseTag` | no |
+| `logix.ErrType` | a value used with a type it does not have | `Value` accessors on another type, a template's data that does not fit the structure | no |
+| `server.ErrDecisionEnded` | an `Authorizer` allowed an operation after the server closed or the connection ended; it matches `ErrRefused` | a decision that blocked past `Close` or `Disconnect` | no |
 
 ## Typed errors
 
@@ -70,6 +74,24 @@ answer of a refusal: `Status` and `Extended` (a CIP refusal, 0x0F by
 default), `Encap` (the encapsulation status of a refused RegisterSession or
 TCP discovery) and `Err`, the reason, which it unwraps to. Its text is not
 sent.
+
+**`*client.RefusedError`** — something the client refused to send because
+one of its allow-lists does not allow it; nothing of it was sent. `List`
+(the allow-list), `Command` (the encapsulation command refused, or the one
+that would have carried the request), `Service` (the CIP service refused,
+or the Forward_Open of a refused connection), `Path` (for a refused
+connection, its path as it would have been sent, a copy) and `Err` (why a
+request could not be checked: a Multiple Service Packet, an
+Unconnected_Send, an embedded request or a Forward_Open that does not
+decode). It matches `ErrRefused`. Not retryable.
+
+**`*eds.SyntaxError`** — an `eds.ErrSyntax` with its position: `Line` and
+`Msg`. It matches `eds.ErrSyntax`. Not retryable.
+
+A `*ethernetip.CIPError` is retryable later only for a resource the target
+is short of: general status 0x02 (resource unavailable), or 0x01 with
+extended status 0x0113 (out of connections); any other status repeats. An
+`*ethernetip.EncapError` follows `ErrSession` above.
 
 ## Errors the server answers
 

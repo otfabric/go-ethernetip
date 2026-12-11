@@ -172,7 +172,7 @@ func New(c *client.Client, opts ...Option) (*Scanner, error) {
 		}
 		ep, err := implicit.Listen(o.local, eo...)
 		if err != nil {
-			return nil, fmt.Errorf("I/O endpoint: %w", err)
+			return nil, fmt.Errorf("scanner: I/O endpoint: %w", err)
 		}
 		s.ep, s.ownEP = ep, true
 	}
