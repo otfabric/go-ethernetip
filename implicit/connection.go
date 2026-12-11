@@ -13,7 +13,9 @@ import (
 	"time"
 
 	ethernetip "github.com/otfabric/go-ethernetip"
+	"github.com/otfabric/go-ethernetip/internal/appframe"
 	"github.com/otfabric/go-ethernetip/internal/callback"
+	"github.com/otfabric/go-ethernetip/internal/closewait"
 	"github.com/otfabric/go-ethernetip/internal/iohook"
 	"github.com/otfabric/go-ethernetip/internal/latest"
 	"github.com/otfabric/go-ethernetip/internal/workers"
@@ -165,6 +167,8 @@ type Connection struct {
 	lastCount uint16 // last consumed
 	consumed  bool   // a datagram was consumed
 	closed    bool
+	// closeDone is closed when the first close returns.
+	closeDone chan struct{}
 	timedOut  bool
 	// delivering is set while an OnData call runs; timeoutEnded once
 	// OnTimeout returned. A connection that timed out stays among those
@@ -200,14 +204,15 @@ func (e *Endpoint) Open(cfg Config) (*Connection, error) {
 		return nil, fmt.Errorf("%w: I/O size", ethernetip.ErrInvalidOption)
 	}
 	c := &Connection{
-		e:       e,
-		cfg:     cfg,
-		member:  e.membershipOf(cfg.Group, cfg.Interface),
-		kick:    make(chan struct{}, 1),
-		trigger: make(chan struct{}, 1),
-		done:    make(chan struct{}),
-		out:     make([]byte, cfg.ProduceSize),
-		outRun:  true,
+		e:         e,
+		cfg:       cfg,
+		member:    e.membershipOf(cfg.Group, cfg.Interface),
+		kick:      make(chan struct{}, 1),
+		closeDone: make(chan struct{}),
+		trigger:   make(chan struct{}, 1),
+		done:      make(chan struct{}),
+		out:       make([]byte, cfg.ProduceSize),
+		outRun:    true,
 	}
 	if cfg.OnData != nil && cfg.consume == nil {
 		c.lane = latest.NewIn(&c.wg, c.deliver)
@@ -305,7 +310,12 @@ func (c *Connection) unconsume() {
 // Close stops the connection: production ends and consumed datagrams are
 // no longer accepted. OnTimeout is not called. Close is Shutdown with no
 // deadline of the caller's, bounded by the endpoint's WithCloseTimeout (5 s
-// by default). Close is idempotent.
+// by default).
+//
+// Close is safe to call more than once and from multiple goroutines, and
+// so is Shutdown: a later call waits for the first to return, within its
+// own bound, and for an OnTimeout call still in progress; called from
+// application code that the library runs, it does not wait for the first.
 func (c *Connection) Close() {
 	_ = c.Shutdown(context.Background())
 }
@@ -322,7 +332,7 @@ func (c *Connection) Close() {
 // goroutine left inside application code, which may be its caller, and
 // counts it as abandoned at once. Nothing is delivered once it returned,
 // and it runs no application code on its caller. Shutdown returns nil
-// otherwise; it is idempotent.
+// otherwise.
 func (c *Connection) Shutdown(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, c.e.closeTimeout)
 	defer cancel()
@@ -347,12 +357,15 @@ func (c *Connection) close(ctx context.Context) uint64 {
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
-		// OnTimeout may be in progress on the connection's goroutine, which
-		// is counted until it returns.
+		// The first close may still be leaving the group: it is waited for
+		// within ctx. OnTimeout may be in progress on the connection's
+		// goroutine, which is counted until it returns.
+		_ = closewait.Wait(ctx, c.closeDone, appframe.Inside())
 		return c.wait(ctx)
 	}
 	c.closed = true
 	c.mu.Unlock()
+	defer close(c.closeDone)
 	c.unregister()
 	close(c.done)
 	c.closeLane()

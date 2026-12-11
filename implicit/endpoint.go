@@ -13,6 +13,8 @@ import (
 	"time"
 
 	ethernetip "github.com/otfabric/go-ethernetip"
+	"github.com/otfabric/go-ethernetip/internal/appframe"
+	"github.com/otfabric/go-ethernetip/internal/closewait"
 	"github.com/otfabric/go-ethernetip/internal/logx"
 	"github.com/otfabric/go-ethernetip/internal/workers"
 )
@@ -33,7 +35,9 @@ type Endpoint struct {
 	local   netip.Addr               // the default multicast interface address
 	mcastIf *net.Interface
 	closed  bool
-	closing chan struct{} // closed by Shutdown
+	// closeDone is closed when the first Shutdown returns.
+	closeDone chan struct{}
+	closing   chan struct{} // closed by Shutdown
 	// held are the memberships a Conn of the application's holds: joined,
 	// and not left yet. Shutdown's last lane operation leaves them.
 	held map[membership]struct{}
@@ -275,7 +279,8 @@ type MulticastConn interface {
 // SetMulticastInterface of a MulticastConn, on its caller.
 func NewEndpoint(c Conn, opts ...EndpointOption) *Endpoint {
 	e := &Endpoint{conn: c, conns: map[uint32][]*Connection{}, all: map[*Connection]struct{}{}, groups: map[membership]*member{},
-		closing: make(chan struct{}), held: map[membership]struct{}{}, closeTimeout: DefaultCloseTimeout, abandonedConns: map[*Connection]struct{}{}}
+		closing: make(chan struct{}), held: map[membership]struct{}{}, closeTimeout: DefaultCloseTimeout, abandonedConns: map[*Connection]struct{}{},
+		closeDone: make(chan struct{})}
 	for _, o := range opts {
 		o(e)
 	}
@@ -365,8 +370,12 @@ func (e *Endpoint) Close() error {
 // abandoned at once. When it abandoned goroutines, Shutdown returns an
 // error that matches ethernetip.ErrClosed and the error of the bound that
 // ended, when one did, with their number; otherwise the error of closing
-// the socket. Shutdown runs no application code on its caller. Shutdown
-// and Close are idempotent. The methods of a Conn of the application's
+// the socket. Shutdown runs no application code on its caller. Close is
+// safe to call more than once and from multiple goroutines, and so is
+// Shutdown: a later call waits for the first to return, within its own
+// bound, and then returns nil (past its bound, an error that matches
+// ErrClosed and ctx's error); called from application code that the
+// library runs, it returns nil at once. The methods of a Conn of the application's
 // are application code: Shutdown waits for them within its bound, off its
 // caller, also when called from application code (a Conn may not close its
 // endpoint), and returns the error of its Close, or one that matches
@@ -398,9 +407,13 @@ func (e *Endpoint) shutdown(ctx context.Context) (n uint64, cause, err error) {
 	e.mu.Lock()
 	if e.closed {
 		e.mu.Unlock()
+		if err := closewait.Wait(ctx, e.closeDone, appframe.Inside()); err != nil {
+			return 0, nil, fmt.Errorf("%w: the first Shutdown has not returned: %w", ethernetip.ErrClosed, err)
+		}
 		return 0, nil, nil
 	}
 	e.closed = true
+	defer close(e.closeDone)
 	close(e.closing)
 	// Every connection, those that only produce too.
 	conns := make([]*Connection, 0, len(e.all))

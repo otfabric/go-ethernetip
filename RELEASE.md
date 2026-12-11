@@ -86,6 +86,20 @@ Closes the gaps of the repository audit against otfabric/engineering policy
 - `eds`: a parameter default out of the range of `int64` is refused before
   it is converted (the conversion was done first, though its result was
   then discarded).
+### Lifecycle
+
+- Close is safe to call more than once and from multiple goroutines
+  (lifecycle.md, Close contract). A later `Close` or `Shutdown` of
+  `server.Server`, `client.Client`, `client.Conn`, `scanner.Scanner`,
+  `scanner.IO`, `implicit.Endpoint` and `implicit.Connection` now waits
+  for the first to return, within its own bound. Before, it returned nil
+  at once, possibly before the first had released the resources. Called
+  from application code that the library runs, it still returns at once.
+  Past its bound it returns an error that matches `ErrClosed` and the
+  context's error.
+- `client.Client` has `Done` and `Err`: the channel is closed when the
+  first `Close` returned, and `Err` then matches `ErrClosed`. A lost
+  session does not end a client.
 
 ### Scanner
 

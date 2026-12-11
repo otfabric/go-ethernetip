@@ -39,7 +39,9 @@ import (
 	"github.com/otfabric/go-ethernetip/client"
 	"github.com/otfabric/go-ethernetip/encap"
 	"github.com/otfabric/go-ethernetip/implicit"
+	"github.com/otfabric/go-ethernetip/internal/appframe"
 	"github.com/otfabric/go-ethernetip/internal/callback"
+	"github.com/otfabric/go-ethernetip/internal/closewait"
 	"github.com/otfabric/go-ethernetip/internal/iohook"
 	"github.com/otfabric/go-ethernetip/internal/latest"
 	"github.com/otfabric/go-ethernetip/internal/logx"
@@ -57,6 +59,8 @@ type Scanner struct {
 	mu     sync.Mutex
 	ios    map[*IO]bool
 	closed bool
+	// closeDone is closed when the first Shutdown returns.
+	closeDone chan struct{}
 
 	// wg counts the goroutine of logLane, which writes the entries of
 	// laneLog: the delivery lanes log an OnInput that did not return
@@ -164,7 +168,8 @@ func New(c *client.Client, opts ...Option) (*Scanner, error) {
 		}
 	}
 	s := &Scanner{c: c, ep: o.ep, log: logx.New(o.logger, "scanner", "remote", c.Addr()), ios: map[*IO]bool{},
-		after: time.After, now: time.Now, rnd: rand.Int64N, closeTimeout: o.closeTimeout, accounts: map[account]struct{}{}}
+		after: time.After, now: time.Now, rnd: rand.Int64N, closeTimeout: o.closeTimeout, accounts: map[account]struct{}{},
+		closeDone: make(chan struct{})}
 	s.logLane = logx.NewLane(&s.wg)
 	s.laneLog = s.log.OnLane(s.logLane)
 	if s.ep == nil {
@@ -218,7 +223,14 @@ func (s *Scanner) Close(ctx context.Context) error {
 // once, and Shutdown waits for them and for the reports within the same
 // deadline, past which it counts them as abandoned too, and the
 // Forward_Closes are canceled. Shutdown runs no application code on its
-// caller. Shutdown and Close are idempotent.
+// caller.
+//
+// Close is safe to call more than once and from multiple goroutines, and
+// so is Shutdown. A later call waits for the first to return, within its
+// own bound (ctx and WithCloseTimeout), and then returns nil; past its
+// bound it returns an error that matches ethernetip.ErrClosed and ctx's
+// error. Called from application code that the library runs, a later call
+// returns nil at once: the first may be waiting for its goroutine.
 func (s *Scanner) Shutdown(ctx context.Context) error {
 	n, cause, err := s.shutdown(ctx)
 	if n > 0 {
@@ -240,9 +252,13 @@ func (s *Scanner) shutdown(ctx context.Context) (n uint64, cause, err error) {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
+		if err := closewait.Wait(wctx, s.closeDone, appframe.Inside()); err != nil {
+			return 0, nil, fmt.Errorf("%w: the first Shutdown has not returned: %w", ethernetip.ErrClosed, err)
+		}
 		return 0, nil, nil
 	}
 	s.closed = true
+	defer close(s.closeDone)
 	ios := make([]*IO, 0, len(s.ios))
 	for io := range s.ios {
 		ios = append(ios, io)
@@ -612,6 +628,10 @@ type IO struct {
 	closed     bool
 	done       chan struct{}
 	stopping   chan struct{}
+	// closeCalled is set by the first Close; closeDone is closed when it
+	// returns.
+	closeCalled bool
+	closeDone   chan struct{}
 	// wg counts the reopen goroutine and the lane's goroutine, and the
 	// application code they run (internal/workers); rg counts the
 	// goroutines of Close's report of StateDisconnected and of its
@@ -625,7 +645,7 @@ func (s *Scanner) Open(ctx context.Context, cfg IOConfig) (*IO, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
-	io := &IO{s: s, cfg: cfg, out: make([]byte, cfg.OutputSize), run: !cfg.Idle, done: make(chan struct{}), stopping: make(chan struct{})}
+	io := &IO{s: s, cfg: cfg, out: make([]byte, cfg.OutputSize), run: !cfg.Idle, done: make(chan struct{}), stopping: make(chan struct{}), closeDone: make(chan struct{})}
 	io.lane = latest.NewIn(&io.wg, io.deliver)
 	copy(io.out, cfg.Output)
 	s.mu.Lock()
@@ -1283,11 +1303,28 @@ func (io *IO) Stats() implicit.Stats {
 // abandoned too, and the Forward_Close is canceled. Close runs no
 // application code on its caller. On a connection that ended by a
 // timeout, Close only waits for an OnInput call still in progress,
-// likewise. Close is idempotent: of concurrent calls, one closes the
-// connection and the others return nil.
+// likewise.
+//
+// Close is safe to call more than once and from multiple goroutines. A
+// later call waits for the first to return, within its own bound (ctx and
+// WithCloseTimeout), and then returns nil; past its bound it returns an
+// error that matches ethernetip.ErrClosed and ctx's error. Called from
+// application code that the library runs (OnState, OnInput), a later call
+// returns nil at once: the first may be waiting for its goroutine.
 func (io *IO) Close(ctx context.Context) error {
 	wctx, cancel := context.WithTimeout(ctx, io.s.closeTimeout)
 	defer cancel()
+	io.mu.Lock()
+	later := io.closeCalled
+	io.closeCalled = true
+	io.mu.Unlock()
+	if later {
+		if err := closewait.Wait(wctx, io.closeDone, appframe.Inside()); err != nil {
+			return fmt.Errorf("%w: the first Close has not returned: %w", ethernetip.ErrClosed, err)
+		}
+		return nil
+	}
+	defer close(io.closeDone)
 	_, err := io.finishClose(io.stopClose(io.beginClose(), wctx), wctx)
 	return err
 }
