@@ -121,7 +121,7 @@ Run reports whether the last data consumed from a connection said run (output as
 func (a *Assembly) SetData(data []byte) error
 ```
 
-SetData replaces the data; it must be exactly Size octets. Connections producing the assembly send it from their next interval on.
+SetData replaces the data; it must be exactly Size octets. data is copied: the caller may reuse it. Connections producing the assembly send it from their next interval on.
 
 #### func (Assembly) Size
 

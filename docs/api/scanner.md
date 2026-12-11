@@ -108,7 +108,7 @@ Input returns a copy of the last input (T->O) data, whether it said run, and whe
 func (io *IO) SetOutput(data []byte) error
 ```
 
-SetOutput sets the output (O->T) data, sent from the next interval on. It must be exactly OutputSize octets.
+SetOutput sets the output (O->T) data, sent from the next interval on. It must be exactly OutputSize octets. data is copied: the caller may reuse it.
 
 #### func (IO) SetRun
 

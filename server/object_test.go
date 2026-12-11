@@ -640,14 +640,15 @@ func TestAssemblyAPI(t *testing.T) {
 // the next request may overwrite: the test logs whether it did.
 func TestSetDataLifetime(t *testing.T) {
 	s := startServer(t)
-	var kept, copied []byte
+	var copied []byte
 	o := NewObject(0x0300, 1)
 	o.AddInstance(1).SetAttribute(1, Attribute{
 		Get: func() []byte { return append([]byte(nil), copied...) },
 		Set: func(data []byte) cip.GeneralStatus {
-			if kept == nil {
-				kept = data
-			}
+			// data is borrowed for the call: Set keeps a copy. Whether the
+			// server reuses the buffer behind data for the next request is
+			// not part of the contract, so a slice kept without a copy is
+			// not checked.
 			copied = append(copied[:0], data...)
 			return cip.StatusSuccess
 		},
@@ -670,5 +671,4 @@ func TestSetDataLifetime(t *testing.T) {
 	if r := p.get(0x0300, 1, 1); !bytes.Equal(r.Data, first) {
 		t.Fatalf("Get after the next request = %x, want %x", r.Data, first)
 	}
-	t.Logf("slice kept by Set without a copy, after the next request: %x (overwritten: %v)", kept, !bytes.Equal(kept, first))
 }

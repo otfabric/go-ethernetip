@@ -30,6 +30,10 @@ Closes the gaps of the repository audit against otfabric/engineering policy
   packet format items, EPATH segments, Get_Attribute_List attributes).
 - Package documentation for `cip` and `server`.
 - TESTING.md: the note on where `OnData` runs is corrected; it was stale.
+- Data ownership (SAFE-R02): API.md has a table of who owns the data at
+  each surface (decoders alias their input, client replies and `Input`
+  are copies, setters copy, callbacks borrow) with the test of each.
+  `Assembly.SetData` and `IO.SetOutput` say that they copy.
 
 ### Tests
 
@@ -54,6 +58,10 @@ Closes the gaps of the repository audit against otfabric/engineering policy
   causes: `TestBlockedOnDataKeepsConnections` (a 100 ms timeout across a
   round's waits) and `TestHostileNestingDepth` (a 3 s wall-clock bound on
   linear work of about 40 ms).
+- Aliasing tests (SAFE-R02): `TestOnDataBorrowed`, `TestOnInputBorrowed`,
+  `TestInputOwned`, `TestResponseDataOwned` (unconnected, Class 3, `Do`),
+  `TestAssemblyDataCopied`, `TestSetProducedCopies`, `TestSetOutputCopies`.
+  `TestSetDataLifetime` no longer logs a result it does not check.
 
 ### Errors
 
