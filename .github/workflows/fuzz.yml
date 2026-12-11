@@ -71,8 +71,9 @@ jobs:
           path: "**/testdata/fuzz/"
           if-no-files-found: warn
 
-  # The codecs, the Logix and the EDS packages with a 32-bit int, run
-  # natively on linux/amd64.
+  # Every package with a 32-bit int (testing.md, Platform width), run
+  # natively on linux/amd64; the interop suite needs Docker and its build
+  # tag, and is not built.
   test-386:
     name: Test (GOARCH=386)
     runs-on: ubuntu-latest
@@ -82,6 +83,33 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - run: go test -count=1 ./cip ./encap ./implicit ./logix ./eds
+      - run: go test -count=1 ./...
         env:
           GOARCH: "386"
+
+  # A failure on main is a finding (TESTING.md, "Failures on main"): a
+  # scheduled run with a failed or timed-out job opens an issue, or
+  # comments on the one still open, so it cannot pass unnoticed.
+  report:
+    name: Report a scheduled failure
+    needs: [discover, fuzz, test-386]
+    if: ${{ always() && github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: "Scheduled ${{ github.workflow }} failed on main"
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          body="Run $RUN on ${GITHUB_SHA::7} did not pass. A failure on main is a finding: close this issue only when its cause is known and fixed (TESTING.md, Failures on main)."
+          n=$(gh issue list --state open --search "in:title \"$TITLE\"" --json number,title --jq 'map(select(.title == env.TITLE)) | .[0].number // empty')
+          if [ -n "$n" ]; then
+            gh issue comment "$n" --body "$body"
+          else
+            gh issue create --title "$TITLE" --label bug --body "$body"
+          fi

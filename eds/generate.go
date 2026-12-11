@@ -490,8 +490,12 @@ func (g *gen) resolve(v string) (int64, bool) {
 				return 0, false
 			}
 			x, err := number(p.Default)
-			// Out of the range of int64, the conversion is not defined.
-			return int64(x), err == nil && math.Abs(x) < 1<<63
+			// Out of the range of int64 (or NaN) the conversion is not
+			// defined: check before converting.
+			if err != nil || !(math.Abs(x) < 1<<63) {
+				return 0, false
+			}
+			return int64(x), true
 		case "assem":
 			a, ok := g.asms[n]
 			return int64(a.Size), ok && a.Size > 0

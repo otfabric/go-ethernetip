@@ -44,6 +44,11 @@ Closes the gaps of the repository audit against otfabric/engineering policy
 - The interop result record (`interop/results/matrix.json`) names the image
   digest of every reference implementation, and INTEROPERABILITY.md shows
   them.
+- Failures on main (TEST-R01): TESTING.md says how a failure on `main` is
+  handled. A failed or timed-out scheduled run (`fuzz.yml`, `interop.yml`)
+  now opens an issue, or comments on the open one. The nightly failures
+  of 2026-11-15 to 11-29 are recorded (#66, #67).
+- The nightly `GOARCH=386` job runs every package, not only the codecs.
 
 ### Errors
 
@@ -56,6 +61,18 @@ Closes the gaps of the repository audit against otfabric/engineering policy
   `server.New` and `scanner.New` ("server: I/O endpoint: implicit: listen
   udp4 …", "scanner: I/O endpoint: …") and `implicit.Listen`. The
   `*net.OpError` is still wrapped, so `errors.As` finds it.
+
+### Fixes
+
+- `client`: a `Connect` whose deadline passed during the dial or the TLS
+  handshake failed with an error that did not match `ErrTimeout`, which
+  ERRORS.md promises for every deadline (it matched only
+  `ErrConnectFailed` and `context.DeadlineExceeded`). It now matches all
+  three, like a deadline in the RegisterSession exchange. A cancellation
+  is still not a timeout. Found by the 32-bit test run below.
+- `eds`: a parameter default out of the range of `int64` is refused before
+  it is converted (the conversion was done first, though its result was
+  then discarded).
 
 ---
 

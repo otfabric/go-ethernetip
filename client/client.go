@@ -594,7 +594,7 @@ func (c *Client) dial(ctx context.Context) (*session, error) {
 func (c *Client) dialTransport(ctx context.Context) (r dialResult) {
 	conn, err := c.opts.dialer.DialContext(ctx, "tcp", c.addr)
 	if err != nil {
-		r.err = fmt.Errorf("%w: %w", ethernetip.ErrConnectFailed, err)
+		r.err = fmt.Errorf("%w: %w", ethernetip.ErrConnectFailed, timedOut(ctx, err))
 		return r
 	}
 	if conn == nil {
@@ -613,7 +613,7 @@ func (c *Client) dialTransport(ctx context.Context) (r dialResult) {
 		tc := tls.Client(conn, cfg)
 		if err := tc.HandshakeContext(ctx); err != nil {
 			r.handshakeErr = err
-			r.err = fmt.Errorf("%w: TLS handshake: %w", ethernetip.ErrConnectFailed, err)
+			r.err = fmt.Errorf("%w: TLS handshake: %w", ethernetip.ErrConnectFailed, timedOut(ctx, err))
 			return r
 		}
 		clock.freeze()
@@ -672,6 +672,17 @@ func (c *Client) dialTransport(ctx context.Context) (r dialResult) {
 	_ = conn.SetDeadline(time.Time{})
 	r.conn = conn
 	return r
+}
+
+// timedOut marks err, the failure of a dial or of a TLS handshake bounded by
+// ctx, with ethernetip.ErrTimeout when ctx's deadline passed or the
+// connection reported a timeout, as for the RegisterSession exchange.
+func timedOut(ctx context.Context, err error) error {
+	var ne net.Error
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.As(err, &ne) && ne.Timeout() {
+		return fmt.Errorf("%w: %w", ethernetip.ErrTimeout, err)
+	}
+	return err
 }
 
 // deadline bounds ctx by the client's timeout.

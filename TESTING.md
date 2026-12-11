@@ -40,15 +40,35 @@ other over loopback TCP and UDP; no mocks stand in for the network.
   at 97 %).
 - Capture tests read only committed files: no download, no network.
 
+## Failures on main
+
+A test that fails on `main`, in a merge commit's run or in a scheduled
+run, is a finding (TEST-R01), not noise:
+
+- It is recorded in an issue. Scheduled runs (`fuzz.yml`, `interop.yml`)
+  do that themselves: a failed or timed-out job opens an issue titled
+  "Scheduled <workflow> failed on main" with the label `bug`, or comments
+  on the one still open.
+- A rerun may unblock work, but "it passed on rerun" is not a cause. The
+  issue stays open until the failure has been reproduced (repeated under
+  CPU contention if it is rare: `make stress`, `-count=N`, `-cpu=1,2,8`)
+  and the code or the test fixed.
+- A failing fuzz input is committed under `testdata/fuzz/` with the fix
+  (the job uploads it as an artifact).
+
+Past failures: the nightly `Fuzz (long)` run failed from 2026-11-15 to
+2026-11-29, for a harness defect of the 32-bit job and a fuzz job that
+outgrew its timeout ([#66](https://github.com/otfabric/go-ethernetip/issues/66),
+[#67](https://github.com/otfabric/go-ethernetip/issues/67), both fixed).
+
 ## Platforms
 
 CI runs the unit, e2e, chaos and stress suites natively on Linux amd64 and
 arm64, macOS amd64 and arm64, and Windows amd64 and arm64 (job
 "platforms"; with the race detector everywhere but Windows arm64, which
 Go's race detector does not support), and cross-compiles for FreeBSD and 32-bit ARM Linux (`make
-cross`; built, not tested). Nightly, `fuzz.yml` runs the tests of `cip`,
-`encap`, `implicit`, `logix` and `eds` with `GOARCH=386` (a 32-bit
-`int`) on Linux amd64. Multicast membership uses `IP_ADD_MEMBERSHIP`
+cross`; built, not tested). Nightly, `fuzz.yml` runs the tests of every
+package with `GOARCH=386` (a 32-bit `int`) on Linux amd64. Multicast membership uses `IP_ADD_MEMBERSHIP`
 on Unix and Windows; on other systems it reports `ErrUnsupported`. The
 interop suite needs Docker and runs on Linux amd64 and arm64.
 
