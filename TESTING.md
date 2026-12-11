@@ -71,7 +71,7 @@ the OT Fabric testing standard): `client.Client` (C), `client.Conn` (Cn),
 | L8 Response after a reconnect | — (a session's pending requests and connections belong to that session; sender contexts come from a counter that does not repeat) | no test that a reply of the old session completes nothing |
 | L9 A callback calls a public method | S `TestHandlerCallsServer`; Sc, IO `TestCallbacksCallMethods` (`OnInput`, `OnState`); E, IC `TestCallbacksCallConnection` (`OnData`, `OnTimeout`); C `TestOnPacketSentSendsRequest` (a request from `Metrics.OnPacketSent`); S `TestListenerCallsServer` (an application listener's `Close` and `Addr` call the server); `logix.TagServer` `TestTagServerCheckReadCallsTagServer` (`Set`, `Get` and `AddTag` from `CheckRead`); C `TestStateHandlerCallsConnect` (`Connect` from the state handler at every state), `TestStateHandlerRequestAtConnected` (a request from it at `StateConnected`) | — |
 | L10 A callback calls Close | IO `TestOnStateCallsClose` (`IO.Close` and `Scanner.Close` from `OnState`, with and without `Reconnect`); IC `TestCallbacksCallConnection` (`Connection.Close` from `OnData` and `OnTimeout`); E, IC `TestCloseFromOnData` (`Connection.Close` and `Endpoint.Close` from `OnData`); IO `TestReopenOnStateCallsClose` (`IO.Close` and `Scanner.Close` from `OnState` on the reopening goroutine); Sc `TestOnInputCallsScannerClose` (`Scanner.Close`, with the scanner's own endpoint, from `OnInput`); S `TestHandlerCallsClose` (`Server.Close` from the handler of an unconnected and of a Class 3 request); C `TestOnPacketSentCallsClose` (`Client.Close` from `Metrics.OnPacketSent`); S `TestUDPCallbackCallsClose` (`Server.Close` from the Authorizer's UDP discovery decision and from the security events of the UDP socket); E `TestDropHookCallsClose` (`Endpoint.Close` from `IOMetrics.OnIODropped`); E, IC `TestOnTimeoutCallsClose` (`Endpoint.Close` and `Connection.Close` from `OnTimeout`), C `TestReaderHookCallsClose` (`Client.Close` from `OnPacketReceived`), `TestDecodeErrorHookCallsClose` (`Client.Close` from `OnDecodeError`), `TestLossHandlerCallsClose` (`Client.Close` from the state handler that reports a lost session). That such a `Close` still waits for the other goroutines, and that a `Close` on another goroutine waits for a callback in progress while its bound (`WithCloseTimeout`) is not over (it returns only once the callback returned, no goroutine is left and nothing is abandoned): C `TestCloseWaitsForLossReport` (the state handler that reports a lost session); IO `TestCloseWaitsForReopenOnState` (`OnState` on the reopening goroutine); S `TestCloseWaitsForHandler` (an unconnected and a Class 3 request, and `Server.Close` from a handler for the handler of another session). That past the bound `Close` and `Shutdown` return while a callback blocks, which is counted (`Abandoned`) and the only goroutine left, whose result is not used, and after which no goroutine is left (C11, C7): S `TestCloseAbandonsHandler`, `TestCloseAbandonsListenerAccept` (the `Accept` of the application's listener; the connection it returns afterwards is closed, not served), `TestCloseAbandonsTLSHandshake` (a TLS callback of the handshake; the connection is not served); E, IC `TestCloseAbandonsCallback`; Sc, IO `TestCloseAbandonsReopen` (a reopen attempt held by the client's `Dialer`; what it opens afterwards is closed again); Sc `TestCloseAbandonsOwnEndpointCallback` (application code on the scanner's own endpoint); Sc `TestShutdownAbandonsReopenOnState` (`OnState` on the reopening goroutine; nothing reported after it); C `TestShutdownAbandonsLossReport` (the state handler that reports a lost session; `OnDisconnect` is not called after it); S `TestShutdownBoundedByCloseReports` (the report of a connection Shutdown ends). That `Server.Close` waits within its bound for a report of `LimitTCPConnections` in progress, and past it counts it (`Abandoned`), the only goroutine left until it returns, after which nothing more is reported (C11): S `TestTCPLimitReportAbandonedAtClose`. That `Server.Close` waits within its bound for a UDP discovery decision in progress, and past it counts it (`Abandoned`, `AbandonedRunning`), the only goroutine left until it returns, whose late allow answers nothing (C7, C11): S `TestUDPDecisionAbandonedAtClose`. That `Endpoint.Close` waits within its bound for an `OnIODropped` call in progress, and past it counts it (`Abandoned`), the only goroutine left until it returns (C11): E `TestCloseAbandonsDropHook`. That `Client.Close` waits for an `OnDecodeError` or `OnPacketReceived` call in progress within its bound, and past it counts it, the only goroutine left until it returns, after which nothing is reported (C11): C `TestCloseWaitsForDropReport`, `TestShutdownAbandonsDropReport`, `TestShutdownAbandonsPacketReport`. That `Endpoint.Close` and `Connection.Close` wait for an `OnTimeout` call in progress on a connection that timed out, so that none runs after they returned: E, IC `TestCloseWaitsForOnTimeout`. That `Server.Close` waits within its bound for the report of a Class 3 timeout in progress, and past it counts it (`Abandoned`, `AbandonedRunning`), the only goroutine left until it returns (C11): S `TestClass3TimeoutReportAtClose`. That a `Close` waits within its bound for an I/O `OnWrite`, an `OnInput` or an `OnData` in progress on another goroutine, and past it counts it (`Abandoned`, `AbandonedRunning`); called from it, it does not wait for itself; nothing is delivered after (C11): S `TestCloseAbandonsIOOnWrite`; Sc `TestScannerCloseAbandonsOnInput`; IC `TestCloseWaitsForOnDataWithinBound`, `TestCloseFromOnData`; C `TestBlockedPacketHookKeepsReplies` (`OnPacketReceived`); `internal/latest` `TestCloseAbandons`, `TestCloseFromDeliver` | `IO.Close` and `Scanner.Close` do not wait for an `OnState` call in progress on an application goroutine (the caller of `Open` or `Close`; `IOConfig.OnState`) |
-| L11 Slow callback | documented: callbacks must not block (API.md); C `TestConnectWaitersBounded` (a `Dialer` that ignores its context holds only its own attempt: another `Connect` and a request reconnecting with `WithAutoReconnect` return within their context), `TestConnectWaiterGetsFailure`; C `TestOnPacketSentBlocks` (another request of the session and `Close` complete while `OnPacketSent` blocks); `logix.TagServer` `TestTagServerCheckReadBlocks` (`Set`, a write and a read of another session complete while `CheckRead` blocks); S `TestUDPDecisionBlocks` (another peer's UDP discovery is answered while the Authorizer blocks on one), `TestUDPEventsBounded` (discovery is answered while the security events block), `TestUDPEventsExit` (events that end their goroutine are followed by a new one); E `TestDropHookBlocks` (an established connection receives its data for ten of its timeouts while `OnIODropped` blocks, and the drops meanwhile are coalesced); C `TestDecodeErrorHookBlocks` (requests past malformed and foreign packets are answered while `OnDecodeError` blocks; the drops are counted, `Client.Drops`, and their reports coalesced); Sc `TestBlockedOnWriteTimesOutNothing` (a blocked I/O `OnWrite` at the target times out neither its connection nor another one, and the outputs it misses are counted); S `TestIOWriteDoesNotWaitForOnWrite`, Sc `TestInputDoesNotWaitForOnInput`, `internal/latest` `TestSupersede` (data is stored at once and the latest is delivered next) | otherwise no test; `implicit.Config.OnData` and `Produce` run on the cyclic goroutines (an engine hook: copy and return) |
+| L11 Slow callback | documented: callbacks must not block (API.md); C `TestConnectWaitersBounded` (a `Dialer` that ignores its context holds only its own attempt: another `Connect` and a request reconnecting with `WithAutoReconnect` return within their context), `TestConnectWaiterGetsFailure`; C `TestOnPacketSentBlocks` (another request of the session and `Close` complete while `OnPacketSent` blocks); `logix.TagServer` `TestTagServerCheckReadBlocks` (`Set`, a write and a read of another session complete while `CheckRead` blocks); S `TestUDPDecisionBlocks` (another peer's UDP discovery is answered while the Authorizer blocks on one), `TestUDPEventsBounded` (discovery is answered while the security events block), `TestUDPEventsExit` (events that end their goroutine are followed by a new one); E `TestDropHookBlocks` (an established connection receives its data for ten of its timeouts while `OnIODropped` blocks, and the drops meanwhile are coalesced); C `TestDecodeErrorHookBlocks` (requests past malformed and foreign packets are answered while `OnDecodeError` blocks; the drops are counted, `Client.Drops`, and their reports coalesced); Sc `TestBlockedOnWriteTimesOutNothing` (a blocked I/O `OnWrite` at the target times out neither its connection nor another one, and the outputs it misses are counted); S `TestIOWriteDoesNotWaitForOnWrite`, Sc `TestInputDoesNotWaitForOnInput`, `internal/latest` `TestSupersede` (data is stored at once and the latest is delivered next) | otherwise no test. `implicit.Config.OnData` runs on a goroutine of its connection, never on the endpoint's receiving goroutine: a slow `OnData` delays neither reception nor timeouts, and data a newer datagram replaced is counted (`missed`, `Stats.Overwritten`); the connection's production and the library's own consume hook (`internal/iohook`) run on the cyclic goroutines |
 | L12 Queue at capacity | C `TestMaxPendingCorrelation`; S `TestDelayedDiscoveryBound`, `TestTCPConnectionLimit`, `TestForwardOpenLimits`, `TestMaxConnectionsPerOriginator`, `TestTCPLimitReportBounded` (connections refused while a report of `LimitTCPConnections` runs are closed at once and counted into the next, `SecurityEvent.Count`), `TestUDPDecisionBudget` (eight senders fill the UDP discovery decisions in progress, a ninth is refused at `LimitDiscoveryDecisions`), `TestUDPSenderShare` (one sender with stalled decisions holds at most its share, `LimitDiscoveryDecisionsPerSender`), `TestUDPSenderShareLeavesOthers`, `TestUDPSenderShareIPv6Prefix` (an IPv6 /64 is one sender, an IPv4-mapped address its IPv4 address), `TestUDPEventsBounded` (security events of the UDP socket waiting, `Server.DroppedEvents`); E `TestDropHookBlocks` (drop reports waiting: one per reason, `DropReportsCoalesced`), `TestDropAllocations` (a drop allocates nothing more with `IOMetrics` than without); e2e `TestStressSessionLimit` | — |
 | L13 Concurrent sessions | S `TestHostileForeignSessionHandle`, `TestForwardCloseOtherOriginator`, `TestConcurrentOwners`; e2e `TestStressSharedSession`, `TestStressManyClients` | — |
 | L14 Failure during construction | C `TestDialFailures`, `TestHostileRegisterReplies`; S `TestListenErrors`, `TestIOEndpointFailure`, `TestTLSHandshakeFailureReleasesSlot`; E, IC `TestOpenErrors`, `TestMulticastJoinFailure`, `TestEndpointClose`; Sc `TestOpenWithoutTarget`, `TestReplyAPIs`, `TestForwardOpenReplyConnectionID`; the leak checks of each package | — |
@@ -174,35 +174,51 @@ Letters as above; `logix.TagServer` (TS) runs inside a server.
 
 ## Benchmarks
 
-On an Apple M-series laptop (darwin/arm64, Go 1.27, loopback), from
-`make bench`:
+Measured on 2026-12-11 at commit 682da56 (with the benchmarks' `b.Loop`
+form), on an Apple M1 (darwin/arm64), Go 1.27.5, loopback, on an otherwise
+idle machine: `make bench`, which runs
 
-| Benchmark | Result |
-|---|---|
-| EPATH encode (6 segments) | 77 ns, 0 allocs |
-| EPATH decode | 484 ns, 9 allocs |
-| Request encode / decode | 48 ns, 0 allocs / 175 ns, 4 allocs |
-| Response decode | 31 ns, 0 allocs |
-| Forward_Open encode + decode | 412 ns |
-| Encapsulation packet encode (500 octets) | 45 ns, 0 allocs |
-| `ReadPacket` (500 octets) | 66 ns, 0 allocs |
-| I/O datagram decode | 30 ns, 1 alloc |
-| I/O receive path (decode, checks, callback) | 138–417 ns, 2 allocs (72 B)\* |
-| Explicit request round trip (unconnected) | 30 µs |
-| Explicit request round trip (Class 3) | 31 µs |
-| Shared session, 8 in flight | 11 µs per request |
-| One session per goroutine | 12 µs per request |
-| Multiple Service Packet of 16 requests | 127 µs |
-| Logix read of 1000 INT (Class 3, 2000 octets) | 34 µs |
+```sh
+go test -count=6 -run='^$' -bench=. -benchmem ./cip ./encap ./implicit ./e2e > bench.txt
+go run golang.org/x/perf/cmd/benchstat@v0.0.0-20261209194708-331cfee220ce bench.txt
+```
 
-\* Measured on an Apple M1 (darwin/arm64), Go 1.27.4, on 2026-11-14, for
-v0.8.0: `go test -run '^$' -bench 'BenchmarkConsume$' -benchtime 2s
-./implicit`, fifteen runs interleaved with fifteen of v0.7.1's code on a
-loaded machine (load average 15 to 21), the range of the fifteen. v0.7.1
-measured 139–465 ns in the same runs (109–153 ns on an idle machine): the
-lowest figures are the same, and the stop of a callback that does not
-return normally adds no measurable cost. Every datagram of the benchmark
-is newer than the last and reaches the callback (`TestConsumeDatagram`).
+Each figure is benchstat's median of six runs, ± its 95% confidence
+interval. These are observed figures for this machine, not guarantees.
+
+| Benchmark | Time per operation | Allocations |
+|---|---|---|
+| EPATH encode (6 segments), `BenchmarkPathEncode` | 31.0 ns ± 17% | 0 |
+| EPATH decode, `BenchmarkPathDecode` | 183 ns ± 7% | 9 (312 B) |
+| Request encode / decode, `BenchmarkRequestEncode` / `Decode` | 18.5 ns ± 3% / 77.3 ns ± 1% | 0 / 4 (112 B) |
+| Response decode, `BenchmarkResponseDecode` | 13.3 ns ± 1% | 0 |
+| Forward_Open encode + decode, `BenchmarkForwardOpenRoundTrip` | 187 ns ± 6% | 7 (200 B) |
+| Multiple Service Packet of 16 requests, encode + split, `BenchmarkMultipleService` | 736 ns ± 1% | 20 |
+| Encapsulation packet encode (500 octets), `BenchmarkPacketEncode/500B` | 16.4 ns ± 10% | 0 |
+| `ReadPacket` (500 octets), `BenchmarkReadPacket/500B` | 30.0 ns ± 26% | 0 |
+| SendRRData decode, `BenchmarkDecodeRRData` | 19.7 ns ± 1% | 1 (64 B) |
+| I/O datagram encode / decode, `BenchmarkMessageEncode` / `Decode` | 49.9 ns ± 19% / 24.6 ns ± 19% | 3 / 1 |
+| I/O receive path (decode, checks, delivery), `BenchmarkConsume` | 95.0 ns ± 10% | 1 (64 B) |
+| Explicit request round trip (unconnected), `BenchmarkExplicitLatency` | 32.8 µs ± 14% | 30 |
+| Explicit request round trip (Class 3), `BenchmarkConnectedLatency` | 33.7 µs ± 9% | 30 |
+| Shared session, 8 × GOMAXPROCS goroutines, `BenchmarkSharedSessionThroughput` | 9.5 µs ± 1% per request | 28 |
+| One session per goroutine, `BenchmarkConcurrentClients` | 13.9 µs ± 11% per request | 28 |
+| Multiple Service Packet of 16 requests, round trip, `BenchmarkMultipleService16` | 41.9 µs ± 50% | 171 |
+| Logix read of 1000 INT (Class 3), `BenchmarkLogixReadArray` | 35.6 µs ± 13% | 35 |
+
+A wide interval (the Multiple Service Packet of 16 requests) is a noisy
+measurement: rerun it before drawing a conclusion from it. To compare two
+versions, run `make bench` on each on the same machine and pass both files
+to the same benchstat.
+
+An earlier comparison, kept as evidence for the v0.8.0 change it measured:
+on an Apple M1, Go 1.27.4, on 2026-11-14, `go test -run '^$' -bench
+'BenchmarkConsume$' -benchtime 2s ./implicit`, fifteen runs of v0.8.0
+interleaved with fifteen of v0.7.1's code on a loaded machine (load average
+15 to 21) gave 138–417 ns for v0.8.0 and 139–465 ns for v0.7.1 (109–153 ns
+on an idle machine): the stop of a callback that does not return normally
+added no measurable cost. Every datagram of the benchmark is newer than the
+last and reaches the callback (`TestConsumeDatagram`).
 
 Numbers depend on the machine; compare runs on the same one. No
 comparison with the reference implementations is published: they run in

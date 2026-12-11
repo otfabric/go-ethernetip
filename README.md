@@ -138,7 +138,7 @@ see where more interop or more features would help.
 | Structured logging, metrics | `Logger` (slog), `Metrics` | own logger | own logger | `logging` | `logging` | debug levels | `log/slog` | `print` | Java logging | not tested | not tested | console | not tested | counters (`Stats`) |
 | **Testing** | | | | | | | | | | | | | |  |
 | Tested against go-ethernetip ([matrix](INTEROPERABILITY.md#interop-matrix)) | — | 17 pass | 11 pass | 18 pass | 17 pass | 17 pass | 19 pass | 14 pass | 9 pass | 21 pass | 19 pass | 11 pass | 11 pass | 37 pass |
-| Tested against other stacks in CI | ✅ all thirteen, both directions | not tested | not tested | not tested | not tested | not tested | not tested | not tested | not tested | not tested | not tested | not tested | not tested | not tested |
+| Tested against other stacks in CI | ✅ all thirteen, in the roles each has: four both ways, eight as originator, one as target | not tested | not tested | not tested | not tested | not tested | not tested | not tested | not tested | not tested | not tested | not tested | not tested | not tested |
 | ODVA conformance tested | no, and no claim | not tested | not tested | not tested | not tested | not tested | not tested | not tested | not tested | not tested | not tested | not tested | not tested | not tested |
 
 ✅ = available in the roles the stack has · C = as originator (client,

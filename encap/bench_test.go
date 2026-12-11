@@ -27,7 +27,7 @@ func BenchmarkPacketEncode(b *testing.B) {
 			buf := make([]byte, 0, HeaderSize+len(data))
 			b.SetBytes(int64(HeaderSize + len(data)))
 			b.ReportAllocs()
-			for i := 0; i < b.N; i++ {
+			for b.Loop() {
 				var err error
 				if buf, err = (Packet{Header: Header{Command: CommandSendRRData, Session: 1}, Data: data}).AppendTo(buf[:0]); err != nil {
 					b.Fatal(err)
@@ -45,7 +45,7 @@ func BenchmarkReadPacket(b *testing.B) {
 			var buf []byte
 			b.SetBytes(int64(len(pkt)))
 			b.ReportAllocs()
-			for i := 0; i < b.N; i++ {
+			for b.Loop() {
 				r.Reset(pkt)
 				var err error
 				if _, buf, err = ReadPacket(r, buf, 0); err != nil {
@@ -60,7 +60,7 @@ func BenchmarkDecodeRRData(b *testing.B) {
 	pkt := benchRR(b, 500)
 	b.SetBytes(int64(len(pkt)))
 	b.ReportAllocs()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		if _, err := DecodeRRData(pkt[HeaderSize:]); err != nil {
 			b.Fatal(err)
 		}

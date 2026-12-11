@@ -7,11 +7,11 @@ Generated from the source of `github.com/otfabric/go-ethernetip` with `docsync a
 | Package | Synopsis |
 |---|---|
 | [github.com/otfabric/go-ethernetip](go-ethernetip.md) | Package ethernetip is the module root of a pure Go implementation of EtherNet/IP and the Common Industrial Protocol (CIP), the industrial Ethernet protocol of ODVA used by programmable controllers, I/O adapters, drives and sensors. |
-| [github.com/otfabric/go-ethernetip/cip](cip.md) |  |
+| [github.com/otfabric/go-ethernetip/cip](cip.md) | Package cip encodes and decodes the Common Industrial Protocol: data types, EPATH segments (Path), requests and responses of the Message Router (Request, Response), Multiple Service Packet, and the Connection Manager's Forward_Open and Forward_Close (ForwardOpen, ForwardClose). |
 | [github.com/otfabric/go-ethernetip/client](client.md) | Package client is an EtherNet/IP originator of explicit messages. |
 | [github.com/otfabric/go-ethernetip/eds](eds.md) | Package eds reads, validates, writes and generates Electronic Data Sheets: the text files (.eds) in which a device vendor describes an EtherNet/IP device's identity, parameters, assemblies and I/O connections. |
 | [github.com/otfabric/go-ethernetip/encap](encap.md) | Package encap is the EtherNet/IP encapsulation codec: the 24-octet header, the commands and their status codes, the common packet format (CPF) and the items of ListIdentity, ListServices and the connected and I/O messages. |
 | [github.com/otfabric/go-ethernetip/implicit](implicit.md) | Package implicit is EtherNet/IP implicit (I/O) messaging: the codec of Class 0 and Class 1 datagrams, a UDP Endpoint that receives them on port 2222 and dispatches them by connection ID, and the Connection that produces and consumes the data of one connection at its requested packet intervals, with sequence handling, run/idle and the inactivity watchdog. |
 | [github.com/otfabric/go-ethernetip/logix](logix.md) | Package logix implements the Rockwell Automation Logix extensions of CIP: symbolic tag services (Read Tag, Write Tag, their fragmented forms, Read-Modify-Write), the tag list of the Symbol object, the Template object and the decoding of structures (UDTs). |
 | [github.com/otfabric/go-ethernetip/scanner](scanner.md) | Package scanner is the originator (scanner) of EtherNet/IP implicit I/O connections: it opens Class 1 (or Class 0) connections to a target's assemblies with Forward_Open over a client session, exchanges their data cyclically over UDP, detects their timeout and, when asked to, reopens them. |
-| [github.com/otfabric/go-ethernetip/server](server.md) |  |
+| [github.com/otfabric/go-ethernetip/server](server.md) | Package server is an EtherNet/IP target (adapter) of explicit and implicit messages. |

@@ -114,9 +114,12 @@ coverage-pkg-check: coverage ## Fail when a package is below COVER_PKG_MIN
 cover: coverage ## Open coverage report in browser
 	@go tool cover -html=coverage.out
 
-bench: ## Run the codec and end-to-end benchmarks
+BENCHSTAT := golang.org/x/perf/cmd/benchstat@v0.0.0-20261209194708-331cfee220ce
+
+bench: ## Run the codec and end-to-end benchmarks six times into bench.txt and summarise them with benchstat
 	@echo "Running benchmarks"
-	@go test -count=1 -run='^$$' -bench=. -benchmem ./cip ./encap ./implicit ./e2e
+	@go test -count=6 -run='^$$' -bench=. -benchmem ./cip ./encap ./implicit ./e2e > bench.txt
+	@go run $(BENCHSTAT) bench.txt
 
 e2e: ## Run the end-to-end suite (client, scanner and server over loopback) with the race detector
 	@go test -count=1 -race ./e2e

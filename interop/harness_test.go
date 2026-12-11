@@ -414,16 +414,17 @@ func writeMatrix() {
 		}
 		return a.Feature < b.Feature
 	})
-	versions := map[string]string{}
+	versions, refs := map[string]string{}, map[string]string{}
 	for _, n := range append([]string{"opener", "cpppo", "eipscanner", "pycomm3"}, generic(genericClients)...) {
 		if !selected(n) {
 			continue
 		}
 		v, _ := dockerOut("run", "--rm", image(n), "version")
 		versions[n] = strings.TrimSpace(v)
+		refs[n] = image(n)
 	}
 	doc := map[string]any{"interopRelease": interopRelease, "generated": time.Now().UTC().Format(time.RFC3339),
-		"images": versions, "rows": matrix}
+		"images": versions, "refs": refs, "rows": matrix}
 	b, _ := json.MarshalIndent(doc, "", "  ")
 	_, self, _, _ := runtime.Caller(0)
 	_ = os.WriteFile(filepath.Join(filepath.Dir(self), "results", "matrix.json"), append(b, '\n'), 0o644)

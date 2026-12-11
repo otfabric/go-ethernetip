@@ -38,7 +38,8 @@ features are listed as not implemented.
 - Conformance requires ODVA's conformance test at an ODVA test service
   provider. **go-ethernetip is not conformance tested and makes no
   conformance or certification claim.** The interop results show behaviour
-  against four independent implementations, nothing more.
+  against thirteen independent implementations, in the directions each
+  supports ([INTEROPERABILITY.md](../INTEROPERABILITY.md)), nothing more.
 - EtherNet/IP, CIP and CIP Security are trademarks of ODVA.
 
 These are unresolved obligations for whoever ships a product built on the

@@ -20,7 +20,7 @@ func BenchmarkExplicitLatency(b *testing.B) {
 	ctx := context.Background()
 	b.ReportAllocs()
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		if _, err := c.GetAttributeSingle(ctx, cip.ClassIdentity, 1, 7); err != nil {
 			b.Fatal(err)
 		}
@@ -40,7 +40,7 @@ func BenchmarkConnectedLatency(b *testing.B) {
 	defer func() { _ = cn.Close(ctx) }()
 	b.ReportAllocs()
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		if _, err := cn.GetAttributeSingle(ctx, cip.ClassIdentity, 1, 7); err != nil {
 			b.Fatal(err)
 		}
@@ -100,7 +100,7 @@ func BenchmarkMultipleService16(b *testing.B) {
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		if _, err := c.MultipleService(ctx, reqs); err != nil {
 			b.Fatal(err)
 		}
@@ -127,7 +127,7 @@ func BenchmarkLogixReadArray(b *testing.B) {
 	b.SetBytes(2000)
 	b.ReportAllocs()
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		if _, err := lc.Read(ctx, "Big", 1000); err != nil {
 			b.Fatal(err)
 		}
