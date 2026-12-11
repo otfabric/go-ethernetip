@@ -34,6 +34,13 @@ Closes the gaps of the repository audit against otfabric/engineering policy
   each surface (decoders alias their input, client replies and `Input`
   are copies, setters copy, callbacks borrow) with the test of each.
   `Assembly.SetData` and `IO.SetOutput` say that they copy.
+- Catalog provenance (PROTO-R01): every entry of `cip/catalog.json` names
+  its source, and `make generate` refuses one without. The 187 entries
+  that had none (general status, Connection Manager extended status,
+  data types, device types) now cite them. The names were checked code by
+  code against Wireshark 5.0.0 (`packet-cip.c` value tables) and pycomm3
+  1.2.16, with 0x0133 from OpENer. CATALOG.md has a Source column in every
+  table.
 
 ### Tests
 
