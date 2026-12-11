@@ -651,12 +651,18 @@ func TestWiresharkDissects(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			out, err := exec.CommandContext(ctx, tshark, "-n", "-r", pcap, "-o", "tls.keylog_file:"+p.file("keys.log"),
+			// The fields are read from stdout only: tshark writes its own
+			// diagnostics to stderr (tshark 5.0 reports a missing JSON
+			// dictionary on every run), which are not dissection results.
+			var stderr strings.Builder
+			cmd := exec.CommandContext(ctx, tshark, "-n", "-r", pcap, "-o", "tls.keylog_file:"+p.file("keys.log"),
 				"-Y", "enip", "-T", "fields", "-E", "separator=;", "-E", "occurrence=a", "-E", "aggregator=,",
 				"-e", "tcp.srcport", "-e", "enip.command", "-e", "enip.status", "-e", "cip.service",
-				"-e", "cip.genstat", "-e", "cip.id.product_name", "-e", "enip.lir.name", "-e", "_ws.malformed", "-e", "_ws.expert.severity").CombinedOutput()
+				"-e", "cip.genstat", "-e", "cip.id.product_name", "-e", "enip.lir.name", "-e", "_ws.malformed", "-e", "_ws.expert.severity")
+			cmd.Stderr = &stderr
+			out, err := cmd.Output()
 			if err != nil {
-				t.Fatalf("tshark: %v\n%s", err, out)
+				t.Fatalf("tshark: %v\n%s%s", err, out, stderr.String())
 			}
 			commands := map[string]int{}
 			services := map[string]bool{}
@@ -705,9 +711,12 @@ func TestWiresharkDissects(t *testing.T) {
 
 			// Without the keys nothing is EtherNet/IP: the session was
 			// encrypted.
-			plain, err := exec.CommandContext(ctx, tshark, "-n", "-r", pcap, "-Y", "enip || cip", "-T", "fields", "-e", "frame.number").CombinedOutput()
+			stderr.Reset()
+			cmd = exec.CommandContext(ctx, tshark, "-n", "-r", pcap, "-Y", "enip || cip", "-T", "fields", "-e", "frame.number")
+			cmd.Stderr = &stderr
+			plain, err := cmd.Output()
 			if err != nil || strings.TrimSpace(string(plain)) != "" {
-				t.Fatalf("without the keys: %v\n%s", err, plain)
+				t.Fatalf("without the keys: %v\n%s%s", err, plain, stderr.String())
 			}
 		})
 	}
