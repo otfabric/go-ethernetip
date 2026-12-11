@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-11T08:21:32Z",
+  "generated": "2026-12-11T10:08:53Z",
   "images": {
     "cbsigma": "{\"adapter\":\"cbsigma\",\"adapterVersion\":\"v0.9.3\",\"contract\":\"1.0\",\"upstream\":\"cB-Sigma/enip\",\"upstreamRevision\":\"49d9fb246a82c8d3cd2d54e31a93b9b12ed642ef\",\"upstreamVersion\":\"0.2.1\"}",
     "cpppo": "{\"adapter\": \"cpppo\", \"adapterVersion\": \"v0.9.3\", \"contract\": \"1.0\", \"upstream\": \"cpppo\", \"upstreamRevision\": \"f7c224bbb2389bd26d0088eeb1a93db3a5c4858f\", \"upstreamVersion\": \"5.2.5\"}",
@@ -16,6 +16,21 @@
     "pylogix": "{\"adapter\": \"pylogix\", \"adapterVersion\": \"v0.9.3\", \"contract\": \"1.0\", \"upstream\": \"pylogix\", \"upstreamRevision\": \"0b67bdec05e74d49ea319f889c2ee4726f6eef03\", \"upstreamVersion\": \"1.1.7\"}"
   },
   "interopRelease": "v0.9.3",
+  "refs": {
+    "cbsigma": "ghcr.io/otfabric/ethernetip-interop-cbsigma@sha256:15eb2fcaed89585740b66510397c0651f206e201cf6f67765dc6af56e63c9dac",
+    "cpppo": "ghcr.io/otfabric/ethernetip-interop-cpppo@sha256:39ffb49d881f5e77ef39604c6c9bb12ceef23d40bd33528764bc8e280247eb56",
+    "eeip": "ghcr.io/otfabric/ethernetip-interop-eeip@sha256:14188710bc0033445c43ef182cde20e6e522d8b1a948fa4f805d3f7d04e37be3",
+    "eiprs": "ghcr.io/otfabric/ethernetip-interop-eiprs@sha256:9eb67248f72634dd90e653842447c63eb21b7ad1f0a539d5b149c3687e37ec57",
+    "eipscanner": "ghcr.io/otfabric/ethernetip-interop-eipscanner@sha256:89d03a298d757d84aadd8a337b800e95c2224a13462cbea02beb1dc4ed44e523",
+    "etherip": "ghcr.io/otfabric/ethernetip-interop-etherip@sha256:aa54069d594db9907f7e402778a0c378bdd8fd4b8f41f5f8c0d39b0cc3ba30e7",
+    "gologix": "ghcr.io/otfabric/ethernetip-interop-gologix@sha256:5d63c1edf9e8a93dd75514cbd6e9b782e850f1159b3f5d2aa5d3f9970734d8be",
+    "libplctag": "ghcr.io/otfabric/ethernetip-interop-libplctag@sha256:ad5095f5cfdeb7842b0ff8ef06e18679734a60764f7ead13b4c23ee5972f267e",
+    "lokieip": "ghcr.io/otfabric/ethernetip-interop-lokieip@sha256:3392d3d53fd27731d25faa4012901895f9b23216c90c769e49a0caf426acd522",
+    "nodeeip": "ghcr.io/otfabric/ethernetip-interop-nodeeip@sha256:3990801b37eaf4d4f4185eba9861a36cde07e070bbd14d40db34e6aac55a41f9",
+    "opener": "ghcr.io/otfabric/ethernetip-interop-opener@sha256:7617b9c58a7c1c7c034475e559fcae58b01f630a8b5729519e5193e85d167ab5",
+    "pycomm3": "ghcr.io/otfabric/ethernetip-interop-pycomm3@sha256:89faa71cc19b61d144da92231f09eb49099cd7eee4c3101cf7d0a6ca69066479",
+    "pylogix": "ghcr.io/otfabric/ethernetip-interop-pylogix@sha256:c219f41d04825c977eae7588627cd99293fd6b1f237ec7f2df64ac97f8a121ea"
+  },
   "rows": [
     {
       "feature": "Class 3 connected explicit messaging",

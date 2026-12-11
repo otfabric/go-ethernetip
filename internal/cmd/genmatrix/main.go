@@ -37,7 +37,10 @@ type matrix struct {
 	InteropRelease string            `json:"interopRelease"`
 	Generated      string            `json:"generated"`
 	Images         map[string]string `json:"images"`
-	Rows           []row             `json:"rows"`
+	// Refs are the images run, by reference name: repository and digest
+	// (or tag, for images built locally).
+	Refs map[string]string `json:"refs"`
+	Rows []row             `json:"rows"`
 }
 
 func main() {
@@ -202,7 +205,11 @@ func run(check bool) error {
 	sort.Strings(notes)
 	p("Notes:\n\n%s\n\nImages:\n\n", strings.Join(notes, "\n"))
 	for _, r := range refs {
-		p("- %s: `%s`\n", names[r], m.Images[r])
+		if ref := m.Refs[r]; ref != "" {
+			p("- %s: `%s`, image `%s`\n", names[r], m.Images[r], ref)
+		} else {
+			p("- %s: `%s`\n", names[r], m.Images[r])
+		}
 	}
 	p("%s", end)
 

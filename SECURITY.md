@@ -323,6 +323,33 @@ The server bounds what a peer can make it hold:
 - I/O datagrams from other addresses, of the wrong size, with old
   sequence numbers or unknown connection IDs are dropped (and counted).
 
+#### Limits at a glance
+
+Every bound on untrusted input, with its default and where it is set. A
+fixed bound is a constant of the library.
+
+| Input | Bound | Set by |
+|---|---|---|
+| Encapsulation packet (server) | 4096 octets | `server.WithMaxPacket` |
+| Encapsulation data, any packet | 65535 octets (its 16-bit length) | fixed (`encap.MaxData`) |
+| Common packet format items | 64 | fixed (`encap.MaxItems`) |
+| EPATH segments of one path | 256 | fixed (cip) |
+| Attributes of one Get_Attribute_List | 256 | fixed (server) |
+| Sessions | 64 | `server.WithMaxSessions` |
+| CIP connections | 128 (at most 65535) | `server.WithMaxConnections` |
+| CIP connections per originator address | off | `server.WithMaxConnectionsPerOriginator` |
+| TCP connections, before a session | 2 × sessions + 16 | follows `WithMaxSessions` |
+| Idle TCP connection | 120 s | `server.WithInactivityTimeout` |
+| UDP discovery decisions in progress | 32, of which 4 per sender | fixed (server) |
+| Delayed UDP ListIdentity replies | 256 | fixed (server) |
+| Security events waiting, per lane | 64 (then counted, `DroppedEvents`) | fixed (server) |
+| Log entries waiting | 256 (then counted, `DroppedLogEntries`) | fixed |
+| Multicast joins in progress on an application `Conn` | 16 | fixed (implicit) |
+| Logix read or write data (client) | 16 MiB | fixed (logix) |
+| Logix fragments of one read (client) | 65536 | fixed (logix) |
+| Logix template definition (client) | 1 MiB | fixed (logix) |
+| EDS file | 16 MiB, 16384 sections, 262144 entries, 4096 fields per entry, 1048576 fields | fixed (eds) |
+
 ### Application code that does not return
 
 A handler, callback, metrics hook, decision or state handler that panics is

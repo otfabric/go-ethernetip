@@ -27,3 +27,4 @@ coverage.out
 /internal/cmd/interopnode/interopnode
 
 !/testdata/captures/coverage.json
+bench.txt

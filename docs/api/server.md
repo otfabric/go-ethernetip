@@ -6,6 +6,12 @@
 import "github.com/otfabric/go-ethernetip/server"
 ```
 
+Package server is an EtherNet/IP target (adapter) of explicit and implicit messages.
+
+[New](#func-new) returns a [Server](#type-server) with the standard objects (Identity, Message Router, Assembly, Connection Manager, Port, TCP/IP Interface and Ethernet Link). The application adds its own objects ([Server.RegisterObject](#func-server-registerobject), [NewObject](#func-newobject), [StandardObject](#type-standardobject)), assemblies for Class 0 and Class 1 I/O ([Server.AddAssembly](#func-server-addassembly)) and Logix symbols ([Server.HandleSymbols](#func-server-handlesymbols)), then serves TCP 44818 and UDP 2222 ([Server.ListenAndServe](#func-server-listenandserve), or [Server.Listen](#func-server-listen) and [Server.Serve](#func-server-serve)). [Server.Shutdown](#func-server-shutdown) and [Server.Close](#func-server-close) end it within their bound ([WithCloseTimeout](#func-withclosetimeout)).
+
+Every input from the network is bounded ([WithMaxPacket](#func-withmaxpacket), [WithMaxSessions](#func-withmaxsessions), [WithMaxConnections](#func-withmaxconnections), ...). An application decides which peers may do what with an [Authorizer](#type-authorizer) ([WithAuthorizer](#func-withauthorizer)), which fails closed, and observes refusals, limits and malformed input as typed [SecurityEvent](#type-securityevent) values ([WithSecurityEvents](#func-withsecurityevents)). Errors match the sentinels of the root package with errors.Is; a refusal the application decided is a [\*RefusalError](#type-refusalerror).
+
 ## Constants
 
 ```go

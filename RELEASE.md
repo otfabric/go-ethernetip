@@ -1,5 +1,52 @@
 # go-ethernetip Releases
 
+## v0.19.0
+
+**Date:** 2026-12-11
+**Previous release:** v0.18.2
+
+## Summary
+
+Closes the gaps of the repository audit against otfabric/engineering policy
+1.11 (review rules).
+
+## Changes
+
+### Docs
+
+- Claim levels (PROTO-R02): FEATURE-STATUS.md and INTEROPERABILITY.md now
+  use the policy's four levels. Implemented means unit-tested. Tested means
+  also exercised end to end between the library's own ends. Interop
+  verified means tested against a named, digest-pinned independent
+  implementation in CI. Certified: none. The rows that say e2e are marked
+  Tested; every other row keeps the lower level.
+- Corrected two claims stronger than the evidence:
+  - STANDARDS.md said "four independent implementations"; it now says
+    thirteen, in the directions each supports.
+  - README said "all thirteen, both directions"; it now says four in both
+    directions, eight as originator, one as target.
+- SECURITY.md has a table of every bound on untrusted input, with its
+  default and where it is set. It now includes the decoder bounds (common
+  packet format items, EPATH segments, Get_Attribute_List attributes).
+- Package documentation for `cip` and `server`.
+- TESTING.md: the note on where `OnData` runs is corrected; it was stale.
+
+### Tests
+
+- Benchmarks (PERF-R01):
+  - The benchmarks use `b.Loop`.
+  - `make bench` runs six times and summarises the result with a pinned
+    benchstat.
+  - TESTING.md gives fresh figures with the date, commit, machine, Go
+    version, command and confidence intervals.
+  - A stale figure in docs/DELIVERY_REPORT.md is replaced by a link to
+    TESTING.md.
+- The interop result record (`interop/results/matrix.json`) names the image
+  digest of every reference implementation, and INTEROPERABILITY.md shows
+  them.
+
+---
+
 ## v0.18.2
 
 **Date:** 2026-12-11

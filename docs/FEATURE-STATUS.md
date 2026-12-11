@@ -12,10 +12,14 @@ the reference implementations.
 
 Status words, as in INTEROPERABILITY.md:
 
-- **Interop verified**: passed against at least one independent implementation.
-- **Implemented**: in the library, tested between the library's own ends.
+- **Interop verified**: passed against at least one named independent
+  implementation, at a digest-pinned version, in CI.
+- **Tested**: also exercised end to end between the library's own ends, in CI.
+- **Implemented**: in the library, with unit tests.
 - **Partial**: implemented with the restriction named.
 - **Not implemented**: absent.
+- **Certified**: none. go-ethernetip is not conformance tested and makes no
+  certification claim.
 
 ## Features
 
@@ -38,7 +42,7 @@ Status words, as in INTEROPERABILITY.md:
 | Instance addressing (Symbol object) | Implemented | emulation only |
 | Logix I/O module tag names (`Local:1:I.Data[0]`) | Implemented | sent as one symbol, as pycomm3 and libplctag do; no controller recording or interop peer with module tags |
 | Emulation access checks (`CheckRead`, `CheckWrite`) | Implemented | |
-| Per-connection multicast interface (`IOConfig.MulticastInterface`) | Implemented | end-to-end on the loopback interface; one host interface per test runner |
+| Per-connection multicast interface (`IOConfig.MulticastInterface`) | Tested | end-to-end on the loopback interface; one host interface per test runner |
 | EDS: parser, views, validation, formatting, code generation | Implemented | fuzzed; no conformance corpus to verify it against |
 
 ## Verification

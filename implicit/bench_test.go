@@ -11,8 +11,10 @@ import (
 func BenchmarkMessageEncode(b *testing.B) {
 	data := make([]byte, 32)
 	b.ReportAllocs()
-	for i := 0; i < b.N; i++ {
-		m := Message{ConnID: 1, EncapSeq: uint32(i), Payload: AppendPayload(nil, 1, FormatHeader32, Payload{SeqCount: uint16(i), Header: RunBit, Data: data})}
+	var i uint32
+	for b.Loop() {
+		i++
+		m := Message{ConnID: 1, EncapSeq: i, Payload: AppendPayload(nil, 1, FormatHeader32, Payload{SeqCount: uint16(i), Header: RunBit, Data: data})}
 		if _, err := m.Encode(); err != nil {
 			b.Fatal(err)
 		}
@@ -24,7 +26,7 @@ func BenchmarkMessageDecode(b *testing.B) {
 	enc, _ := m.Encode()
 	b.SetBytes(int64(len(enc)))
 	b.ReportAllocs()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		d, err := Decode(enc)
 		if err != nil {
 			b.Fatal(err)

@@ -151,10 +151,11 @@ granularity).
 
 ## 15. Benchmarks
 
-[TESTING.md](../TESTING.md#benchmarks): explicit round trip 30 µs, 11 µs
-per request with 8 in flight, request encode 48 ns / 0 allocs, packet
-read 66 ns / 0 allocs, I/O receive path 72 ns. No comparison with the
-references (they run in containers; the harness dominates).
+The figures, with the machine, date, commit, command and confidence
+intervals they were measured with, are in
+[TESTING.md](../TESTING.md#benchmarks); they are not repeated here, so that
+there is one place to keep current. No comparison with the references
+(they run in containers; the harness dominates).
 
 ## 16. CI status
 
