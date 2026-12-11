@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	ethernetip "github.com/otfabric/go-ethernetip"
 	"github.com/otfabric/go-ethernetip/internal/testenv"
 )
 
@@ -81,4 +82,16 @@ func TestCloseAfterTimeoutReturns(t *testing.T) {
 	if d := time.Since(start); d > time.Second {
 		t.Fatalf("Close and Shutdown after a timeout took %v", d)
 	}
+}
+
+// TestEndpointLaterCloseBounded (lifecycle item 4): a later Shutdown waits
+// for the first only within its context.
+func TestEndpointLaterCloseBounded(t *testing.T) {
+	e := listen(t, WithCloseTimeout(time.Minute))
+	_, release := held(t, e)
+	testenv.LaterCloseBounded(t,
+		func() { _ = e.Close() },
+		e.Shutdown,
+		func() bool { e.mu.Lock(); defer e.mu.Unlock(); return e.closed },
+		release, ethernetip.ErrClosed)
 }

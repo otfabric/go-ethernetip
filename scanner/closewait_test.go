@@ -59,3 +59,29 @@ func TestScannerLaterCloseWaitsForFirst(t *testing.T) {
 		func() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.closed },
 		release)
 }
+
+// TestLaterCloseBounded (lifecycle item 4): a later Close of an I/O
+// connection, and a later Shutdown of the scanner, wait for the first only
+// within their context.
+func TestLaterCloseBounded(t *testing.T) {
+	t.Run("IO", func(t *testing.T) {
+		a := startAdapter(t, "127.0.0.1:0")
+		s := newScanner(t, dial(t, a.addr), WithCloseTimeout(time.Minute))
+		io, release := heldIO(t, s)
+		testenv.LaterCloseBounded(t,
+			func() { _ = io.Close(context.Background()) },
+			io.Close,
+			func() bool { io.mu.Lock(); defer io.mu.Unlock(); return io.closeCalled },
+			release, ethernetip.ErrClosed)
+	})
+	t.Run("Scanner", func(t *testing.T) {
+		a := startAdapter(t, "127.0.0.1:0")
+		s := newScanner(t, dial(t, a.addr), WithCloseTimeout(time.Minute))
+		_, release := heldIO(t, s)
+		testenv.LaterCloseBounded(t,
+			func() { _ = s.Close(context.Background()) },
+			s.Shutdown,
+			func() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.closed },
+			release, ethernetip.ErrClosed)
+	})
+}

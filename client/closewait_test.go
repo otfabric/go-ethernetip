@@ -112,3 +112,31 @@ func TestConnLaterCloseWaitsForFirst(t *testing.T) {
 		func() bool { cn.mu.Lock(); defer cn.mu.Unlock(); return cn.closing },
 		d.g.open)
 }
+
+// TestConnLaterCloseBounded (lifecycle item 4): a later Close of a Class 3
+// connection waits for the first only within its context.
+func TestConnLaterCloseBounded(t *testing.T) {
+	_, addr := startServer(t)
+	d := &holdDialer{g: newHoldGate(t)}
+	c, err := New(addr, WithDialer(d), WithTimeout(time.Minute), WithCloseTimeout(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	ctx := ctxT(t)
+	if err := c.Connect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cn, err := c.OpenConnection(ctx, ConnectionOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.mu.Lock()
+	d.conn.writeArmed.Store(true)
+	d.mu.Unlock()
+	testenv.LaterCloseBounded(t,
+		func() { _ = cn.Close(context.Background()) },
+		cn.Close,
+		func() bool { cn.mu.Lock(); defer cn.mu.Unlock(); return cn.closing },
+		d.g.open, ethernetip.ErrClosed)
+}

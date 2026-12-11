@@ -216,7 +216,8 @@ type Connection struct {
 	// last consumed
 	// a datagram was consumed
 
-	// closeDone is closed when the first close returns.
+	// closeDone is closed when the first close returns, or when a timeout
+	// left the group.
 
 	// delivering is set while an OnData call runs; timeoutEnded once
 	// OnTimeout returned. A connection that timed out stays among those
