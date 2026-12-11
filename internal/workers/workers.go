@@ -194,8 +194,19 @@ func (w *Worker) App(f func()) (valid bool) {
 // caller. It returns the number of goroutines it abandoned inside App,
 // which Abandoned adds up.
 func (g *Group) Wait(ctx context.Context) int {
+	return g.wait(ctx, appframe.Inside())
+}
+
+// WaitOthers is Wait for a group none of whose goroutines can be its
+// caller: their application code may not close the component (a socket of
+// the application's). Called from application code, it still waits for
+// them within ctx rather than abandoning one inside App at once.
+func (g *Group) WaitOthers(ctx context.Context) int {
+	return g.wait(ctx, false)
+}
+
+func (g *Group) wait(ctx context.Context, self bool) int {
 	defer g.stopped.Store(true)
-	self := appframe.Inside()
 	for {
 		g.mu.Lock()
 		if len(g.workers) == 0 {

@@ -11,12 +11,13 @@ import (
 // connLane runs the calls of an endpoint's Conn that change its state
 // (JoinGroup, LeaveGroup, Close) when the Conn is the application's (not a
 // *net.UDPConn): application code, run in order on one goroutine of the
-// endpoint's lanes group inside workers.Worker.App, so that it never runs
+// endpoint's connWG group inside workers.Worker.App, so that it never runs
 // under the endpoint's lock or on the caller of Close and Shutdown, and so
 // that Shutdown stops waiting for it at its bound and counts it.
 //
 // The queue holds at most one operation per membership change and one
-// Close: it is bounded by the endpoint's connections.
+// Close: it is bounded by the endpoint's connections, and by
+// maxPendingJoins for joins that have not returned.
 type connLane struct {
 	w *workers.Worker
 
@@ -28,7 +29,7 @@ type connLane struct {
 
 // newConnLane starts the lane of e on a worker of e's lanes group.
 func newConnLane(e *Endpoint) *connLane {
-	l := &connLane{w: e.lanes.Add(), signal: make(chan struct{}, 1)}
+	l := &connLane{w: e.connWG.Add(), signal: make(chan struct{}, 1)}
 	go l.run(e)
 	return l
 }
@@ -50,7 +51,7 @@ func (l *connLane) add(op func(), last bool) {
 // operation that a Shutdown abandoned (App reports false) ends the lane:
 // no application code starts on it any more.
 func (l *connLane) run(e *Endpoint) {
-	defer e.lanes.Done(l.w)
+	defer e.connWG.Done(l.w)
 	for range l.signal {
 		l.mu.Lock()
 		ops, ended := l.ops, l.ended

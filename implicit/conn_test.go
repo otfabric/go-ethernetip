@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/netip"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -541,5 +542,77 @@ func TestLeaveGroupFailureLogged(t *testing.T) {
 	}
 	if !log.has("multicast group not left") {
 		t.Error("the failed LeaveGroup was not logged")
+	}
+}
+
+// TestCloseFromOnTimeoutClosesConn: Close called from OnTimeout on an
+// endpoint whose MulticastConn holds a group leaves it and closes the
+// Conn: the endpoint's receiving goroutine and its lane, which can never
+// be its caller, are waited for, not abandoned (Q24 gap check F1).
+func TestCloseFromOnTimeoutClosesConn(t *testing.T) {
+	g := &groupConn{plainConn: newPlainConn(t)}
+	e := NewEndpoint(g)
+	group := netip.MustParseAddr("239.192.13.48")
+	open(t, e, Config{ConsumedID: 1, Group: group})
+	res := make(chan error, 1)
+	if _, err := e.Open(Config{ConsumedID: 2, Timeout: 20 * time.Millisecond,
+		OnTimeout: func() { res <- e.Close() }}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-res:
+		if err != nil {
+			t.Errorf("Close from OnTimeout = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close from OnTimeout did not return")
+	}
+	g.mu.Lock()
+	closes := g.closes
+	g.mu.Unlock()
+	if closes != 1 {
+		t.Errorf("Conn closed %d times, want 1", closes)
+	}
+	if got := g.recorded(); !slices.ContainsFunc(got, func(s string) bool { return strings.HasPrefix(s, "leave 239.192.13.48 ") }) {
+		t.Errorf("calls = %q: the group was not left", got)
+	}
+	// Only the goroutine of OnTimeout, Close's caller, is abandoned.
+	if a := e.Abandoned(); a != 1 {
+		t.Errorf("Abandoned = %d, want 1 (the caller's own goroutine)", a)
+	}
+}
+
+// TestCloseReportsStuckConnClose: Close reports a Conn whose Close did not
+// return within the bound, and AbandonedRunning counts the goroutines left
+// inside the Conn (Q24 gap check F2, F3).
+func TestCloseReportsStuckConnClose(t *testing.T) {
+	s := &stuckConn{plainConn: newPlainConn(t), release: make(chan struct{}), close: true}
+	e := NewEndpoint(s, WithCloseTimeout(50*time.Millisecond))
+	err := within(t, 3*time.Second, "Close with a stuck Conn.Close", e.Close)
+	if !errors.Is(err, ethernetip.ErrTimeout) {
+		t.Errorf("Close = %v, want ErrTimeout", err)
+	}
+	if n := e.AbandonedRunning(); n == 0 {
+		t.Error("AbandonedRunning = 0 with the Conn's Close and read still running")
+	}
+	close(s.release)
+	waitFor(t, "the abandoned calls returned", func() bool { return e.AbandonedRunning() == 0 })
+}
+
+// TestPendingJoinsBounded: while JoinGroup hangs, the joins that have not
+// returned are bounded; one more fails with ErrBusy.
+func TestPendingJoinsBounded(t *testing.T) {
+	s := &stuckConn{plainConn: newPlainConn(t), release: make(chan struct{}), join: true}
+	e := NewEndpoint(s, WithCloseTimeout(50*time.Millisecond))
+	t.Cleanup(func() { close(s.release); _ = e.Close() })
+	for i := range maxPendingJoins {
+		g := netip.AddrFrom4([4]byte{239, 192, 14, byte(i)})
+		if _, err := e.Open(Config{ConsumedID: uint32(i + 1), Group: g}); !errors.Is(err, ethernetip.ErrTimeout) {
+			t.Fatalf("join %d: %v, want ErrTimeout", i, err)
+		}
+	}
+	_, err := e.Open(Config{ConsumedID: 100, Group: netip.MustParseAddr("239.192.15.1")})
+	if !errors.Is(err, ethernetip.ErrBusy) {
+		t.Errorf("join past the bound: %v, want ErrBusy", err)
 	}
 }

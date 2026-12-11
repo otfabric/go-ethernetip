@@ -350,3 +350,38 @@ func TestOverrunReported(t *testing.T) {
 		t.Fatal("reported without a hook")
 	}
 }
+
+// TestWaitOthersFromApplicationCode: called from application code, Wait
+// abandons at once the one worker left inside App (it may be its caller),
+// WaitOthers waits for it within its context.
+func TestWaitOthersFromApplicationCode(t *testing.T) {
+	for _, others := range []bool{false, true} {
+		var g Group
+		w := g.Add()
+		release := make(chan struct{})
+		inApp := make(chan struct{})
+		go func() {
+			defer g.Done(w)
+			w.App(func() { close(inApp); <-release })
+		}()
+		<-inApp
+		time.AfterFunc(20*time.Millisecond, func() { close(release) })
+		var n int
+		var outer Group
+		ow := outer.Add()
+		ow.App(func() {
+			if others {
+				n = g.WaitOthers(context.Background())
+			} else {
+				n = g.Wait(context.Background())
+			}
+		})
+		outer.Done(ow)
+		if want := map[bool]int{false: 1, true: 0}[others]; n != want {
+			t.Errorf("others=%v: abandoned %d, want %d", others, n, want)
+		}
+		if !others {
+			<-release
+		}
+	}
+}

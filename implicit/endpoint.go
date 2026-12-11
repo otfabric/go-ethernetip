@@ -56,6 +56,10 @@ type Endpoint struct {
 	// (drops, io, errs) and of the log lane, which call application code
 	// inside workers.Worker.App.
 	wg, lanes workers.Group
+	// connWG counts the goroutine of lane. It and wg are waited for with
+	// WaitOthers: a Conn may not close its endpoint, so neither is ever
+	// the caller of Shutdown, even one called from application code.
+	connWG workers.Group
 	// logLane writes the entries of laneLog: the delivery and report lanes
 	// log a callback that did not return normally through it, so that the
 	// application's logger never delays their deliveries.
@@ -247,7 +251,9 @@ type Conn interface {
 // and Close of the endpoint leaves the groups it still holds before it
 // closes the Conn. Open of a multicast consumer waits for JoinGroup until
 // the endpoint's close timeout (WithCloseTimeout), and fails with
-// ErrTimeout past it; a JoinGroup that succeeds later is left.
+// ErrTimeout past it; a JoinGroup that succeeds later is left. While 16
+// joins have not returned, Open of a consumer of another group fails with
+// ErrBusy.
 type MulticastConn interface {
 	Conn
 	JoinGroup(group, ifaddr netip.Addr) error
@@ -354,7 +360,9 @@ func (e *Endpoint) Close() error {
 // the socket. Shutdown runs no application code on its caller. Shutdown
 // and Close are idempotent. The methods of a Conn of the application's
 // are application code: Shutdown waits for them within its bound, off its
-// caller, and returns the error of its Close when it returned in time.
+// caller, also when called from application code (a Conn may not close its
+// endpoint), and returns the error of its Close, or one that matches
+// ErrClosed and ErrTimeout when it did not return in time.
 func (e *Endpoint) Shutdown(ctx context.Context) error {
 	n, cause, err := e.shutdown(ctx)
 	if n > 0 {
@@ -410,12 +418,17 @@ func (e *Endpoint) shutdown(ctx context.Context) (n uint64, cause, err error) {
 		// endpoints: the lane leaves the groups the endpoint still holds
 		// (a join in progress leaves its group when it returns), then
 		// closes the Conn, off the caller.
-		for _, m := range joined {
-			e.lane.add(func() { e.leaveOn(m) }, false)
-		}
-		e.lane.add(func() { e.closeErr <- e.conn.Close() }, true)
+		// One operation, so that the Conn is closed even when the lane
+		// is past its bound by then.
+		e.lane.add(func() {
+			for _, m := range joined {
+				e.leaveOn(m)
+			}
+			e.closeErr <- e.conn.Close()
+		}, true)
 	}
-	n += uint64(e.wg.Wait(ctx))
+	n += uint64(e.wg.WaitOthers(ctx))
+	n += uint64(e.connWG.WaitOthers(ctx))
 	// After the receiving goroutine: nothing is dropped any more. The
 	// lanes stop before their group is waited for: a call in progress is
 	// waited for within the bound, and abandoned and counted past it.
@@ -424,12 +437,16 @@ func (e *Endpoint) shutdown(ctx context.Context) (n uint64, cause, err error) {
 		e.io.close()
 	}
 	e.errs.close()
+	// The entries logged while closing (a LeaveGroup that failed) are
+	// written within the bound, as the server's are.
+	e.logLane.Drain(ctx)
 	e.logLane.Close()
 	n += uint64(e.lanes.Wait(ctx))
 	if e.lane != nil {
 		select {
 		case err = <-e.closeErr:
-		default: // abandoned, or not reached within the bound
+		default:
+			err = fmt.Errorf("%w: %w: the Conn's Close did not return within the bound", ethernetip.ErrClosed, ethernetip.ErrTimeout)
 		}
 	}
 	return n, context.Cause(ctx), err
@@ -441,13 +458,13 @@ func (e *Endpoint) shutdown(ctx context.Context) (n uint64, cause, err error) {
 // their bound, or because they were left inside application code when
 // Close or Shutdown was called from application code. It is cumulative.
 func (e *Endpoint) Abandoned() uint64 {
-	return e.wg.Abandoned() + e.lanes.Abandoned() + e.connAbandoned.Load()
+	return e.wg.Abandoned() + e.connWG.Abandoned() + e.lanes.Abandoned() + e.connAbandoned.Load()
 }
 
 // AbandonedRunning returns the number of the goroutines Abandoned counts
 // whose application code has not returned yet.
 func (e *Endpoint) AbandonedRunning() uint64 {
-	n := e.lanes.AbandonedRunning()
+	n := e.wg.AbandonedRunning() + e.connWG.AbandonedRunning() + e.lanes.AbandonedRunning()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for c := range e.abandonedConns {
@@ -646,6 +663,10 @@ func (e *Endpoint) join(m membership) error {
 		return ethernetip.ErrClosed
 	}
 	g := e.groups[m]
+	if g == nil && e.lane != nil && e.pendingJoins() >= maxPendingJoins {
+		e.mu.Unlock()
+		return fmt.Errorf("%w: %d joins of the Conn have not returned", ethernetip.ErrBusy, maxPendingJoins)
+	}
 	if g == nil {
 		g = &member{done: make(chan struct{})}
 		if e.lane == nil {
@@ -685,6 +706,25 @@ func (e *Endpoint) join(m membership) error {
 	e.release(m, g)
 	e.mu.Unlock()
 	return err
+}
+
+// maxPendingJoins bounds the memberships whose JoinGroup has not returned:
+// while one hangs, the lane holds the others, and a reopen that asks for
+// another group each time would grow the queue without it.
+const maxPendingJoins = 16
+
+// pendingJoins returns the number of memberships whose JoinGroup has not
+// returned; mu is held.
+func (e *Endpoint) pendingJoins() int {
+	n := 0
+	for _, g := range e.groups {
+		select {
+		case <-g.done:
+		default:
+			n++
+		}
+	}
+	return n
 }
 
 // joinOn calls JoinGroup on the lane, and leaves the group at once when no

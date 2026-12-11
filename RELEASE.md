@@ -47,12 +47,22 @@ A `Conn` that is not a `*net.UDPConn` is application code:
   waiting for them at their bound and count them (`Abandoned`);
 - `Open` of a multicast consumer waits for `JoinGroup` until the close
   timeout, then fails with `ErrTimeout`, and a join that succeeds later is
-  left;
+  left; while 16 joins have not returned, `Open` of another group fails
+  with `ErrBusy`;
 - `Close` of the endpoint leaves the groups its connections still hold
-  before it closes the `Conn`, and the receiving goroutine ends on any
-  error once the endpoint is closing;
+  before it closes the `Conn`, also when called from `OnTimeout` or
+  `OnData`, and returns an error that matches `ErrTimeout` when the
+  `Conn`'s `Close` did not return within the bound; the receiving
+  goroutine ends on any error once the endpoint is closing, and
+  `AbandonedRunning` counts it while it is left inside the `Conn`;
 - `LocalAddr` and `SetMulticastInterface` are called once, by
   `NewEndpoint`.
+
+### Fixed
+
+- **implicit**: `Endpoint.Close` and `Shutdown` write the log entries
+  queued while closing within their bound before they stop the
+  endpoint's log lane; before, those entries were dropped and counted.
 
 ### Tests
 
@@ -62,9 +72,14 @@ A `Conn` that is not a `*net.UDPConn` is application code:
 `TestMulticastConnRoutingNoDeadlock` (a `Conn` that holds a lock of its own
 across `Consumes` in its read, which `JoinGroup` takes too),
 `TestShutdownBoundedOnStuckConn` (a read that does not return at `Close`,
-a `Close` and a write that hang) and `TestJoinGroupBoundedByCloseTimeout`.
-Against the endpoint as first proposed, the last three deadlock or do not
-return: the findings of the independent review of this release (Q24).
+a `Close` and a write that hang) and `TestJoinGroupBoundedByCloseTimeout`
+(against the endpoint as first proposed, these three deadlock or do not
+return: the findings of the independent review of this release, Q24);
+`TestCloseFromOnTimeoutClosesConn`, `TestCloseReportsStuckConnClose` and
+`TestPendingJoinsBounded` (they fail against the first fix: the findings
+of its independent gap check); `TestCloseEndsJoinWait`,
+`TestLeaveGroupFailureLogged`, `TestJoinOnForeignInterfaceFails`,
+`TestWaitOthersFromApplicationCode`.
 
 Thanks to MatthewReed303 for this release's contribution (#60).
 
