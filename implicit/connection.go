@@ -167,7 +167,8 @@ type Connection struct {
 	lastCount uint16 // last consumed
 	consumed  bool   // a datagram was consumed
 	closed    bool
-	// closeDone is closed when the first close returns.
+	// closeDone is closed when the first close returns, or when a timeout
+	// left the group.
 	closeDone chan struct{}
 	timedOut  bool
 	// delivering is set while an OnData call runs; timeoutEnded once
@@ -498,6 +499,9 @@ func (c *Connection) timeout() {
 	if c.cfg.Group.IsValid() {
 		c.e.leave(c.member)
 	}
+	// The timeout is the first close: a later one no longer waits for it
+	// once the group is left, only for OnTimeout (Connection.wait).
+	close(c.closeDone)
 	if f := c.cfg.OnTimeout; f != nil {
 		c.app("OnTimeout", f)
 	}

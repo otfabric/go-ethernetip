@@ -60,3 +60,25 @@ func TestConnectionLaterCloseWaitsForFirst(t *testing.T) {
 		func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.closed },
 		release)
 }
+
+// TestCloseAfterTimeoutReturns: a timeout is the connection's first close;
+// Close and Shutdown after it do not wait for a close that never returns
+// (they waited out their bound, WithCloseTimeout, each).
+func TestCloseAfterTimeoutReturns(t *testing.T) {
+	e := listen(t, WithCloseTimeout(3*time.Second))
+	timedOut := make(chan struct{})
+	c := open(t, e, Config{Class: 1, ConsumedID: 1, ConsumeFormat: FormatModeless, ConsumeSize: 1, Timeout: 20 * time.Millisecond,
+		OnTimeout: func() { close(timedOut) }})
+	<-timedOut
+	<-c.Done()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	start := time.Now()
+	c.Close()
+	if err := c.Shutdown(ctx); err != nil {
+		t.Fatalf("Shutdown after a timeout = %v", err)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("Close and Shutdown after a timeout took %v", d)
+	}
+}
