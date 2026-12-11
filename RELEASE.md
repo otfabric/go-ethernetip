@@ -1,5 +1,23 @@
 # go-ethernetip Releases
 
+## v0.18.2
+
+**Date:** 2026-12-11
+**Previous release:** v0.18.1
+
+## Summary
+
+The interop suite runs against ethernetip-interop v0.9.3 (was v0.8.2). No library change.
+
+## Changes
+
+### Tests
+
+- The interop suite pins the thirteen reference images of ethernetip-interop v0.9.3 by multi-arch digest, taken from its release manifest. Their upstream pins are those of v0.8.2; the images are rebuilt on new base images, the Go adapters with golang 1.27.5 (GO-2026-7038). The run gives the same result as with v0.8.2, row for row: 221 pass, 0 fail, 160 N/A, 2 skipped. INTEROPERABILITY.md is regenerated.
+- `TestWiresharkDissects` (`interop/tlspeers`) reads tshark's fields from its standard output only. tshark writes its own diagnostics to standard error (tshark 5.0 reports a missing JSON dictionary on every run), and these were parsed as dissection results and failed the test. They are still shown when tshark fails.
+
+---
+
 ## v0.18.1
 
 **Date:** 2026-12-11
