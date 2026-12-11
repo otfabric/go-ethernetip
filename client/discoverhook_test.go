@@ -31,7 +31,20 @@ func (c *wrappedPacketConn) ReadFrom(b []byte) (int, net.Addr, error) {
 	return c.PacketConn.ReadFrom(b)
 }
 
-// TestDiscoverListenPacket (API-R03): DiscoverOptions.ListenPacket supplies
+// DiscoverOptions stays comparable (a map key needs it): the hook is an
+// interface, not a func.
+var _ = map[DiscoverOptions]bool{}
+
+// listenerFunc is a PacketListener of a test's.
+type listenerFunc struct {
+	f func(ctx context.Context, network, address string) (net.PacketConn, error)
+}
+
+func (l *listenerFunc) ListenPacket(ctx context.Context, network, address string) (net.PacketConn, error) {
+	return l.f(ctx, network, address)
+}
+
+// TestDiscoverListenPacket (API-R03): DiscoverOptions.Listener supplies
 // the discovery socket: Discover sends and receives on it, with the
 // network and local address it was given, and closes it; a failure or no
 // socket fails with ErrConnectFailed.
@@ -46,7 +59,7 @@ func TestDiscoverListenPacket(t *testing.T) {
 		var pc *wrappedPacketConn
 		var gotNet, gotAddr string
 		devs, err := Discover(ctx, DiscoverOptions{Address: udp.String(), Local: "127.0.0.1:0", MaxDevices: 1, MaxDelay: 10 * time.Millisecond, Wait: 5 * time.Second,
-			ListenPacket: func(ctx context.Context, network, address string) (net.PacketConn, error) {
+			Listener: &listenerFunc{func(ctx context.Context, network, address string) (net.PacketConn, error) {
 				gotNet, gotAddr = network, address
 				c, err := (&net.ListenConfig{}).ListenPacket(ctx, network, address)
 				if err != nil {
@@ -54,7 +67,7 @@ func TestDiscoverListenPacket(t *testing.T) {
 				}
 				pc = &wrappedPacketConn{PacketConn: c}
 				return pc, nil
-			}})
+			}}})
 		if err != nil || len(devs) != 1 || devs[0].Addr.String() != udp.String() {
 			t.Fatalf("Discover = %+v, %v", devs, err)
 		}
@@ -68,11 +81,10 @@ func TestDiscoverListenPacket(t *testing.T) {
 			t.Errorf("socket after Discover: %v, want closed", err)
 		}
 	})
-	t.Run("a *net.UDPConn", func(t *testing.T) {
-		devs, err := Discover(ctx, DiscoverOptions{Address: udp.String(), MaxDevices: 1, MaxDelay: 10 * time.Millisecond, Wait: 5 * time.Second,
-			ListenPacket: func(ctx context.Context, network, address string) (net.PacketConn, error) {
-				return net.ListenUDP(network, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-			}})
+	t.Run("a *net.ListenConfig", func(t *testing.T) {
+		opts := DiscoverOptions{Address: udp.String(), Local: "127.0.0.1:0", MaxDevices: 1, MaxDelay: 10 * time.Millisecond, Wait: 5 * time.Second,
+			Listener: &net.ListenConfig{}}
+		devs, err := Discover(ctx, opts)
 		if err != nil || len(devs) != 1 {
 			t.Fatalf("Discover = %+v, %v", devs, err)
 		}
@@ -83,7 +95,7 @@ func TestDiscoverListenPacket(t *testing.T) {
 			func(context.Context, string, string) (net.PacketConn, error) { return nil, boom },
 			func(context.Context, string, string) (net.PacketConn, error) { return nil, nil },
 		} {
-			_, err := Discover(ctx, DiscoverOptions{Address: udp.String(), ListenPacket: f})
+			_, err := Discover(ctx, DiscoverOptions{Address: udp.String(), Listener: &listenerFunc{f}})
 			if !errors.Is(err, ethernetip.ErrConnectFailed) {
 				t.Errorf("Discover = %v, want ErrConnectFailed", err)
 			}

@@ -121,7 +121,7 @@ Closes the gaps of the repository audit against otfabric/engineering policy
     still retried. Without a bound, it retries as before.
 ### API
 
-- `client.DiscoverOptions.ListenPacket` supplies the discovery socket (another network namespace, a proxy, a test transport), as `WithDialer` does for a `Client` (API-R03). `scanner.WithMetrics` gives a scanner's own I/O endpoint its `IOMetrics`; with `WithEndpoint` it is refused (`ErrInvalidOption`). `implicit.ListenConn` and `logix.New` are the constructors that check their argument and return an error (API-R02); `NewEndpoint` and `logix.NewClient` stay.
+- `client.DiscoverOptions.Listener` (a `client.PacketListener`; a `*net.ListenConfig` is one) supplies the discovery socket (another network namespace, a proxy, a test transport), as `WithDialer` does for a `Client` (API-R03). `scanner.WithMetrics` gives a scanner's own I/O endpoint its `IOMetrics`; with `WithEndpoint` it is refused (`ErrInvalidOption`). `implicit.ListenConn` and `logix.New` are the constructors that check their argument and return an error (API-R02); `NewEndpoint` and `logix.NewClient` stay.
 
 ### Observability
 

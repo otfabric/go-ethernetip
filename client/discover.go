@@ -47,16 +47,22 @@ type DiscoverOptions struct {
 	// MaxDevices stops collecting after that many replies; zero means
 	// 1024.
 	MaxDevices int
-	// ListenPacket, when set, opens the socket Discover sends the request
-	// from and reads the replies on, in place of net.ListenUDP: a socket of
-	// the application's (another network namespace, a proxy, a test
-	// transport), as WithDialer is for a Client. It is called on the
-	// caller of Discover with ctx, "udp4" and Local; Discover closes what it
-	// returns. The socket must be allowed to send to a broadcast address
+	// Listener, when set, opens the socket Discover sends the request from
+	// and reads the replies on, in place of net.ListenUDP: a socket of the
+	// application's (another network namespace, a proxy, a test transport),
+	// as WithDialer is for a Client. A *net.ListenConfig is one. Its
+	// ListenPacket is called on the caller of Discover with ctx, "udp4" and
+	// Local; Discover closes what it returns. The socket must be allowed to send to a broadcast address
 	// when Address is one. Its methods are application code run on the
 	// caller: SetReadDeadline must end a read in progress, or Discover
 	// waits for it.
-	ListenPacket func(ctx context.Context, network, address string) (net.PacketConn, error)
+	Listener PacketListener
+}
+
+// PacketListener opens the socket of DiscoverOptions.Listener. It is an
+// interface, not a func, so that DiscoverOptions stays comparable.
+type PacketListener interface {
+	ListenPacket(ctx context.Context, network, address string) (net.PacketConn, error)
 }
 
 // maxDiscoverErrors is how many read errors in a row end a ListIdentity
@@ -127,11 +133,11 @@ type discoverConn interface {
 	Close() error
 }
 
-// discoverSocket opens the discovery socket: DiscoverOptions.ListenPacket's,
+// discoverSocket opens the discovery socket: DiscoverOptions.Listener's,
 // or a UDP socket of its own on Local.
 func discoverSocket(ctx context.Context, opts DiscoverOptions) (discoverConn, error) {
-	if opts.ListenPacket != nil {
-		pc, err := opts.ListenPacket(ctx, "udp4", opts.Local)
+	if opts.Listener != nil {
+		pc, err := opts.Listener.ListenPacket(ctx, "udp4", opts.Local)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ethernetip.ErrConnectFailed, err)
 		}

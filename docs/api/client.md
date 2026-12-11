@@ -588,16 +588,16 @@ type DiscoverOptions struct {
 	// MaxDevices stops collecting after that many replies; zero means
 	// 1024.
 	MaxDevices int
-	// ListenPacket, when set, opens the socket Discover sends the request
-	// from and reads the replies on, in place of net.ListenUDP: a socket of
-	// the application's (another network namespace, a proxy, a test
-	// transport), as WithDialer is for a Client. It is called on the
-	// caller of Discover with ctx, "udp4" and Local; Discover closes what it
-	// returns. The socket must be allowed to send to a broadcast address
+	// Listener, when set, opens the socket Discover sends the request from
+	// and reads the replies on, in place of net.ListenUDP: a socket of the
+	// application's (another network namespace, a proxy, a test transport),
+	// as WithDialer is for a Client. A *net.ListenConfig is one. Its
+	// ListenPacket is called on the caller of Discover with ctx, "udp4" and
+	// Local; Discover closes what it returns. The socket must be allowed to send to a broadcast address
 	// when Address is one. Its methods are application code run on the
 	// caller: SetReadDeadline must end a read in progress, or Discover
 	// waits for it.
-	ListenPacket func(ctx context.Context, network, address string) (net.PacketConn, error)
+	Listener PacketListener
 }
 ```
 
@@ -797,6 +797,16 @@ func WithTimeout(d time.Duration) Option
 ```
 
 WithTimeout sets the time a request may take when its context has no earlier deadline: the wait for the reply, and for Connect the dial and RegisterSession. Default 5 seconds.
+
+### type PacketListener
+
+```go
+type PacketListener interface {
+	ListenPacket(ctx context.Context, network, address string) (net.PacketConn, error)
+}
+```
+
+PacketListener opens the socket of DiscoverOptions.Listener. It is an interface, not a func, so that DiscoverOptions stays comparable.
 
 ### type RefusedError
 
