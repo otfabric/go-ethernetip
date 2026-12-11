@@ -89,7 +89,7 @@ timeout rules.
 | `ForwardOpen`, `ForwardClose`, `NewTriad`, `NewConnectionID` | Connection Manager |
 | `OpenConnection(ctx, ConnectionOptions)` → `*Conn` | Class 3; `Conn.Do`, the same service helpers, `Info`, `Close` |
 | `Doer` | `Do(ctx, cip.Request)`: `*Client` and `*Conn` |
-| `Discover(ctx, DiscoverOptions)`, `ListIdentity(ctx, addr)`, `Device` | UDP discovery; `DiscoverOptions.ListenPacket` supplies the socket |
+| `Discover(ctx, DiscoverOptions)`, `ListIdentity(ctx, addr)`, `Device` | UDP discovery; `DiscoverOptions.Listener` (a `PacketListener`, such as `*net.ListenConfig`) supplies the socket |
 
 ## `scanner`
 

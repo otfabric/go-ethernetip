@@ -305,8 +305,12 @@ func TestDialerConnBounded(t *testing.T) {
 			d.g.open()
 			t.Fatalf("Close has not returned after %v while the Dialer connection's Write of its UnRegisterSession blocks (WithCloseTimeout 100ms)", returnBound)
 		}
-		if n := c.Abandoned(); n != 1 {
-			t.Errorf("Abandoned = %d, want 1: the Write", n)
+		// The Write is abandoned. The bound ended while it held Close, so
+		// the session's reader, which ends once Close closed the socket,
+		// is counted too when it had not ended yet: the contract abandons
+		// what still runs past the bound.
+		if n := c.Abandoned(); n < 1 || n > 2 {
+			t.Errorf("Abandoned = %d, want the Write (1), and the reader that had not ended yet (2)", n)
 		}
 	})
 }
@@ -701,6 +705,9 @@ func TestConnectHookCallsClose(t *testing.T) {
 	if !errors.Is(err, ethernetip.ErrClosed) {
 		t.Fatalf("Connect = %v, want ErrClosed", err)
 	}
+	// Close called from OnConnect does not wait for the reports, which the
+	// client's report goroutine makes: the last may follow Connect's return.
+	eventually(t, 5*time.Second, "the state reports", func() bool { return len(log.get()) >= 2 })
 	if got, want := log.get(), []ethernetip.State{ethernetip.StateConnecting, ethernetip.StateDisconnected}; !sameStates(got, want) {
 		t.Errorf("states %v, want %v", got, want)
 	}

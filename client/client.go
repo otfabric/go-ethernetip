@@ -351,7 +351,8 @@ func (c *Client) call(name string, f func()) bool { return callback.Do(c.log, na
 // handshake with the configuration's callbacks, and the RegisterSession
 // exchange. Connect waits for it until its context, bounded by
 // WithTimeout, ends, and 100 ms more; past that the attempt fails with an
-// error that also matches ErrTimeout, its goroutine is abandoned and
+// error that also matches ErrTimeout and wraps the context's error (also
+// context.Canceled: the transport overran), its goroutine is abandoned and
 // counted (Abandoned, AbandonedRunning until it returns), and a
 // connection it returns later is closed there. Shutdown waits for that
 // goroutine within its bound. Then, on Connect's caller and with no lock
@@ -558,7 +559,9 @@ func (c *Client) dial(ctx context.Context) (*session, error) {
 	})
 	switch out {
 	case callOverran:
-		return nil, fmt.Errorf("%w: %w: the dial did not return within %v of its context: abandoned", ethernetip.ErrConnectFailed, ethernetip.ErrTimeout, connGrace)
+		// The transport overran its bound: a timeout, whatever ended ctx,
+		// whose error says which (Connect).
+		return nil, fmt.Errorf("%w: %w: the dial did not return within %v of its context: abandoned: %w", ethernetip.ErrConnectFailed, ethernetip.ErrTimeout, connGrace, ctx.Err())
 	case callFailed:
 		return nil, errDialFailed
 	default: // callReturned; no stop channel, never callStopped

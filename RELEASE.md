@@ -93,6 +93,8 @@ Closes the gaps of the repository audit against otfabric/engineering policy
 - `eds`: a parameter default out of the range of `int64` is refused before
   it is converted (the conversion was done first, though its result was
   then discarded).
+- `client`: the error of a connection attempt whose transport was abandoned (it did not return within 100 ms of its context) now wraps the context's error, `context.DeadlineExceeded` or `context.Canceled`, besides `ErrTimeout`. ERRORS.md states this exception to the cancellation rule.
+
 ### Lifecycle
 
 - Close is safe to call more than once and from multiple goroutines
@@ -121,7 +123,7 @@ Closes the gaps of the repository audit against otfabric/engineering policy
     still retried. Without a bound, it retries as before.
 ### API
 
-- `client.DiscoverOptions.ListenPacket` supplies the discovery socket (another network namespace, a proxy, a test transport), as `WithDialer` does for a `Client` (API-R03). `scanner.WithMetrics` gives a scanner's own I/O endpoint its `IOMetrics`; with `WithEndpoint` it is refused (`ErrInvalidOption`). `implicit.ListenConn` and `logix.New` are the constructors that check their argument and return an error (API-R02); `NewEndpoint` and `logix.NewClient` stay.
+- `client.DiscoverOptions.Listener` (a `client.PacketListener`; a `*net.ListenConfig` is one) supplies the discovery socket (another network namespace, a proxy, a test transport), as `WithDialer` does for a `Client` (API-R03). `scanner.WithMetrics` gives a scanner's own I/O endpoint its `IOMetrics`; with `WithEndpoint` it is refused (`ErrInvalidOption`). `implicit.ListenConn` and `logix.New` are the constructors that check their argument and return an error (API-R02); `NewEndpoint` and `logix.NewClient` stay.
 
 ### Observability
 
