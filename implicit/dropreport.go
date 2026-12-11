@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"sync"
 
+	ethernetip "github.com/otfabric/go-ethernetip"
 	"github.com/otfabric/go-ethernetip/internal/callback"
 	"github.com/otfabric/go-ethernetip/internal/latest"
 )
@@ -34,6 +35,7 @@ type dropReports struct {
 	mu        sync.Mutex
 	pending   [len(dropReasons)]uint64
 	last      [len(dropReasons)]netip.AddrPort
+	lastID    [len(dropReasons)]uint32
 	coalesced uint64
 	dropped   uint64
 	closed    bool
@@ -45,9 +47,10 @@ func newDropReports(e *Endpoint) *dropReports {
 	return r
 }
 
-// add counts a drop for reason from from and signals the lane; once the
-// reports are closed, it counts the drop as not reported.
-func (r *dropReports) add(from netip.AddrPort, reason string) {
+// add counts a drop for reason from from, of the datagram with connection
+// ID id, and signals the lane; once the reports are closed, it counts the
+// drop as not reported.
+func (r *dropReports) add(from netip.AddrPort, id uint32, reason string) {
 	i := 0
 	for i < len(dropReasons)-1 && dropReasons[i] != reason {
 		i++
@@ -60,6 +63,7 @@ func (r *dropReports) add(from netip.AddrPort, reason string) {
 	}
 	r.pending[i]++
 	r.last[i] = from
+	r.lastID[i] = id
 	r.mu.Unlock()
 	r.lane.Signal()
 }
@@ -70,10 +74,11 @@ func (r *dropReports) add(from netip.AddrPort, reason string) {
 // Endpoint.Close returned.
 func (r *dropReports) deliver() {
 	r.mu.Lock()
-	pending, last := r.pending, r.last
+	pending, last, ids := r.pending, r.last, r.lastID
 	r.pending = [len(dropReasons)]uint64{}
 	r.mu.Unlock()
 	m := r.e.metrics
+	mc, withID := m.(ethernetip.IODropConnMetrics)
 	i := 0
 	defer func() {
 		// The drops whose reason was not reported: the reports closed, or
@@ -95,8 +100,12 @@ func (r *dropReports) deliver() {
 			return
 		}
 		pending[i] = 0
-		from, reason := last[i], dropReasons[i]
-		callback.Do(r.e.laneLog, "IOMetrics.OnIODropped", func() { m.OnIODropped(net.UDPAddrFromAddrPort(from), reason) })
+		from, id, reason := last[i], ids[i], dropReasons[i]
+		if withID {
+			callback.Do(r.e.laneLog, "IOMetrics.OnIODroppedConn", func() { mc.OnIODroppedConn(net.UDPAddrFromAddrPort(from), id, reason) })
+		} else {
+			callback.Do(r.e.laneLog, "IOMetrics.OnIODropped", func() { m.OnIODropped(net.UDPAddrFromAddrPort(from), reason) })
+		}
 	}
 }
 

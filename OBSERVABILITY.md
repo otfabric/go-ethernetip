@@ -87,7 +87,11 @@ error; drops covered by a report of others are counted in
   I/O endpoint's receiving goroutine, one call at a time: drops of a
   reason that occur while a call is in progress or waits are reported by
   one later call, with the address of the latest, and counted in
-  `implicit.EndpointStats.DropReportsCoalesced`. `implicit.Endpoint.Stats`
+  `implicit.EndpointStats.DropReportsCoalesced`. An `IOMetrics` that also
+  implements `ethernetip.IODropConnMetrics` gets `OnIODroppedConn` in place
+  of `OnIODropped`, with the connection ID of the latest drop (the one the
+  datagram carried, 0 for one that does not decode). A scanner's own
+  endpoint gets its metrics from `scanner.WithMetrics`. `implicit.Endpoint.Stats`
   and `implicit.Connection.Stats` count every drop. `OnIOSent` and
   `OnIOReceived` are called off the cyclic goroutines too, one call per
   datagram, in order, by a goroutine of the endpoint's: at most 1024
@@ -162,7 +166,13 @@ path.
 ### Client
 
 `client.WithSecurityEvents(f)` reports `client.SecurityEvent` values of
-two kinds. `EventHandshakeFailed`: the TLS handshake of a connection the
+three kinds. `EventMalformed`: the target sent something that does not
+decode, keyed by `Session` (and the `ConnID` of a Class 3 request): a
+reply, reported on the caller before it gets `ErrProtocol` (`Count` 1), or
+SendUnitData packets the session's reader dropped, reported off the reader
+and coalesced as `OnDecodeError` is (`Count` packets, `Err` the latest's
+error; the counts add up to `Client.Drops().Malformed`).
+`EventHandshakeFailed`: the TLS handshake of a connection the
 client dialed (`WithTLS`) failed, at `Connect`, `Dial` or a reconnection,
 and the connection was closed with nothing else sent; `Err` is the
 handshake's error (`*tls.CertificateVerificationError` when the client did

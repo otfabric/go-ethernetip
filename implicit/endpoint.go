@@ -273,8 +273,19 @@ type MulticastConn interface {
 	SetMulticastInterface(ifaddr netip.Addr) error
 }
 
+// ListenConn returns an endpoint serving c, as NewEndpoint, and fails with
+// ethernetip.ErrInvalidOption when c is nil (also a nil *net.UDPConn): the
+// counterpart of Listen for a socket the application opened.
+func ListenConn(c Conn, opts ...EndpointOption) (*Endpoint, error) {
+	if uc, ok := c.(*net.UDPConn); c == nil || ok && uc == nil {
+		return nil, fmt.Errorf("%w: implicit: nil Conn", ethernetip.ErrInvalidOption)
+	}
+	return NewEndpoint(c, opts...), nil
+}
+
 // NewEndpoint returns an endpoint serving an open UDP socket, a
-// *net.UDPConn or a Conn of the application's. The endpoint owns it and
+// *net.UDPConn or a Conn of the application's. It does not check c, which
+// must not be nil; [ListenConn] checks it. The endpoint owns it and
 // closes it on Close. NewEndpoint calls the Conn's LocalAddr, and the
 // SetMulticastInterface of a MulticastConn, on its caller.
 func NewEndpoint(c Conn, opts ...EndpointOption) *Endpoint {
@@ -574,7 +585,7 @@ func (e *Endpoint) handle(from netip.AddrPort, b []byte) {
 	m, err := Decode(b)
 	if err != nil {
 		e.malformed.Add(1)
-		e.drop(from, DropMalformed)
+		e.drop(from, 0, DropMalformed)
 		return
 	}
 	e.mu.Lock()
@@ -585,7 +596,7 @@ func (e *Endpoint) handle(from netip.AddrPort, b []byte) {
 	e.mu.Unlock()
 	if len(cs) == 0 {
 		e.unknown.Add(1)
-		e.drop(from, DropUnknownConnection)
+		e.drop(from, m.ConnID, DropUnknownConnection)
 		return
 	}
 	for _, c := range cs {
@@ -593,11 +604,12 @@ func (e *Endpoint) handle(from netip.AddrPort, b []byte) {
 	}
 }
 
-// drop reports a dropped datagram to IOMetrics.OnIODropped, off the
-// receiving goroutine (dropReports).
-func (e *Endpoint) drop(from netip.AddrPort, reason string) {
+// drop reports a dropped datagram, with connection ID id (0 when it did not
+// decode), to IOMetrics.OnIODropped or OnIODroppedConn, off the receiving
+// goroutine (dropReports).
+func (e *Endpoint) drop(from netip.AddrPort, id uint32, reason string) {
 	if e.drops != nil {
-		e.drops.add(from, reason)
+		e.drops.add(from, id, reason)
 	}
 }
 

@@ -243,6 +243,20 @@ func NewSlogFieldLogger(h slog.Handler) FieldLogger
 
 NewSlogFieldLogger is [NewSlogLogger](#func-newsloglogger) with the result typed as a [FieldLogger](#type-fieldlogger), for callers that want to add fields with With before handing the logger to a client or server. A nil handler returns a no-op logger.
 
+### type IODropConnMetrics
+
+```go
+type IODropConnMetrics interface {
+	// OnIODroppedConn is OnIODropped with the connection ID of the latest
+	// drop of reason, as the datagram carried it (also an unknown one,
+	// implicit.DropUnknownConnection), and 0 for a datagram that does not
+	// decode (implicit.DropMalformed).
+	OnIODroppedConn(remote net.Addr, connID uint32, reason string)
+}
+```
+
+IODropConnMetrics is implemented by an IOMetrics that also wants the connection ID of the dropped I/O datagrams: an endpoint then calls OnIODroppedConn in place of OnIODropped, on the same goroutine, with the same coalescing and accounting.
+
 ### type IOMetrics
 
 ```go

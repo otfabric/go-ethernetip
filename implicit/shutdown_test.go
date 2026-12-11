@@ -325,7 +325,7 @@ func TestNoDropReportAfterClose(t *testing.T) {
 	entered(t, m.entered, "OnIODropped")
 	_ = e.Close()
 	m.closed.Store(true)
-	e.drop(from, DropWrongSize) // after Close
+	e.drop(from, 0, DropWrongSize) // after Close
 	free()
 	testenv.NoGoroutine(t, "latest.(*Lane)")
 	m.mu.Lock()

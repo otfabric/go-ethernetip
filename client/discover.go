@@ -47,6 +47,16 @@ type DiscoverOptions struct {
 	// MaxDevices stops collecting after that many replies; zero means
 	// 1024.
 	MaxDevices int
+	// ListenPacket, when set, opens the socket Discover sends the request
+	// from and reads the replies on, in place of net.ListenUDP: a socket of
+	// the application's (another network namespace, a proxy, a test
+	// transport), as WithDialer is for a Client. It is called on the
+	// caller of Discover with ctx, "udp4" and Local; Discover closes what it
+	// returns. The socket must be allowed to send to a broadcast address
+	// when Address is one. Its methods are application code run on the
+	// caller: SetReadDeadline must end a read in progress, or Discover
+	// waits for it.
+	ListenPacket func(ctx context.Context, network, address string) (net.PacketConn, error)
 }
 
 // maxDiscoverErrors is how many read errors in a row end a ListIdentity
@@ -78,15 +88,9 @@ func Discover(ctx context.Context, opts DiscoverOptions) ([]Device, error) {
 	if opts.MaxDevices <= 0 {
 		opts.MaxDevices = 1024
 	}
-	var laddr *net.UDPAddr
-	if opts.Local != "" {
-		if laddr, err = net.ResolveUDPAddr("udp4", opts.Local); err != nil {
-			return nil, fmt.Errorf("%w: local address %q: %w", ethernetip.ErrInvalidOption, opts.Local, err)
-		}
-	}
-	conn, err := listenBroadcast(laddr)
+	conn, err := discoverSocket(ctx, opts)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ethernetip.ErrConnectFailed, err)
+		return nil, err
 	}
 	defer func() { _ = conn.Close() }()
 
@@ -113,6 +117,66 @@ func Discover(ctx context.Context, opts DiscoverOptions) ([]Device, error) {
 		err = ctx.Err()
 	}
 	return out, err
+}
+
+// discoverConn is the discovery socket.
+type discoverConn interface {
+	datagramReader
+	WriteToUDPAddrPort(b []byte, addr netip.AddrPort) (int, error)
+	SetReadDeadline(t time.Time) error
+	Close() error
+}
+
+// discoverSocket opens the discovery socket: DiscoverOptions.ListenPacket's,
+// or a UDP socket of its own on Local.
+func discoverSocket(ctx context.Context, opts DiscoverOptions) (discoverConn, error) {
+	if opts.ListenPacket != nil {
+		pc, err := opts.ListenPacket(ctx, "udp4", opts.Local)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ethernetip.ErrConnectFailed, err)
+		}
+		if pc == nil {
+			return nil, fmt.Errorf("%w: ListenPacket returned no socket", ethernetip.ErrConnectFailed)
+		}
+		if uc, ok := pc.(*net.UDPConn); ok {
+			return uc, nil
+		}
+		return packetConn{pc}, nil
+	}
+	var laddr *net.UDPAddr
+	if opts.Local != "" {
+		var err error
+		if laddr, err = net.ResolveUDPAddr("udp4", opts.Local); err != nil {
+			return nil, fmt.Errorf("%w: local address %q: %w", ethernetip.ErrInvalidOption, opts.Local, err)
+		}
+	}
+	conn, err := listenBroadcast(laddr)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ethernetip.ErrConnectFailed, err)
+	}
+	return conn, nil
+}
+
+// packetConn adapts a net.PacketConn of the application's to discoverConn.
+type packetConn struct{ net.PacketConn }
+
+func (c packetConn) WriteToUDPAddrPort(b []byte, addr netip.AddrPort) (int, error) {
+	return c.WriteTo(b, net.UDPAddrFromAddrPort(addr))
+}
+
+// ReadFromUDPAddrPort reads a datagram; a sender address that is not a
+// *net.UDPAddr is parsed from its text, and is the zero address when that
+// fails.
+func (c packetConn) ReadFromUDPAddrPort(b []byte) (int, netip.AddrPort, error) {
+	n, a, err := c.ReadFrom(b)
+	if ua, ok := a.(*net.UDPAddr); ok {
+		return n, ua.AddrPort(), err
+	}
+	var ap netip.AddrPort
+	if a != nil {
+		ap, _ = netip.ParseAddrPort(a.String())
+	}
+	return n, ap, err
 }
 
 // datagramReader is the receive side of the discovery socket.

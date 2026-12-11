@@ -213,15 +213,28 @@ const (
 	// reconnection, before the caller gets an error that matches
 	// ErrConnectFailed and wraps the same error; Session and ConnID are 0.
 	EventHandshakeFailed
+	// EventMalformed: the target sent something that does not decode.
+	// Either a reply to a request (Session is the session it came on,
+	// ConnID the O->T connection ID of a Class 3 request, Count 1),
+	// reported on the caller of the request before it gets an error that
+	// matches ErrProtocol and wraps Err; or SendUnitData packets the
+	// session's reader dropped (DropStats.Malformed), reported off the
+	// reader on a goroutine of the client's, coalesced as OnDecodeError is:
+	// Count is the number of packets the event covers, Err the latest's
+	// error, Session the session they came on, and ConnID 0.
+	EventMalformed
 )
 
-// String returns the kind's name: "refused" or "handshake-failed".
+// String returns the kind's name: "refused", "handshake-failed" or
+// "malformed".
 func (k SecurityEventKind) String() string {
 	switch k {
 	case EventRefused:
 		return "refused"
 	case EventHandshakeFailed:
 		return "handshake-failed"
+	case EventMalformed:
+		return "malformed"
 	default:
 		return fmt.Sprintf("SecurityEventKind(%d)", uint8(k))
 	}
@@ -242,15 +255,21 @@ type SecurityEvent struct {
 	// SendUnitData would have been sent on ([ethernetip.ConnectionInfo]);
 	// 0 otherwise.
 	ConnID uint32
+	// Count is the number of packets an EventMalformed covers; 0 for the
+	// other kinds.
+	Count uint64
 	// Err is the reason: for EventRefused, a *RefusedError; for
-	// EventHandshakeFailed, the handshake's error.
+	// EventHandshakeFailed, the handshake's error; for EventMalformed, the
+	// decoding error (of the latest packet).
 	Err error
 }
 
 // WithSecurityEvents makes the client report its security events
 // ([SecurityEventKind]) to f. f is called synchronously on the goroutine
 // that tried to send: the caller of the request, of Connect or of Close,
-// or a scanner's reconnecting goroutine. It must return at once; an
+// or a scanner's reconnecting goroutine; for packets the session's reader
+// dropped (EventMalformed), on the goroutine of the client's that reports
+// them, which Close waits for within its bound. It must return at once; an
 // application that forwards the events owns the queue, its bound and the
 // count of what it drops. A panic in f is logged and changes nothing the
 // client does; a call of runtime.Goexit ends the caller's goroutine, after

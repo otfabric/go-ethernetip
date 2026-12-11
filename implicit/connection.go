@@ -676,5 +676,5 @@ func (c *Connection) dropped(from netip.AddrPort, reason string) {
 		c.stats.Dropped++
 		c.mu.Unlock()
 	}
-	c.e.drop(from, reason)
+	c.e.drop(from, c.cfg.ConsumedID, reason)
 }

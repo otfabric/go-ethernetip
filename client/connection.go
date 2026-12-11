@@ -61,7 +61,7 @@ func (c *Client) ForwardOpen(ctx context.Context, fo cip.ForwardOpen, items ...e
 	}
 	reply, err := cip.DecodeForwardOpenReply(resp.Data)
 	if err != nil {
-		return reply, rItems, c.protocolError("Forward_Open reply", err)
+		return reply, rItems, c.protocolError(c.Session(), 0, "Forward_Open reply", err)
 	}
 	if reply.Triad != fo.Triad {
 		return reply, rItems, fmt.Errorf("%w: Forward_Open reply for %s, requested %s", ethernetip.ErrProtocol, reply.Triad, fo.Triad)
@@ -94,7 +94,7 @@ func (c *Client) ForwardClose(ctx context.Context, fc cip.ForwardClose) error {
 	}
 	reply, err := cip.DecodeForwardCloseReply(resp.Data)
 	if err != nil {
-		return c.protocolError("Forward_Close reply", err)
+		return c.protocolError(c.Session(), 0, "Forward_Close reply", err)
 	}
 	if reply.Triad != fc.Triad {
 		return fmt.Errorf("%w: Forward_Close reply for %s, requested %s", ethernetip.ErrProtocol, reply.Triad, fc.Triad)
@@ -341,7 +341,7 @@ func (cn *Conn) do(ctx context.Context, req cip.Request) (cip.Response, error) {
 	}
 	resp, err := cip.DecodeResponse(r.pkt.Data)
 	if err != nil {
-		return cip.Response{}, cn.c.protocolError("SendUnitData reply", err)
+		return cip.Response{}, cn.c.protocolError(cn.s.handle, cn.info.OTConnID, "SendUnitData reply", err)
 	}
 	resp, _, err = checkResponse(req, resp, false, nil)
 	return resp, err
@@ -367,7 +367,7 @@ func (s *session) dispatchConnected(pkt encap.Packet) {
 		}
 	}
 	if err != nil {
-		s.c.drops.add(dropMalformed, s.remote, err)
+		s.c.drops.add(dropMalformed, s.remote, err, s.handle)
 		return
 	}
 	seq := binary.LittleEndian.Uint16(data)
@@ -375,14 +375,14 @@ func (s *session) dispatchConnected(pkt encap.Packet) {
 	cn := s.conns[id]
 	s.mu.Unlock()
 	if cn == nil {
-		s.c.drops.add(dropUnknownConnection, s.remote, nil)
+		s.c.drops.add(dropUnknownConnection, s.remote, nil, s.handle)
 		return
 	}
 	cn.mu.Lock()
 	ch := cn.pending
 	if ch == nil || seq != cn.seq {
 		cn.mu.Unlock()
-		s.c.drops.add(dropUnmatched, s.remote, nil)
+		s.c.drops.add(dropUnmatched, s.remote, nil, s.handle)
 		return
 	}
 	cn.pending = nil

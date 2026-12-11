@@ -77,7 +77,17 @@ func WithMaxTemplateReplies(n int) ClientOption {
 	}
 }
 
-// NewClient returns a client of the controller d speaks to.
+// New returns a client of the controller d speaks to, as NewClient, and
+// fails with ethernetip.ErrInvalidOption when d is nil.
+func New(d client.Doer, opts ...ClientOption) (*Client, error) {
+	if d == nil {
+		return nil, fmt.Errorf("%w: logix: nil Doer", ethernetip.ErrInvalidOption)
+	}
+	return NewClient(d, opts...), nil
+}
+
+// NewClient returns a client of the controller d speaks to. It does not
+// check d: a nil d fails at the first request. [New] checks it.
 func NewClient(d client.Doer, opts ...ClientOption) *Client {
 	c := &Client{d: d, maxData: 480, templates: map[uint16]*Template{},
 		maxListReplies: maxReadFragments, maxListData: maxReadData, maxTemplateReplies: maxReadFragments}

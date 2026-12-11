@@ -87,13 +87,21 @@ type Client struct {
 
 Client reads and writes the tags of a Logix controller over a client.Doer: a \*client.Client (unconnected, usually routed to the controller's slot with client.WithRoute) or a \*client.Conn (Class 3, as Logix tools use). It is safe for concurrent use.
 
+#### func New
+
+```go
+func New(d client.Doer, opts ...ClientOption) (*Client, error)
+```
+
+New returns a client of the controller d speaks to, as NewClient, and fails with ethernetip.ErrInvalidOption when d is nil.
+
 #### func NewClient
 
 ```go
 func NewClient(d client.Doer, opts ...ClientOption) *Client
 ```
 
-NewClient returns a client of the controller d speaks to.
+NewClient returns a client of the controller d speaks to. It does not check d: a nil d fails at the first request. [New](#func-new) checks it.
 
 #### func (Client) DecodeStruct
 

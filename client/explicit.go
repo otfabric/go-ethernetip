@@ -79,15 +79,15 @@ func (c *Client) doUnreported(ctx context.Context, req cip.Request, extra []enca
 	}
 	rr, err := encap.DecodeRRData(pkt.Data)
 	if err != nil {
-		return cip.Response{}, nil, c.protocolError("SendRRData reply", err)
+		return cip.Response{}, nil, c.protocolError(pkt.Session, 0, "SendRRData reply", err)
 	}
 	it, ok := encap.Find(rr.Items, encap.ItemUnconnectedData)
 	if !ok {
-		return cip.Response{}, rr.Items, c.protocolError("SendRRData reply", errors.New("no unconnected data item"))
+		return cip.Response{}, rr.Items, c.protocolError(pkt.Session, 0, "SendRRData reply", errors.New("no unconnected data item"))
 	}
 	resp, err := cip.DecodeResponse(it.Data)
 	if err != nil {
-		return cip.Response{}, rr.Items, c.protocolError("SendRRData reply", err)
+		return cip.Response{}, rr.Items, c.protocolError(pkt.Session, 0, "SendRRData reply", err)
 	}
 	return checkResponse(req, resp, len(route) > 0, rr.Items)
 }
@@ -109,10 +109,14 @@ func checkResponse(req cip.Request, resp cip.Response, routed bool, items []enca
 	return resp, items, nil
 }
 
-func (c *Client) protocolError(what string, err error) error {
+// protocolError reports a reply that did not decode, on session (with the
+// O->T connection ID connID of a Class 3 request), to OnDecodeError and as
+// an EventMalformed, and returns the error that matches ErrProtocol.
+func (c *Client) protocolError(session, connID uint32, what string, err error) error {
 	if m := c.opts.metrics; m != nil {
 		c.call("Metrics.OnDecodeError", func() { m.OnDecodeError(nil, err) })
 	}
+	c.observe(SecurityEvent{Kind: EventMalformed, Session: session, ConnID: connID, Count: 1, Err: err})
 	return fmt.Errorf("%w: %s: %w", ethernetip.ErrProtocol, what, err)
 }
 
@@ -213,7 +217,7 @@ func (c *Client) GetAttributeList(ctx context.Context, class cip.Class, instance
 	}
 	vals, derr := decodeAttributeList(resp.Data, sizes)
 	if derr != nil {
-		return nil, c.protocolError("Get_Attribute_List reply", derr)
+		return nil, c.protocolError(c.Session(), 0, "Get_Attribute_List reply", derr)
 	}
 	return vals, err
 }
