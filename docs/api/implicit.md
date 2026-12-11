@@ -188,7 +188,7 @@ type Conn interface {
 
 Conn is the socket of an endpoint. A \*net.UDPConn is one; an application supplies another to share one UDP port between endpoints, of its process or of others (each routes the datagrams it receives with Decode and Endpoint.Consumes). A read returns one whole datagram and its sender.
 
-A Conn that is not a \*net.UDPConn is application code, run as the endpoint runs its callbacks: ReadFromUDPAddrPort on the endpoint's receiving goroutine and WriteToUDPAddrPort on the cyclic goroutines of its connections, concurrently, and the methods of a MulticastConn and Close in order on a goroutine of the endpoint's own; never under the endpoint's lock, and never on the caller of Close or Shutdown, which stop waiting for a call that has not returned at their bound and count it (Abandoned). After Close a read returns an error, which ends the receiving goroutine. LocalAddr is called once, by NewEndpoint, and returns the address the endpoint's peers send to, a \*net.UDPAddr: a server announces its port in a Sockaddr Info item when it is not 2222. The methods may call the endpoint's Consumes, LocalAddr, Stats and Connections.
+A Conn that is not a \*net.UDPConn is application code, run as the endpoint runs its callbacks: ReadFromUDPAddrPort on the endpoint's receiving goroutine and WriteToUDPAddrPort on the cyclic goroutines of its connections, concurrently, and the methods of a MulticastConn and Close in order on a goroutine of the endpoint's own; never under the endpoint's lock, and never on the caller of Close or Shutdown, which stop waiting for a call that has not returned at their bound and count it (Abandoned). The endpoint always closes the Conn: when Shutdown stopped waiting for an earlier JoinGroup or LeaveGroup, it leaves the groups still joined and closes the Conn once that call returned (AbandonedRunning counts it until then). After Close a read returns an error, which ends the receiving goroutine. LocalAddr is called once, by NewEndpoint, and returns the address the endpoint's peers send to, a \*net.UDPAddr: a server announces its port in a Sockaddr Info item when it is not 2222. The methods may call the endpoint's Consumes, LocalAddr, Stats and Connections.
 
 ### type Connection
 
@@ -316,6 +316,8 @@ type Endpoint struct {
 	// the default multicast interface address
 
 	// closed by Shutdown
+	// held are the memberships a Conn of the application's holds: joined,
+	// and not left yet. Shutdown's last lane operation leaves them.
 
 	// addr is the address of the socket, read once in NewEndpoint.
 

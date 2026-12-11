@@ -47,9 +47,11 @@ func (l *connLane) add(op func(), last bool) {
 	}
 }
 
-// run runs the operations as they are queued, until the last one. An
-// operation that a Shutdown abandoned (App reports false) ends the lane:
-// no application code starts on it any more.
+// run runs the operations as they are queued, until the last one. Once a
+// Shutdown abandoned the lane (App reports false), no other operation
+// starts on it but the last, which Shutdown queued before it waited: the
+// Close of the Conn, which the endpoint owes the application. It runs when
+// the abandoned call returned (workers.Worker.AfterWait).
 func (l *connLane) run(e *Endpoint) {
 	defer e.connWG.Done(l.w)
 	for range l.signal {
@@ -57,10 +59,22 @@ func (l *connLane) run(e *Endpoint) {
 		ops, ended := l.ops, l.ended
 		l.ops = nil
 		l.mu.Unlock()
-		for _, op := range ops {
-			if !l.w.App(op) {
-				return
+		for i, op := range ops {
+			if l.w.App(op) {
+				continue
 			}
+			if ended && i == len(ops)-1 {
+				return // the last operation ran
+			}
+			l.mu.Lock()
+			rest := append(ops[i+1:], l.ops...)
+			ended = l.ended
+			l.ops = nil
+			l.mu.Unlock()
+			if ended {
+				l.w.AfterWait(rest[len(rest)-1])
+			}
+			return
 		}
 		if ended {
 			return

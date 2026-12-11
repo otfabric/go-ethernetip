@@ -52,7 +52,9 @@ A `Conn` that is not a `*net.UDPConn` is application code:
 - `Close` of the endpoint leaves the groups its connections still hold
   before it closes the `Conn`, also when called from `OnTimeout` or
   `OnData`, and returns an error that matches `ErrTimeout` when the
-  `Conn`'s `Close` did not return within the bound; the receiving
+  `Conn`'s `Close` did not return within the bound; the endpoint
+  always closes the `Conn`, once a `JoinGroup` or `LeaveGroup` that
+  outlasted the bound returned; the receiving
   goroutine ends on any error once the endpoint is closing, and
   `AbandonedRunning` counts it while it is left inside the `Conn`;
 - `LocalAddr` and `SetMulticastInterface` are called once, by
@@ -77,9 +79,10 @@ a `Close` and a write that hang) and `TestJoinGroupBoundedByCloseTimeout`
 return: the findings of the independent review of this release, Q24);
 `TestCloseFromOnTimeoutClosesConn`, `TestCloseReportsStuckConnClose` and
 `TestPendingJoinsBounded` (they fail against the first fix: the findings
-of its independent gap check); `TestCloseEndsJoinWait`,
+of its independent gap check); `TestConnClosedAfterAbandonedJoin` (it
+fails against the second: the finding of its gap check); `TestCloseEndsJoinWait`,
 `TestLeaveGroupFailureLogged`, `TestJoinOnForeignInterfaceFails`,
-`TestWaitOthersFromApplicationCode`.
+`TestWaitOthersFromApplicationCode`, `TestAfterWait`.
 
 Thanks to MatthewReed303 for this release's contribution (#60).
 

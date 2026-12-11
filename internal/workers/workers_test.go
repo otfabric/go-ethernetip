@@ -385,3 +385,24 @@ func TestWaitOthersFromApplicationCode(t *testing.T) {
 		}
 	}
 }
+
+// TestAfterWait: AfterWait runs on an abandoned worker after Wait returned,
+// counted in AbandonedRunning while it runs.
+func TestAfterWait(t *testing.T) {
+	var g Group
+	w := g.Add()
+	g.Abandon(w)
+	if g.Wait(context.Background()) != 0 {
+		t.Fatal("Wait counted a worker abandoned before it")
+	}
+	ran := false
+	w.AfterWait(func() {
+		ran = true
+		if g.AbandonedRunning() != 1 {
+			t.Errorf("AbandonedRunning = %d inside AfterWait, want 1", g.AbandonedRunning())
+		}
+	})
+	if !ran || g.AbandonedRunning() != 0 {
+		t.Errorf("ran = %v, AbandonedRunning = %d after AfterWait", ran, g.AbandonedRunning())
+	}
+}

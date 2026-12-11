@@ -616,3 +616,26 @@ func TestPendingJoinsBounded(t *testing.T) {
 		t.Errorf("join past the bound: %v, want ErrBusy", err)
 	}
 }
+
+// TestConnClosedAfterAbandonedJoin: Shutdown that abandons the Conn's lane
+// on a JoinGroup that outlasts its bound still leaves the group and
+// closes the Conn once JoinGroup returned: the endpoint owes the
+// application that Close (Q24 second gap check N-A).
+func TestConnClosedAfterAbandonedJoin(t *testing.T) {
+	s := &stuckConn{plainConn: newPlainConn(t), release: make(chan struct{}), join: true}
+	e := NewEndpoint(s, WithCloseTimeout(100*time.Millisecond))
+	if _, err := e.Open(Config{ConsumedID: 1, Group: netip.MustParseAddr("239.192.13.49")}); !errors.Is(err, ethernetip.ErrTimeout) {
+		t.Fatalf("Open = %v, want ErrTimeout", err)
+	}
+	err := within(t, 3*time.Second, "Close with a hanging JoinGroup", e.Close)
+	if !errors.Is(err, ethernetip.ErrTimeout) || e.AbandonedRunning() == 0 {
+		t.Fatalf("Close = %v, AbandonedRunning = %d; want ErrTimeout and the lane counted", err, e.AbandonedRunning())
+	}
+	close(s.release)
+	closed := func() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.closes == 1 }
+	waitFor(t, "the Conn closed", closed)
+	waitFor(t, "the abandoned goroutines returned", func() bool { return e.AbandonedRunning() == 0 })
+	if n := s.left.Load(); n != 1 {
+		t.Errorf("LeaveGroup called %d times, want 1: the late join is left before Close", n)
+	}
+}

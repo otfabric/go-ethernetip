@@ -13,7 +13,8 @@
 // those inside application code. These are counted as abandoned
 // ([Group.Abandoned]); what their code returns is not used ([Worker.App]
 // reports false), and no application code starts on a worker of the group
-// once Wait returned.
+// once Wait returned, but the one release a component owes the
+// application ([Worker.AfterWait]).
 //
 // A Wait called from application code that the library called
 // ([appframe.Inside]), a Close from a callback, does not wait for one
@@ -185,6 +186,17 @@ func (w *Worker) App(f func()) (valid bool) {
 	}()
 	appframe.Call(f)
 	return
+}
+
+// AfterWait runs f on the goroutine of w after a Wait or Abandon gave up
+// on w, as soon as w's abandoned application code returned: f is a
+// release the component owes the application (the Close of a socket the
+// application gave it), the one application call that starts on a worker
+// once Wait returned. It is counted in AbandonedRunning while it runs.
+func (w *Worker) AfterWait(f func()) {
+	w.g.running.Add(1)
+	defer w.g.running.Add(-1)
+	appframe.Call(f)
 }
 
 // Wait waits until no goroutine of the group runs, or until ctx ends; it

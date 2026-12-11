@@ -34,6 +34,9 @@ type Endpoint struct {
 	mcastIf *net.Interface
 	closed  bool
 	closing chan struct{} // closed by Shutdown
+	// held are the memberships a Conn of the application's holds: joined,
+	// and not left yet. Shutdown's last lane operation leaves them.
+	held map[membership]struct{}
 
 	// addr is the address of the socket, read once in NewEndpoint.
 	addr netip.AddrPort
@@ -227,7 +230,10 @@ func Listen(addr string, opts ...EndpointOption) (*Endpoint, error) {
 // Close in order on a goroutine of the endpoint's own; never under the
 // endpoint's lock, and never on the caller of Close or Shutdown, which
 // stop waiting for a call that has not returned at their bound and count
-// it (Abandoned). After Close a read returns an error, which ends the
+// it (Abandoned). The endpoint always closes the Conn: when Shutdown
+// stopped waiting for an earlier JoinGroup or LeaveGroup, it leaves the
+// groups still joined and closes the Conn once that call returned
+// (AbandonedRunning counts it until then). After Close a read returns an error, which ends the
 // receiving goroutine. LocalAddr is called once, by NewEndpoint, and
 // returns the address the endpoint's peers send to, a *net.UDPAddr: a
 // server announces its port in a Sockaddr Info item when it is not 2222.
@@ -267,7 +273,7 @@ type MulticastConn interface {
 // SetMulticastInterface of a MulticastConn, on its caller.
 func NewEndpoint(c Conn, opts ...EndpointOption) *Endpoint {
 	e := &Endpoint{conn: c, conns: map[uint32][]*Connection{}, all: map[*Connection]struct{}{}, groups: map[membership]*member{},
-		closing: make(chan struct{}), closeTimeout: DefaultCloseTimeout, abandonedConns: map[*Connection]struct{}{}}
+		closing: make(chan struct{}), held: map[membership]struct{}{}, closeTimeout: DefaultCloseTimeout, abandonedConns: map[*Connection]struct{}{}}
 	for _, o := range opts {
 		o(e)
 	}
@@ -399,12 +405,6 @@ func (e *Endpoint) shutdown(ctx context.Context) (n uint64, cause, err error) {
 	for c := range e.all {
 		conns = append(conns, c)
 	}
-	var joined []membership
-	for m, g := range e.groups {
-		if g.joined {
-			joined = append(joined, m)
-		}
-	}
 	e.groups = map[membership]*member{}
 	e.mu.Unlock()
 	for _, c := range conns {
@@ -415,13 +415,18 @@ func (e *Endpoint) shutdown(ctx context.Context) (n uint64, cause, err error) {
 		err = e.conn.Close()
 	} else {
 		// A Conn of the application's may share its socket with other
-		// endpoints: the lane leaves the groups the endpoint still holds
-		// (a join in progress leaves its group when it returns), then
-		// closes the Conn, off the caller.
-		// One operation, so that the Conn is closed even when the lane
-		// is past its bound by then.
+		// endpoints: the lane leaves the groups it holds when it gets
+		// there (a join in progress included), then closes the Conn, off
+		// the caller. The lane runs this last operation even when
+		// Shutdown abandoned it on an earlier one.
 		e.lane.add(func() {
-			for _, m := range joined {
+			e.mu.Lock()
+			held := make([]membership, 0, len(e.held))
+			for m := range e.held {
+				held = append(held, m)
+			}
+			e.mu.Unlock()
+			for _, m := range held {
 				e.leaveOn(m)
 			}
 			e.closeErr <- e.conn.Close()
@@ -734,10 +739,14 @@ func (e *Endpoint) joinOn(mc MulticastConn, m membership, g *member) {
 	e.mu.Lock()
 	g.err = err
 	g.joined = err == nil
+	if g.joined {
+		e.held[m] = struct{}{}
+	}
 	close(g.done)
 	orphan := false
 	if err != nil || g.n == 0 || e.closed {
-		orphan = err == nil
+		// Once closed, Shutdown's last operation leaves it.
+		orphan = err == nil && !e.closed
 		if e.groups[m] == g {
 			delete(e.groups, m)
 		}
@@ -750,7 +759,11 @@ func (e *Endpoint) joinOn(mc MulticastConn, m membership, g *member) {
 
 // leaveOn calls LeaveGroup on the lane.
 func (e *Endpoint) leaveOn(m membership) {
-	if err := e.conn.(MulticastConn).LeaveGroup(m.group, m.ifaddr); err != nil {
+	err := e.conn.(MulticastConn).LeaveGroup(m.group, m.ifaddr)
+	e.mu.Lock()
+	delete(e.held, m)
+	e.mu.Unlock()
+	if err != nil {
 		e.laneLog.Warn("multicast group not left", "group", m.group, "err", err)
 	}
 }
