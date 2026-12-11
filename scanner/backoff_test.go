@@ -20,11 +20,12 @@ func TestReopenJitter(t *testing.T) {
 	const minD, maxD = 10 * time.Millisecond, 160 * time.Millisecond
 	var opens atomic.Int32
 	f := newFakeTarget(t, func(fo cip.ForwardOpen) (cip.ForwardOpenReply, []encap.Item) {
-		if opens.Add(1) == 1 {
-			return okReply(fo), nil
-		}
-		return cip.ForwardOpenReply{}, nil // refused: the reopen loop goes on
+		return okReply(fo), nil
 	})
+	// Refused as a target that still holds the connection would: a failure
+	// worth repeating, so the reopen loop goes on.
+	inUse := func(cip.ForwardOpen) (uint16, bool) { return uint16(cip.ConnStatusInUse), opens.Add(1) > 1 }
+	f.refuse.Store(&inUse)
 	s := newScanner(t, dial(t, f.ln.Addr().String()))
 	const attempts = 10
 	var mu sync.Mutex

@@ -76,7 +76,7 @@ Discarded returns the number of inputs OnInput was not called for because the co
 func (io *IO) Done() <-chan struct{}
 ```
 
-Done is closed when the connection ends: by Close, or by a timeout without Reconnect.
+Done is closed when the connection ends: by Close, by a timeout without Reconnect, or when Reconnect gives up.
 
 #### func (IO) Err
 
@@ -325,10 +325,17 @@ type Reconnect struct {
 	MinDelay time.Duration
 	// MaxDelay caps d. Zero means 10 seconds.
 	MaxDelay time.Duration
+	// MaxAttempts bounds the Forward_Open attempts; zero means no bound.
+	MaxAttempts int
+	// MaxElapsed bounds the time from the timeout to the start of the
+	// last attempt: no attempt starts later; zero means no bound.
+	MaxElapsed time.Duration
 }
 ```
 
 Reconnect configures the reopening of a connection that timed out or whose Forward\_Open failed transiently. Before each attempt the connection waits a delay drawn at random from \[d/2, d] (equal jitter), so that scanners that lose a target at the same moment do not retry in step; d starts at MinDelay and doubles after each failed attempt, up to MaxDelay.
+
+The reopening is bounded by MaxAttempts and MaxElapsed when they are set, and ends at once on a failure that repeating the Forward\_Open cannot change: one that matches ErrInvalidOption (the configuration does not encode), ErrRefused (an allow-list of the client refused it), ErrUnsupported (the target does not support the service or path) or ErrProtocol (a reply the scanner refuses, such as an actual packet interval of 0). Other failures (the session lost or refused, no answer, a Forward\_Open refused with a CIP status, such as a target that still holds the connection or is out of connections) are retried. When the reopening ends, the connection ends too: Done is closed, and Err returns an error that wraps the last failure.
 
 ### type Scanner
 

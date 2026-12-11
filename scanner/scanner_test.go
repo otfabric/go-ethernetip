@@ -491,6 +491,9 @@ type fakeTarget struct {
 	ln     net.Listener
 	wg     sync.WaitGroup
 	closes atomic.Int32 // Forward_Close requests received
+	// refuse, when set and true for a Forward_Open, refuses it with general
+	// status 0x01 and the extended status it returns, before fo is asked.
+	refuse atomic.Pointer[func(cip.ForwardOpen) (uint16, bool)]
 }
 
 func newFakeTarget(t *testing.T, fo func(req cip.ForwardOpen) (cip.ForwardOpenReply, []encap.Item)) *fakeTarget {
@@ -557,6 +560,12 @@ func (f *fakeTarget) serve(t *testing.T, conn net.Conn, fo func(cip.ForwardOpen)
 				if err != nil {
 					t.Error(err)
 					return
+				}
+				if rf := f.refuse.Load(); rf != nil {
+					if ext, ok := (*rf)(r); ok {
+						resp = cip.Response{Service: req.Service, Status: cip.StatusConnectionFailure, Extended: []uint16{ext}}
+						break
+					}
 				}
 				reply, it := fo(r)
 				b, _ := reply.Encode()
