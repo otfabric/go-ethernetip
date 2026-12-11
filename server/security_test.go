@@ -1585,9 +1585,9 @@ func TestConnectionClosedHookExits(t *testing.T) {
 	p.mustOpen(class3())
 	_ = p.c.Close()
 	waitFor(t, "both connections closed", func() bool { return len(s.Connections()) == 0 && s.Sessions() == 0 })
-	if !m.done.Load() {
-		t.Error("OnConnectionClosed not called")
-	}
+	// OnConnectionClosed is called on the server's report lane, after the
+	// connection left Connections: it is waited for, not checked at once.
+	waitFor(t, "OnConnectionClosed called", m.done.Load)
 }
 
 // TestIOStatsWhileOpening: a connection whose configuration is being

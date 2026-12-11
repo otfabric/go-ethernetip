@@ -210,14 +210,24 @@ func TestReadersBoundedAcrossReconnects(t *testing.T) {
 	if a, r := c.Abandoned(), c.AbandonedRunning(); a != 1 || r != 1 {
 		t.Errorf("Abandoned %d, AbandonedRunning %d; want 1 and 1 (the reader inside Read)", a, r)
 	}
-	// Once that Read returns, the client reconnects.
+	// Once that Read returns, the client reconnects. AbandonedRunning
+	// drops when the Read returns, a moment before the reader ends its
+	// session: until then a Connect still fails with ErrBusy, which is
+	// retryable.
 	d.g.open()
 	deadline := time.Now().Add(budgetWait)
-	for c.AbandonedRunning() != 0 && time.Now().Before(deadline) {
+	for {
+		err := c.Connect(ctxT(t))
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, ethernetip.ErrBusy) || time.Now().After(deadline) {
+			t.Fatalf("Connect after the abandoned Read returned: %v", err)
+		}
 		time.Sleep(time.Millisecond)
 	}
-	if err := c.Connect(ctxT(t)); err != nil {
-		t.Errorf("Connect after the abandoned Read returned: %v", err)
+	if n := c.AbandonedRunning(); n != 0 {
+		t.Errorf("AbandonedRunning = %d once the client reconnected", n)
 	}
 }
 

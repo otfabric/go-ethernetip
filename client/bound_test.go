@@ -305,8 +305,12 @@ func TestDialerConnBounded(t *testing.T) {
 			d.g.open()
 			t.Fatalf("Close has not returned after %v while the Dialer connection's Write of its UnRegisterSession blocks (WithCloseTimeout 100ms)", returnBound)
 		}
-		if n := c.Abandoned(); n != 1 {
-			t.Errorf("Abandoned = %d, want 1: the Write", n)
+		// The Write is abandoned. The bound ended while it held Close, so
+		// the session's reader, which ends once Close closed the socket,
+		// is counted too when it had not ended yet: the contract abandons
+		// what still runs past the bound.
+		if n := c.Abandoned(); n < 1 || n > 2 {
+			t.Errorf("Abandoned = %d, want the Write (1), and the reader that had not ended yet (2)", n)
 		}
 	})
 }
