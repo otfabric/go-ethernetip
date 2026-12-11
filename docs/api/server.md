@@ -937,6 +937,8 @@ type Server struct {
 
 	// tcp's address, taken when it was given (serveOn)
 
+	// closeDone is closed when the first Shutdown returns.
+
 	// wg counts the server's goroutines and the application code they
 	// run: Shutdown joins them within its bound (internal/workers).
 
@@ -1188,7 +1190,9 @@ Shutdown stops the server: listeners close, sessions end, every connection is cl
 
 Shutdown called from application code that the library runs (a handler, a callback, a hook, the logger, of this server or of another component) does not wait for one goroutine of the server's inside application code once it is the only one left: it may be the caller's own. That goroutine is counted as abandoned (Abandoned), and Shutdown's error reports it.
 
-The reports of the connections Shutdown ends, and of those that timed out before (security events, then ServerMetrics and logging), are made on goroutines of the server's own, never on Shutdown's caller, within the bound; those still waiting then are dropped and counted (DroppedEvents, DroppedReports). Called from application code, Shutdown does not wait for a report in progress, which may be its caller. The log entries of the server are written on a goroutine of the server's own as well: Shutdown waits within the bound for those made before it closes that goroutine, after the reports; those made later, or still waiting then, are dropped and counted (DroppedLogEntries). Shutdown and Close are idempotent: a second call returns nil at once.
+The reports of the connections Shutdown ends, and of those that timed out before (security events, then ServerMetrics and logging), are made on goroutines of the server's own, never on Shutdown's caller, within the bound; those still waiting then are dropped and counted (DroppedEvents, DroppedReports). Called from application code, Shutdown does not wait for a report in progress, which may be its caller. The log entries of the server are written on a goroutine of the server's own as well: Shutdown waits within the bound for those made before it closes that goroutine, after the reports; those made later, or still waiting then, are dropped and counted (DroppedLogEntries).
+
+Close is safe to call more than once and from multiple goroutines, and so is Shutdown. A later call waits for the first to return, within its own bound (ctx and WithCloseTimeout), and then returns nil: when it returns, the server's resources are released as the first call left them. Past its bound it returns an error that matches ethernetip.ErrClosed and ctx's error. Called from application code that the library runs, a later call returns nil at once: the first may be waiting for its goroutine.
 
 #### func (Server) UDPAddr
 

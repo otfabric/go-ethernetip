@@ -56,8 +56,12 @@ timeout rules.
   | `implicit.Config.OnData`, `scanner.IOConfig.OnInput`, `server.Assembly.OnWrite` | the data | borrowed for the call: copy what you keep | `TestOnDataBorrowed`, `TestOnInputBorrowed` |
   | `server.Object.ServeCIP` (`Request.Data`), `server.Attribute.Set` | the request data | borrowed until the handler returns: it aliases the session's read buffer | `TestSetDataLifetime` |
   | `server.SecurityEvent`, `server.Operation` (`ForwardOpen`, configuration data), `client.RefusedError.Path` | the event or decision data | the callee: a copy | the server's and client's security tests |
-- **Closing**: everything with a `Close` must be closed; `Close` is
-  idempotent.
+- **Closing**: everything with a `Close` must be closed. Close is safe to
+  call more than once and from multiple goroutines: a later call (of
+  `Close` or `Shutdown`) waits for the first to return, within its own
+  bound, so that the resources are released when it returns; called from
+  application code that the library runs, it returns at once.
+  `client.Client` has `Done` and `Err`, like `scanner.IO`.
 
 ## Root package `ethernetip`
 
@@ -77,7 +81,7 @@ timeout rules.
 | `WithTimeout`, `WithRoute`, `WithMaxPending`, `WithMaxPacket`, `WithAutoReconnect`, `WithOriginator`, `WithTLS`, `WithDialer`, `WithLogger`, `WithMetrics`, `WithStateHandler` | options |
 | `WithAllowedCommands`, `WithAllowedServices`, `WithAllowedConnections` | local allow-lists of the encapsulation commands, CIP services and connection paths the client sends; a refusal is a `*RefusedError` (`List`: `ListCommands`, `ListServices`, `ListConnections`; `Command`, `Service`, `Path`, `Err`) that matches `ErrRefused`, nothing sent ([SECURITY.md](SECURITY.md#application-defined-enforcement)) |
 | `WithSecurityEvents(func(SecurityEvent))` | the refusals and failed TLS handshakes as typed facts: `SecurityEvent` (`Kind` `EventRefused` or `EventHandshakeFailed`, `Target`, `Session`, `ConnID`, `Err`) ([OBSERVABILITY.md](OBSERVABILITY.md#security-events)) |
-| `Client.Connect`, `Close`, `State`, `Session`, `Addr`, `RemoteAddr`, `LocalAddr` | session |
+| `Client.Connect`, `Close`, `Shutdown`, `Done`, `Err`, `State`, `Session`, `Addr`, `RemoteAddr`, `LocalAddr` | session; `Done` and `Err` say when and why the client ended (its first `Close`) |
 | `Client.TLS()` | the TLS state of the session (`*tls.ConnectionState`, a copy; nil without TLS or a session): the target's certificate is verified when `VerifiedChains` is not empty ([SECURITY.md](SECURITY.md#tls)) |
 | `Client.Do`, `DoRoute` | any explicit request (`cip.Request` → `cip.Response`) |
 | `GetAttributeSingle`, `SetAttributeSingle`, `GetAttributesAll`, `SetAttributesAll`, `GetAttributeList`, `Reset`, `Identity`, `MultipleService`, `ResponseError` | services |

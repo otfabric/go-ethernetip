@@ -20,6 +20,7 @@ import (
 	"github.com/otfabric/go-ethernetip/encap"
 	"github.com/otfabric/go-ethernetip/internal/appframe"
 	"github.com/otfabric/go-ethernetip/internal/callback"
+	"github.com/otfabric/go-ethernetip/internal/closewait"
 	"github.com/otfabric/go-ethernetip/internal/logx"
 	"github.com/otfabric/go-ethernetip/internal/workers"
 )
@@ -71,6 +72,8 @@ type Client struct {
 	state   ethernetip.State
 	closed  bool
 	lastErr error
+	// closeDone is closed when the first Shutdown returns.
+	closeDone chan struct{}
 	// attempt is the connection attempt in progress, if any: Connect is
 	// single-flight, and its other callers wait for it within their own
 	// context.
@@ -180,6 +183,8 @@ func New(addr string, opts ...Option) (*Client, error) {
 		opts: o,
 		log:  logx.New(o.logger, "client", "remote", addr),
 		turn: make(chan struct{}, o.maxPending),
+
+		closeDone: make(chan struct{}),
 	}
 	c.rm, _ = o.metrics.(ethernetip.RequestMetrics)
 	c.drops = newDropReports(c)
@@ -206,6 +211,25 @@ func Dial(ctx context.Context, addr string, opts ...Option) (*Client, error) {
 
 // Addr returns the address of the target.
 func (c *Client) Addr() string { return c.addr }
+
+// Done returns a channel that is closed when the client has ended: when
+// its first Close or Shutdown returned, its sessions' readers and its
+// other goroutines having ended (or been abandoned inside application
+// code, see Abandoned). A lost session does not end the client: Connect,
+// or a request with WithAutoReconnect, opens another; State and
+// WithStateHandler report the loss.
+func (c *Client) Done() <-chan struct{} { return c.closeDone }
+
+// Err returns why the client ended: nil until Done is closed, then an
+// error that matches ethernetip.ErrClosed.
+func (c *Client) Err() error {
+	select {
+	case <-c.closeDone:
+		return fmt.Errorf("client: %w", ethernetip.ErrClosed)
+	default:
+		return nil
+	}
+}
 
 // State returns the state of the session.
 func (c *Client) State() ethernetip.State {
@@ -742,8 +766,16 @@ func (c *Client) Close() error {
 // reported (they are counted), any of which may be its own: once one
 // goroutine of the client's is left inside application code, it is
 // counted as abandoned at once, and Shutdown returns an error that matches
-// ethernetip.ErrClosed with that number. Shutdown and Close are
-// idempotent: a second call returns nil at once.
+// ethernetip.ErrClosed with that number.
+//
+// Close is safe to call more than once and from multiple goroutines, and
+// so is Shutdown. A later call waits for the first to return, within its
+// own bound (ctx and WithCloseTimeout), and then returns nil: when it
+// returns, the client's resources are released as the first call left
+// them, and Done is closed. Past its bound it returns an error that
+// matches ethernetip.ErrClosed and ctx's error. Called from application
+// code that the library runs, a later call returns nil at once: the first
+// may be waiting for its goroutine.
 func (c *Client) Shutdown(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, c.opts.closeTimeout)
 	defer cancel()
@@ -751,9 +783,13 @@ func (c *Client) Shutdown(ctx context.Context) error {
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
+		if err := closewait.Wait(ctx, c.closeDone, inside); err != nil {
+			return fmt.Errorf("%w: the first Shutdown has not returned: %w", ethernetip.ErrClosed, err)
+		}
 		return nil
 	}
 	c.closed = true
+	defer close(c.closeDone)
 	for gs, t := range c.graces {
 		// Wait below bounds the readers of ended sessions.
 		t.Stop()

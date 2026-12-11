@@ -15,6 +15,8 @@ import (
 	ethernetip "github.com/otfabric/go-ethernetip"
 	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/encap"
+	"github.com/otfabric/go-ethernetip/internal/appframe"
+	"github.com/otfabric/go-ethernetip/internal/closewait"
 )
 
 // NewTriad returns a connection triad for a new connection: a fresh
@@ -133,6 +135,10 @@ type Conn struct {
 	seq     uint16
 	pending chan reply
 	err     error
+	// closing is set by the first Close; closeDone is closed when it
+	// returns.
+	closing   bool
+	closeDone chan struct{}
 }
 
 // OpenConnection opens a Class 3 connection to the target's Message
@@ -188,7 +194,8 @@ func (c *Client) OpenConnection(ctx context.Context, opts ConnectionOptions) (*C
 			OTRPI: time.Duration(reply.OTAPI) * time.Microsecond, TORPI: time.Duration(reply.TOAPI) * time.Microsecond,
 			Path: fo.Path,
 		},
-		turn: make(chan struct{}, 1),
+		turn:      make(chan struct{}, 1),
+		closeDone: make(chan struct{}),
 	}
 	s.mu.Lock()
 	if s.err != nil {
@@ -400,9 +407,24 @@ func (cn *Conn) lost(err error) {
 
 // Close closes the connection with Forward_Close. A request in flight
 // fails with ErrClosed. The connection is unusable afterwards even when
-// Forward_Close fails (the target then times it out). Close is idempotent.
+// Forward_Close fails (the target then times it out).
+//
+// Close is safe to call more than once and from multiple goroutines. A
+// later call waits for the first to return, until ctx ends, and then
+// returns nil; past ctx it returns an error that matches
+// ethernetip.ErrClosed and ctx's error. Called from application code that
+// the library runs, a later call returns nil at once.
 func (cn *Conn) Close(ctx context.Context) error {
 	cn.mu.Lock()
+	if cn.closing {
+		cn.mu.Unlock()
+		if err := closewait.Wait(ctx, cn.closeDone, appframe.Inside()); err != nil {
+			return fmt.Errorf("%w: the first Close has not returned: %w", ethernetip.ErrClosed, err)
+		}
+		return nil
+	}
+	cn.closing = true
+	defer close(cn.closeDone)
 	ended := cn.err != nil
 	var ch chan reply
 	if !ended {

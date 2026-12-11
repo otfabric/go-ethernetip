@@ -22,7 +22,9 @@ import (
 	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/encap"
 	"github.com/otfabric/go-ethernetip/implicit"
+	"github.com/otfabric/go-ethernetip/internal/appframe"
 	"github.com/otfabric/go-ethernetip/internal/callback"
+	"github.com/otfabric/go-ethernetip/internal/closewait"
 	"github.com/otfabric/go-ethernetip/internal/logx"
 	"github.com/otfabric/go-ethernetip/internal/workers"
 )
@@ -62,6 +64,8 @@ type Server struct {
 	ownIO     bool
 	listening bool
 	closed    bool
+	// closeDone is closed when the first Shutdown returns.
+	closeDone chan struct{}
 	// wg counts the server's goroutines and the application code they
 	// run: Shutdown joins them within its bound (internal/workers).
 	wg workers.Group
@@ -127,6 +131,7 @@ func New(opts ...Option) (*Server, error) {
 		conns:      map[*session]bool{},
 		ttl:        1,
 		inactivity: o.inactivity,
+		closeDone:  make(chan struct{}),
 	}
 	s.logs = logx.NewLane(&s.wg)
 	s.log = logx.New(o.logger, "server").OnLane(s.logs)
@@ -437,17 +442,29 @@ func (s *Server) Close() error {
 // the server are written on a goroutine of the server's own as well:
 // Shutdown waits within the bound for those made before it closes that
 // goroutine, after the reports; those made later, or still waiting then,
-// are dropped and counted (DroppedLogEntries). Shutdown and Close are
-// idempotent: a second call returns nil at once.
+// are dropped and counted (DroppedLogEntries).
+//
+// Close is safe to call more than once and from multiple goroutines, and
+// so is Shutdown. A later call waits for the first to return, within its
+// own bound (ctx and WithCloseTimeout), and then returns nil: when it
+// returns, the server's resources are released as the first call left
+// them. Past its bound it returns an error that matches
+// ethernetip.ErrClosed and ctx's error. Called from application code that
+// the library runs, a later call returns nil at once: the first may be
+// waiting for its goroutine.
 func (s *Server) Shutdown(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, s.opts.closeTimeout)
 	defer cancel()
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
+		if err := closewait.Wait(ctx, s.closeDone, appframe.Inside()); err != nil {
+			return fmt.Errorf("%w: the first Shutdown has not returned: %w", ethernetip.ErrClosed, err)
+		}
 		return nil
 	}
 	s.closed = true
+	defer close(s.closeDone)
 	s.cancel()
 	s.cm.shutdown.Store(true)
 	l, udp, ep, ownIO := s.tcp, s.udp, s.io, s.ownIO
