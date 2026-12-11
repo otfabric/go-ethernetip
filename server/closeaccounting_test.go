@@ -4,6 +4,7 @@ package server
 
 import (
 	"context"
+	"net"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -240,5 +241,62 @@ func TestBlockingHandlerHoldsItsSession(t *testing.T) {
 	close(release)
 	if r := p1.recv(); r.Status != encap.StatusSuccess {
 		t.Fatalf("the blocked request: %s", r.Status)
+	}
+}
+
+// blockedDrop is Metrics whose IOMetrics.OnIODropped blocks until release
+// is closed: an ordinary consumer the I/O endpoint's Shutdown waits for.
+type blockedDrop struct {
+	recMetrics
+	entered chan struct{}
+	once    sync.Once
+	release chan struct{}
+}
+
+func (m *blockedDrop) OnIODropped(net.Addr, string) {
+	m.once.Do(func() { close(m.entered) })
+	<-m.release
+}
+
+// TestSecurityEventsNotHeldByBlockedShutdownConsumer (OBS-R03): an
+// ordinary consumer that holds Shutdown (IOMetrics.OnIODropped on the I/O
+// endpoint, waited for until the bound) does not hold the security events
+// that wait: their lanes deliver them on goroutines of their own meanwhile,
+// and none is dropped.
+func TestSecurityEventsNotHeldByBlockedShutdownConsumer(t *testing.T) {
+	m := &blockedDrop{entered: make(chan struct{}), release: make(chan struct{})}
+	var reported atomic.Int64
+	var once sync.Once
+	first := make(chan struct{})
+	s := startUDPServer(t, WithCloseTimeout(500*time.Millisecond), WithMetrics(m), WithSecurityEvents(func(e SecurityEvent) {
+		if e.Kind == EventMalformed {
+			once.Do(func() { close(first) })
+			time.Sleep(20 * time.Millisecond)
+			reported.Add(1)
+		}
+	}))
+	t.Cleanup(func() { close(m.release) })
+	io, err := net.Dial("udp4", s.IOAddr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = io.Close() })
+	_, _ = io.Write([]byte{0xFF}) // malformed: OnIODropped blocks
+	signal(t, m.entered, "the blocked OnIODropped")
+	const queued = 10
+	p := dialUDP(t, s)
+	p.send(encap.CommandNOP)
+	signal(t, first, "the first event")
+	for range queued {
+		p.send(encap.CommandNOP)
+	}
+	p.send(encap.CommandListServices)
+	p.answered("discovery")
+	if !returnsWithin(testenv.LeakWait, func() { _ = s.Shutdown(context.Background()) }) {
+		t.Fatalf("Shutdown has not returned after %v", testenv.LeakWait)
+	}
+	if r, d := reported.Load(), s.DroppedEvents(); r != queued+1 || d != 0 {
+		t.Fatalf("%d security events made while OnIODropped blocks; %d reported, %d dropped, want all reported",
+			queued+1, r, d)
 	}
 }

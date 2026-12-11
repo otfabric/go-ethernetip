@@ -37,6 +37,8 @@ type Endpoint struct {
 	// held are the memberships a Conn of the application's holds: joined,
 	// and not left yet. Shutdown's last lane operation leaves them.
 	held map[membership]struct{}
+	// pending is the number of joins of the lane that have not returned.
+	pending int
 
 	// addr is the address of the socket, read once in NewEndpoint.
 	addr netip.AddrPort
@@ -668,7 +670,7 @@ func (e *Endpoint) join(m membership) error {
 		return ethernetip.ErrClosed
 	}
 	g := e.groups[m]
-	if g == nil && e.lane != nil && e.pendingJoins() >= maxPendingJoins {
+	if g == nil && e.lane != nil && e.pending >= maxPendingJoins {
 		e.mu.Unlock()
 		return fmt.Errorf("%w: %d joins of the Conn have not returned", ethernetip.ErrBusy, maxPendingJoins)
 	}
@@ -683,6 +685,7 @@ func (e *Endpoint) join(m membership) error {
 			g.joined = true
 			close(g.done)
 		} else {
+			e.pending++
 			e.lane.add(func() { e.joinOn(mc, m, g) }, false)
 		}
 		e.groups[m] = g
@@ -718,25 +721,12 @@ func (e *Endpoint) join(m membership) error {
 // another group each time would grow the queue without it.
 const maxPendingJoins = 16
 
-// pendingJoins returns the number of memberships whose JoinGroup has not
-// returned; mu is held.
-func (e *Endpoint) pendingJoins() int {
-	n := 0
-	for _, g := range e.groups {
-		select {
-		case <-g.done:
-		default:
-			n++
-		}
-	}
-	return n
-}
-
 // joinOn calls JoinGroup on the lane, and leaves the group at once when no
 // connection holds it any more (join gave up, or the endpoint closed).
 func (e *Endpoint) joinOn(mc MulticastConn, m membership, g *member) {
 	err := mc.JoinGroup(m.group, m.ifaddr)
 	e.mu.Lock()
+	e.pending--
 	g.err = err
 	g.joined = err == nil
 	if g.joined {

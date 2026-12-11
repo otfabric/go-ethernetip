@@ -1042,3 +1042,110 @@ func TestConcurrentDeadlines(t *testing.T) {
 		t.Error("session replaced")
 	}
 }
+
+// TestShutdownStopsReaderGrace: the timer that bounds the reader of a
+// session lost over a WithDialer connection (connGrace) does not fire
+// after Shutdown: Shutdown stops it and bounds that reader itself.
+func TestShutdownStopsReaderGrace(t *testing.T) {
+	_, addr := startServer(t)
+	d := &stallDialer{}
+	c := dialT(t, addr, WithDialer(d), WithCloseTimeout(20*time.Millisecond))
+	t.Cleanup(func() { close(d.first.release) })
+	ctx := ctxT(t)
+	if _, err := c.Identity(ctx); err != nil {
+		t.Fatal(err)
+	}
+	d.first.failWrites.Store(true)
+	if _, err := c.Identity(ctx); !errors.Is(err, ethernetip.ErrConnectionLost) {
+		t.Fatalf("request on a broken connection = %v, want ErrConnectionLost", err)
+	}
+	c.mu.Lock()
+	var timers []*time.Timer
+	for _, tm := range c.graces {
+		timers = append(timers, tm)
+	}
+	c.mu.Unlock()
+	if len(timers) != 1 {
+		t.Fatalf("%d grace timers after the lost session, want 1", len(timers))
+	}
+	_ = c.Shutdown(context.Background())
+	if timers[0].Stop() {
+		t.Error("the grace timer was still pending after Shutdown")
+	}
+	c.mu.Lock()
+	n := len(c.graces)
+	c.mu.Unlock()
+	if n != 0 {
+		t.Errorf("%d grace timers left after Shutdown", n)
+	}
+}
+
+// TestReaderEndStopsGrace: the grace timer of a lost session stops when
+// its reader ends within it.
+func TestReaderEndStopsGrace(t *testing.T) {
+	_, addr := startServer(t)
+	d := &stallDialer{}
+	c := dialT(t, addr, WithDialer(d))
+	ctx := ctxT(t)
+	if _, err := c.Identity(ctx); err != nil {
+		t.Fatal(err)
+	}
+	d.first.failWrites.Store(true)
+	if _, err := c.Identity(ctx); !errors.Is(err, ethernetip.ErrConnectionLost) {
+		t.Fatalf("request on a broken connection = %v, want ErrConnectionLost", err)
+	}
+	c.mu.Lock()
+	pending := len(c.graces)
+	c.mu.Unlock()
+	if pending != 1 {
+		t.Skipf("%d grace timers: the reader ended before the test released it", pending)
+	}
+	start := time.Now()
+	close(d.first.release) // the reader ends now, within connGrace
+	eventually(t, 2*time.Second, "the grace timer stopped", func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return len(c.graces) == 0
+	})
+	// Stopped by the reader's end, not removed by the timer firing.
+	if d := time.Since(start); d >= connGrace {
+		t.Errorf("the grace timer went after %v, want before connGrace (%v)", d, connGrace)
+	}
+}
+
+// TestGraceExpiredAfterShutdown: a grace timer that fired as Shutdown
+// stopped it abandons nothing once the client is closed.
+func TestGraceExpiredAfterShutdown(t *testing.T) {
+	c := &Client{closed: true, graces: map[*session]*time.Timer{}}
+	s := &session{c: c, done: make(chan struct{}), readerAbandoned: make(chan struct{})}
+	s.rw = c.wg.Add()
+	c.graceExpired(s)
+	select {
+	case <-s.readerAbandoned:
+		t.Fatal("the reader of a closed client was abandoned by its grace timer")
+	default:
+	}
+	c.wg.Done(s.rw)
+}
+
+// TestGraceNotStartedOrSpent: a session that ends as Shutdown closes the
+// client starts no grace timer (Shutdown bounds its reader), and a timer
+// that fires after the reader ended abandons nothing.
+func TestGraceNotStartedOrSpent(t *testing.T) {
+	closed := &Client{closed: true}
+	(&session{c: closed}).boundReader()
+	if len(closed.graces) != 0 {
+		t.Error("a grace timer started on a closed client")
+	}
+	c := &Client{graces: map[*session]*time.Timer{}}
+	s := &session{c: c, done: make(chan struct{}), readerAbandoned: make(chan struct{})}
+	s.rw = c.wg.Add()
+	close(s.done)
+	c.graceExpired(s)
+	select {
+	case <-s.readerAbandoned:
+		t.Fatal("the grace timer abandoned a reader that had ended")
+	default:
+	}
+	c.wg.Done(s.rw)
+}
