@@ -521,7 +521,7 @@ func (c *Connection) produce() {
 	c.mu.Unlock()
 	b, err := m.Encode()
 	if err == nil {
-		err = c.e.send(c.cfg.Destination, b)
+		err = c.e.send(c.runW.Load(), c.cfg.Destination, b)
 	}
 	if err != nil {
 		c.e.errs.add(faultSend, err)

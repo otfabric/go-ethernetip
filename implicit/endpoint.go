@@ -29,10 +29,23 @@ type Endpoint struct {
 	mu      sync.Mutex
 	conns   map[uint32][]*Connection // consumers by consumed connection ID
 	all     map[*Connection]struct{} // every open connection, producers too
-	groups  map[membership]int       // multicast memberships, counted
+	groups  map[membership]*member   // multicast memberships, counted
 	local   netip.Addr               // the default multicast interface address
 	mcastIf *net.Interface
 	closed  bool
+	closing chan struct{} // closed by Shutdown
+	// held are the memberships a Conn of the application's holds: joined,
+	// and not left yet. Shutdown's last lane operation leaves them.
+	held map[membership]struct{}
+
+	// addr is the address of the socket, read once in NewEndpoint.
+	addr netip.AddrPort
+	// lane runs JoinGroup, LeaveGroup and Close of a Conn of the
+	// application's; nil for a *net.UDPConn, whose socket options and
+	// Close are the library's own code.
+	lane *connLane
+	// closeErr receives the error of Close of a Conn of the application's.
+	closeErr chan error
 
 	// faults, when set (by the package's chaos tests), decides the fate of
 	// each datagram sent: it returns the datagrams to send now, which may
@@ -46,6 +59,10 @@ type Endpoint struct {
 	// (drops, io, errs) and of the log lane, which call application code
 	// inside workers.Worker.App.
 	wg, lanes workers.Group
+	// connWG counts the goroutine of lane. It and wg are waited for with
+	// WaitOthers: a Conn may not close its endpoint, so neither is ever
+	// the caller of Shutdown, even one called from application code.
+	connWG workers.Group
 	// logLane writes the entries of laneLog: the delivery and report lanes
 	// log a callback that did not return normally through it, so that the
 	// application's logger never delays their deliveries.
@@ -204,17 +221,24 @@ func Listen(addr string, opts ...EndpointOption) (*Endpoint, error) {
 // Conn is the socket of an endpoint. A *net.UDPConn is one; an application
 // supplies another to share one UDP port between endpoints, of its process
 // or of others (each routes the datagrams it receives with Decode and
-// Endpoint.Consumes). The endpoint's receiving goroutine reads it, and the
-// cyclic goroutines of its connections write it concurrently; Close makes a
-// read in progress return (an error that matches net.ErrClosed, or any
-// error once the endpoint is closing; past the bound of Close the receiving
-// goroutine is counted as abandoned). A read
-// returns one whole datagram and its sender. The endpoint calls the
-// methods as a socket's, on the goroutine that needs them (that of Open,
-// Close or Shutdown included): they must return promptly and must not call
-// the endpoint's Close or Shutdown. LocalAddr returns the address
-// the endpoint's peers send to, a *net.UDPAddr: a server announces its port
-// in a Sockaddr Info item when it is not 2222.
+// Endpoint.Consumes). A read returns one whole datagram and its sender.
+//
+// A Conn that is not a *net.UDPConn is application code, run as the
+// endpoint runs its callbacks: ReadFromUDPAddrPort on the endpoint's
+// receiving goroutine and WriteToUDPAddrPort on the cyclic goroutines of
+// its connections, concurrently, and the methods of a MulticastConn and
+// Close in order on a goroutine of the endpoint's own; never under the
+// endpoint's lock, and never on the caller of Close or Shutdown, which
+// stop waiting for a call that has not returned at their bound and count
+// it (Abandoned). The endpoint always closes the Conn: when Shutdown
+// stopped waiting for an earlier JoinGroup or LeaveGroup, it leaves the
+// groups still joined and closes the Conn once that call returned
+// (AbandonedRunning counts it until then). After Close a read returns an error, which ends the
+// receiving goroutine. LocalAddr is called once, by NewEndpoint, and
+// returns the address the endpoint's peers send to, a *net.UDPAddr: a
+// server announces its port in a Sockaddr Info item when it is not 2222.
+// The methods may call the endpoint's Consumes, LocalAddr, Stats and
+// Connections.
 type Conn interface {
 	ReadFromUDPAddrPort(b []byte) (n int, addr netip.AddrPort, err error)
 	WriteToUDPAddrPort(b []byte, addr netip.AddrPort) (int, error)
@@ -227,10 +251,15 @@ type Conn interface {
 // *net.UDPConn sets those socket options; an endpoint on another Conn calls
 // these methods, and opens no multicast connection when its Conn is not a
 // MulticastConn (ErrUnsupported). The address ifaddr is an interface's IPv4
-// address, or 0.0.0.0 for the system's choice. The endpoint counts its
-// joins: it joins a group on an interface once and leaves it when its last
-// connection on it closes, and Close of the endpoint leaves the groups it
-// still holds before it closes the Conn.
+// address, or 0.0.0.0 for the system's choice. SetMulticastInterface is
+// called by NewEndpoint. The endpoint counts its joins: it joins a group on
+// an interface once and leaves it when its last connection on it closes,
+// and Close of the endpoint leaves the groups it still holds before it
+// closes the Conn. Open of a multicast consumer waits for JoinGroup until
+// the endpoint's close timeout (WithCloseTimeout), and fails with
+// ErrTimeout past it; a JoinGroup that succeeds later is left. While 16
+// joins have not returned, Open of a consumer of another group fails with
+// ErrBusy.
 type MulticastConn interface {
 	Conn
 	JoinGroup(group, ifaddr netip.Addr) error
@@ -240,10 +269,11 @@ type MulticastConn interface {
 
 // NewEndpoint returns an endpoint serving an open UDP socket, a
 // *net.UDPConn or a Conn of the application's. The endpoint owns it and
-// closes it on Close.
+// closes it on Close. NewEndpoint calls the Conn's LocalAddr, and the
+// SetMulticastInterface of a MulticastConn, on its caller.
 func NewEndpoint(c Conn, opts ...EndpointOption) *Endpoint {
-	e := &Endpoint{conn: c, conns: map[uint32][]*Connection{}, all: map[*Connection]struct{}{}, groups: map[membership]int{},
-		closeTimeout: DefaultCloseTimeout, abandonedConns: map[*Connection]struct{}{}}
+	e := &Endpoint{conn: c, conns: map[uint32][]*Connection{}, all: map[*Connection]struct{}{}, groups: map[membership]*member{},
+		closing: make(chan struct{}), held: map[membership]struct{}{}, closeTimeout: DefaultCloseTimeout, abandonedConns: map[*Connection]struct{}{}}
 	for _, o := range opts {
 		o(e)
 	}
@@ -254,6 +284,11 @@ func NewEndpoint(c Conn, opts ...EndpointOption) *Endpoint {
 		e.io = newIOReports(e)
 	}
 	e.errs = newFaultReports(e)
+	e.addr = connAddr(c)
+	if _, own := c.(*net.UDPConn); !own {
+		e.lane = newConnLane(e)
+		e.closeErr = make(chan error, 1)
+	}
 	// An endpoint bound to one address sends and joins multicast on that
 	// address's interface rather than the one of the default route.
 	ip := e.LocalAddr().Addr().Unmap()
@@ -272,9 +307,14 @@ func NewEndpoint(c Conn, opts ...EndpointOption) *Endpoint {
 	return e
 }
 
-// LocalAddr returns the address the endpoint is bound to.
-func (e *Endpoint) LocalAddr() netip.AddrPort {
-	a := e.conn.LocalAddr()
+// LocalAddr returns the address the endpoint is bound to, as its Conn
+// reported it when NewEndpoint was called.
+func (e *Endpoint) LocalAddr() netip.AddrPort { return e.addr }
+
+// connAddr returns the address of c: that of a *net.UDPAddr, or one read
+// from the text of another net.Addr.
+func connAddr(c Conn) netip.AddrPort {
+	a := c.LocalAddr()
 	if ua, ok := a.(*net.UDPAddr); ok {
 		return ua.AddrPort()
 	}
@@ -325,8 +365,10 @@ func (e *Endpoint) Close() error {
 // ended, when one did, with their number; otherwise the error of closing
 // the socket. Shutdown runs no application code on its caller. Shutdown
 // and Close are idempotent. The methods of a Conn of the application's
-// (LeaveGroup, Close) are its socket's, not application callbacks: they
-// run on the caller, and must return promptly.
+// are application code: Shutdown waits for them within its bound, off its
+// caller, also when called from application code (a Conn may not close its
+// endpoint), and returns the error of its Close, or one that matches
+// ErrClosed and ErrTimeout when it did not return in time.
 func (e *Endpoint) Shutdown(ctx context.Context) error {
 	n, cause, err := e.shutdown(ctx)
 	if n > 0 {
@@ -357,31 +399,41 @@ func (e *Endpoint) shutdown(ctx context.Context) (n uint64, cause, err error) {
 		return 0, nil, nil
 	}
 	e.closed = true
+	close(e.closing)
 	// Every connection, those that only produce too.
 	conns := make([]*Connection, 0, len(e.all))
 	for c := range e.all {
 		conns = append(conns, c)
 	}
-	joined := e.groups
-	e.groups = map[membership]int{}
+	e.groups = map[membership]*member{}
 	e.mu.Unlock()
 	for _, c := range conns {
 		n += c.close(ctx)
 	}
-	// Closing a socket of its own drops its memberships; a MulticastConn
-	// may share its socket with other endpoints, so the endpoint leaves
-	// the groups it still holds on it.
-	if mc, ok := e.conn.(MulticastConn); ok {
-		if _, isUDP := e.conn.(*net.UDPConn); !isUDP {
-			for m := range joined {
-				if lerr := mc.LeaveGroup(m.group, m.ifaddr); lerr != nil {
-					e.laneLog.Warn("multicast group not left", "group", m.group, "err", lerr)
-				}
+	if e.lane == nil {
+		// Closing a socket of its own drops its memberships.
+		err = e.conn.Close()
+	} else {
+		// A Conn of the application's may share its socket with other
+		// endpoints: the lane leaves the groups it holds when it gets
+		// there (a join in progress included), then closes the Conn, off
+		// the caller. The lane runs this last operation even when
+		// Shutdown abandoned it on an earlier one.
+		e.lane.add(func() {
+			e.mu.Lock()
+			held := make([]membership, 0, len(e.held))
+			for m := range e.held {
+				held = append(held, m)
 			}
-		}
+			e.mu.Unlock()
+			for _, m := range held {
+				e.leaveOn(m)
+			}
+			e.closeErr <- e.conn.Close()
+		}, true)
 	}
-	err = e.conn.Close()
-	n += uint64(e.wg.Wait(ctx))
+	n += uint64(e.wg.WaitOthers(ctx))
+	n += uint64(e.connWG.WaitOthers(ctx))
 	// After the receiving goroutine: nothing is dropped any more. The
 	// lanes stop before their group is waited for: a call in progress is
 	// waited for within the bound, and abandoned and counted past it.
@@ -390,8 +442,18 @@ func (e *Endpoint) shutdown(ctx context.Context) (n uint64, cause, err error) {
 		e.io.close()
 	}
 	e.errs.close()
+	// The entries logged while closing (a LeaveGroup that failed) are
+	// written within the bound, as the server's are.
+	e.logLane.Drain(ctx)
 	e.logLane.Close()
 	n += uint64(e.lanes.Wait(ctx))
+	if e.lane != nil {
+		select {
+		case err = <-e.closeErr:
+		default:
+			err = fmt.Errorf("%w: %w: the Conn's Close did not return within the bound", ethernetip.ErrClosed, ethernetip.ErrTimeout)
+		}
+	}
 	return n, context.Cause(ctx), err
 }
 
@@ -401,13 +463,13 @@ func (e *Endpoint) shutdown(ctx context.Context) (n uint64, cause, err error) {
 // their bound, or because they were left inside application code when
 // Close or Shutdown was called from application code. It is cumulative.
 func (e *Endpoint) Abandoned() uint64 {
-	return e.wg.Abandoned() + e.lanes.Abandoned() + e.connAbandoned.Load()
+	return e.wg.Abandoned() + e.connWG.Abandoned() + e.lanes.Abandoned() + e.connAbandoned.Load()
 }
 
 // AbandonedRunning returns the number of the goroutines Abandoned counts
 // whose application code has not returned yet.
 func (e *Endpoint) AbandonedRunning() uint64 {
-	n := e.lanes.AbandonedRunning()
+	n := e.wg.AbandonedRunning() + e.connWG.AbandonedRunning() + e.lanes.AbandonedRunning()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for c := range e.abandonedConns {
@@ -440,15 +502,28 @@ type datagramReader interface {
 // keeps failing does not keep it spinning.
 const maxErrorBurst = 64
 
-// receive reads the endpoint's datagrams. It runs no application code: the
+// receive reads the endpoint's datagrams. It runs no application code but
+// the read of a Conn of the application's, inside w's App: the
 // connections deliver their data on goroutines of their own (OnData), and
 // drops, IOMetrics and socket errors are reported off it.
 func (e *Endpoint) receive(c datagramReader, w *workers.Worker) {
 	defer e.wg.Done(w)
 	buf := make([]byte, 65536)
 	burst := 0
+	var (
+		n    int
+		from netip.AddrPort
+		err  error
+	)
+	read := func() { n, from, err = c.ReadFromUDPAddrPort(buf) }
 	for {
-		n, from, err := c.ReadFromUDPAddrPort(buf)
+		if e.lane == nil {
+			read()
+		} else if !w.App(read) {
+			// A Conn of the application's is application code: past the
+			// bound of Shutdown its read is abandoned and counted.
+			return
+		}
 		if err != nil {
 			if errors.Is(err, net.ErrClosed) || e.isClosed() {
 				// A Conn of the application's may report its end with
@@ -511,7 +586,21 @@ func (e *Endpoint) drop(from netip.AddrPort, reason string) {
 	}
 }
 
-func (e *Endpoint) send(dst netip.AddrPort, b []byte) error {
+// send sends b to dst on the goroutine of w, a connection's. The write of a
+// Conn of the application's runs inside w's App; when w was abandoned it
+// writes nothing and returns ErrClosed.
+func (e *Endpoint) send(w *workers.Worker, dst netip.AddrPort, b []byte) error {
+	if e.lane == nil {
+		return e.write(dst, b)
+	}
+	var err error
+	if !w.App(func() { err = e.write(dst, b) }) {
+		return ethernetip.ErrClosed
+	}
+	return err
+}
+
+func (e *Endpoint) write(dst netip.AddrPort, b []byte) error {
 	if e.faults == nil {
 		_, err := e.conn.WriteToUDPAddrPort(b, dst)
 		return err
@@ -546,61 +635,168 @@ func (e *Endpoint) membershipOf(group netip.Addr, ifi *net.Interface) membership
 	return membership{group: group, ifaddr: ifaddr}
 }
 
+// member is a multicast membership of the endpoint, counted over its
+// connections (under mu). On a Conn of the application's the lane joins
+// it: done is closed when JoinGroup returned, err is its error, and joined
+// is set when it succeeded.
+type member struct {
+	n      int
+	done   chan struct{}
+	err    error
+	joined bool
+}
+
 // join makes the endpoint's socket receive datagrams to a multicast group
 // on an interface (IP_ADD_MEMBERSHIP on the socket itself, so that the
 // group's datagrams to the endpoint's port arrive where the unicast ones
 // do). Joins are counted per group and interface: the membership is left
-// when the last connection that joined it closes.
+// when the last connection that joined it closes. On a Conn of the
+// application's the lane calls JoinGroup, never under mu; join waits for
+// it until the endpoint's close timeout, then fails with ErrTimeout (a
+// JoinGroup that succeeds later is left at once).
 func (e *Endpoint) join(m membership) error {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.closed {
-		return ethernetip.ErrClosed
-	}
 	if !m.group.Is4() || !m.group.IsMulticast() {
 		return fmt.Errorf("%w: %s is not an IPv4 multicast group", ethernetip.ErrInvalidOption, m.group)
 	}
-	if e.groups[m] > 0 {
-		e.groups[m]++
+	mc, isMC := e.conn.(MulticastConn)
+	if e.lane != nil && !isMC {
+		return fmt.Errorf("%w: multicast on an endpoint whose Conn is not a MulticastConn", ethernetip.ErrUnsupported)
+	}
+	e.mu.Lock()
+	if e.closed {
+		e.mu.Unlock()
+		return ethernetip.ErrClosed
+	}
+	g := e.groups[m]
+	if g == nil && e.lane != nil && e.pendingJoins() >= maxPendingJoins {
+		e.mu.Unlock()
+		return fmt.Errorf("%w: %d joins of the Conn have not returned", ethernetip.ErrBusy, maxPendingJoins)
+	}
+	if g == nil {
+		g = &member{done: make(chan struct{})}
+		if e.lane == nil {
+			// The socket option of a socket of the endpoint's own.
+			if err := setMembership(e.conn.(*net.UDPConn), m.group, m.ifaddr, true); err != nil {
+				e.mu.Unlock()
+				return err
+			}
+			g.joined = true
+			close(g.done)
+		} else {
+			e.lane.add(func() { e.joinOn(mc, m, g) }, false)
+		}
+		e.groups[m] = g
+	}
+	g.n++
+	joined := g.joined
+	e.mu.Unlock()
+	if joined {
 		return nil
 	}
-	if err := e.setMembership(m, true); err != nil {
-		return err
+	t := time.NewTimer(e.closeTimeout)
+	defer t.Stop()
+	var err error
+	select {
+	case <-g.done:
+		if g.err == nil {
+			return nil
+		}
+		err = g.err
+	case <-e.closing:
+		err = ethernetip.ErrClosed
+	case <-t.C:
+		err = fmt.Errorf("%w: JoinGroup did not return within %v", ethernetip.ErrTimeout, e.closeTimeout)
 	}
-	e.groups[m] = 1
-	return nil
+	e.mu.Lock()
+	e.release(m, g)
+	e.mu.Unlock()
+	return err
+}
+
+// maxPendingJoins bounds the memberships whose JoinGroup has not returned:
+// while one hangs, the lane holds the others, and a reopen that asks for
+// another group each time would grow the queue without it.
+const maxPendingJoins = 16
+
+// pendingJoins returns the number of memberships whose JoinGroup has not
+// returned; mu is held.
+func (e *Endpoint) pendingJoins() int {
+	n := 0
+	for _, g := range e.groups {
+		select {
+		case <-g.done:
+		default:
+			n++
+		}
+	}
+	return n
+}
+
+// joinOn calls JoinGroup on the lane, and leaves the group at once when no
+// connection holds it any more (join gave up, or the endpoint closed).
+func (e *Endpoint) joinOn(mc MulticastConn, m membership, g *member) {
+	err := mc.JoinGroup(m.group, m.ifaddr)
+	e.mu.Lock()
+	g.err = err
+	g.joined = err == nil
+	if g.joined {
+		e.held[m] = struct{}{}
+	}
+	close(g.done)
+	orphan := false
+	if err != nil || g.n == 0 || e.closed {
+		// Once closed, Shutdown's last operation leaves it.
+		orphan = err == nil && !e.closed
+		if e.groups[m] == g {
+			delete(e.groups, m)
+		}
+	}
+	e.mu.Unlock()
+	if orphan {
+		e.leaveOn(m)
+	}
+}
+
+// leaveOn calls LeaveGroup on the lane.
+func (e *Endpoint) leaveOn(m membership) {
+	err := e.conn.(MulticastConn).LeaveGroup(m.group, m.ifaddr)
+	e.mu.Lock()
+	delete(e.held, m)
+	e.mu.Unlock()
+	if err != nil {
+		e.laneLog.Warn("multicast group not left", "group", m.group, "err", err)
+	}
 }
 
 func (e *Endpoint) leave(m membership) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.groups[m] == 0 {
-		return
-	}
-	e.groups[m]--
-	if e.groups[m] == 0 {
-		// Linux matches the membership to drop by its interface: leave on
-		// the one joined.
-		delete(e.groups, m)
-		if !e.closed {
-			_ = e.setMembership(m, false)
-		}
+	if g := e.groups[m]; g != nil {
+		e.release(m, g)
 	}
 }
 
-// setMembership joins (or leaves) a membership on the endpoint's socket:
-// the socket option of a *net.UDPConn, the method of a MulticastConn.
-func (e *Endpoint) setMembership(m membership, join bool) error {
-	switch c := e.conn.(type) {
-	case *net.UDPConn:
-		return setMembership(c, m.group, m.ifaddr, join)
-	case MulticastConn:
-		if join {
-			return c.JoinGroup(m.group, m.ifaddr)
-		}
-		return c.LeaveGroup(m.group, m.ifaddr)
+// release ends one connection's hold on g; mu is held. The last one
+// leaves a joined membership: the socket option of a socket of the
+// endpoint's own, the lane for a Conn of the application's. A join in
+// progress is left by joinOn when it returns.
+func (e *Endpoint) release(m membership, g *member) {
+	if e.groups[m] != g || g.n == 0 {
+		return
 	}
-	return fmt.Errorf("%w: multicast on an endpoint whose Conn is not a MulticastConn", ethernetip.ErrUnsupported)
+	g.n--
+	if g.n > 0 || !g.joined {
+		return
+	}
+	// Not closed: Shutdown empties groups when it closes the endpoint.
+	delete(e.groups, m)
+	if e.lane == nil {
+		// Linux matches the membership to drop by its interface: leave on
+		// the one joined.
+		_ = setMembership(e.conn.(*net.UDPConn), m.group, m.ifaddr, false)
+		return
+	}
+	e.lane.add(func() { e.leaveOn(m) }, false)
 }
 
 // setMulticastInterface makes the endpoint's socket send multicast

@@ -4,6 +4,17 @@ What to check in an application when it moves to a release with changes
 under "### Breaking" in RELEASE.md. Releases that are not listed need no
 change.
 
+## v0.18.0
+
+### `implicit.NewEndpoint` takes an `implicit.Conn`
+
+A `*net.UDPConn` is a `Conn`: calls compile and behave as before. Code that
+holds `NewEndpoint` as a value of the old function type changes the type:
+
+```go
+var newEP func(implicit.Conn, ...implicit.EndpointOption) *implicit.Endpoint = implicit.NewEndpoint
+```
+
 ## v0.17.0
 
 ### `WithTLS` refuses `tls.Config.Rand`
