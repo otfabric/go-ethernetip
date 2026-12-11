@@ -314,6 +314,14 @@ func WithLogger(l ethernetip.Logger) Option
 
 WithLogger sets the logger.
 
+#### func WithMetrics
+
+```go
+func WithMetrics(m ethernetip.Metrics) Option
+```
+
+WithMetrics sets the metrics of the scanner's own endpoint (see [implicit.WithMetrics](https://pkg.go.dev/github.com/otfabric/go-ethernetip/implicit#WithMetrics)): a value that implements [ethernetip.IOMetrics](https://pkg.go.dev/github.com/otfabric/go-ethernetip#IOMetrics) gets its I/O counts and drops. With WithEndpoint, New fails with ErrInvalidOption: that endpoint's own metrics apply.
+
 #### func WithMulticastInterface
 
 ```go

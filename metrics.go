@@ -170,6 +170,18 @@ type IOMetrics interface {
 	OnIODropped(remote net.Addr, reason string)
 }
 
+// IODropConnMetrics is implemented by an IOMetrics that also wants the
+// connection ID of the dropped I/O datagrams: an endpoint then calls
+// OnIODroppedConn in place of OnIODropped, on the same goroutine, with the
+// same coalescing and accounting.
+type IODropConnMetrics interface {
+	// OnIODroppedConn is OnIODropped with the connection ID of the latest
+	// drop of reason, as the datagram carried it (also an unknown one,
+	// implicit.DropUnknownConnection), and 0 for a datagram that does not
+	// decode (implicit.DropMalformed).
+	OnIODroppedConn(remote net.Addr, connID uint32, reason string)
+}
+
 // ConnectionInfo describes a CIP connection for metrics and logs.
 type ConnectionInfo struct {
 	// Class is the transport class (0, 1 or 3).

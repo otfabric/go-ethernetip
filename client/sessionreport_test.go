@@ -329,7 +329,7 @@ func TestNoReportAfterClose(t *testing.T) {
 		t.Fatal(err)
 	}
 	remote := &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 44818}
-	c.drops.add(dropMalformed, remote, errors.New("malformed"))
+	c.drops.add(dropMalformed, remote, errors.New("malformed"), 0)
 	c.drops.deliver()
 	c.packets.add(remote, encap.CommandSendRRData, 40)
 	c.packets.deliver()

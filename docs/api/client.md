@@ -588,6 +588,16 @@ type DiscoverOptions struct {
 	// MaxDevices stops collecting after that many replies; zero means
 	// 1024.
 	MaxDevices int
+	// ListenPacket, when set, opens the socket Discover sends the request
+	// from and reads the replies on, in place of net.ListenUDP: a socket of
+	// the application's (another network namespace, a proxy, a test
+	// transport), as WithDialer is for a Client. It is called on the
+	// caller of Discover with ctx, "udp4" and Local; Discover closes what it
+	// returns. The socket must be allowed to send to a broadcast address
+	// when Address is one. Its methods are application code run on the
+	// caller: SetReadDeadline must end a read in progress, or Discover
+	// waits for it.
+	ListenPacket func(ctx context.Context, network, address string) (net.PacketConn, error)
 }
 ```
 
@@ -758,7 +768,7 @@ WithRoute routes every unconnected request through the target's Connection Manag
 func WithSecurityEvents(f func(SecurityEvent)) Option
 ```
 
-WithSecurityEvents makes the client report its security events ([SecurityEventKind](#type-securityeventkind)) to f. f is called synchronously on the goroutine that tried to send: the caller of the request, of Connect or of Close, or a scanner's reconnecting goroutine. It must return at once; an application that forwards the events owns the queue, its bound and the count of what it drops. A panic in f is logged and changes nothing the client does; a call of runtime.Goexit ends the caller's goroutine, after nothing was sent. The event is a copy. Unset, a refusal costs nothing more than its error.
+WithSecurityEvents makes the client report its security events ([SecurityEventKind](#type-securityeventkind)) to f. f is called synchronously on the goroutine that tried to send: the caller of the request, of Connect or of Close, or a scanner's reconnecting goroutine; for packets the session's reader dropped (EventMalformed), on the goroutine of the client's that reports them, which Close waits for within its bound. It must return at once; an application that forwards the events owns the queue, its bound and the count of what it drops. A panic in f is logged and changes nothing the client does; a call of runtime.Goexit ends the caller's goroutine, after nothing was sent. The event is a copy. Unset, a refusal costs nothing more than its error.
 
 #### func WithStateHandler
 
@@ -856,8 +866,12 @@ type SecurityEvent struct {
 	// SendUnitData would have been sent on ([ethernetip.ConnectionInfo]);
 	// 0 otherwise.
 	ConnID uint32
+	// Count is the number of packets an EventMalformed covers; 0 for the
+	// other kinds.
+	Count uint64
 	// Err is the reason: for EventRefused, a *RefusedError; for
-	// EventHandshakeFailed, the handshake's error.
+	// EventHandshakeFailed, the handshake's error; for EventMalformed, the
+	// decoding error (of the latest packet).
 	Err error
 }
 ```
@@ -890,6 +904,16 @@ const (
 	// reconnection, before the caller gets an error that matches
 	// ErrConnectFailed and wraps the same error; Session and ConnID are 0.
 	EventHandshakeFailed
+	// EventMalformed: the target sent something that does not decode.
+	// Either a reply to a request (Session is the session it came on,
+	// ConnID the O->T connection ID of a Class 3 request, Count 1),
+	// reported on the caller of the request before it gets an error that
+	// matches ErrProtocol and wraps Err; or SendUnitData packets the
+	// session's reader dropped (DropStats.Malformed), reported off the
+	// reader on a goroutine of the client's, coalesced as OnDecodeError is:
+	// Count is the number of packets the event covers, Err the latest's
+	// error, Session the session they came on, and ConnID 0.
+	EventMalformed
 )
 ```
 
@@ -901,4 +925,4 @@ The kinds of a client's security events.
 func (k SecurityEventKind) String() string
 ```
 
-String returns the kind's name: "refused" or "handshake-failed".
+String returns the kind's name: "refused", "handshake-failed" or "malformed".

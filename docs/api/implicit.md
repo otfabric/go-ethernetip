@@ -383,13 +383,21 @@ func Listen(addr string, opts ...EndpointOption) (*Endpoint, error)
 
 Listen opens an endpoint on a UDP address, "host:2222" or ":0" for any port.
 
+#### func ListenConn
+
+```go
+func ListenConn(c Conn, opts ...EndpointOption) (*Endpoint, error)
+```
+
+ListenConn returns an endpoint serving c, as NewEndpoint, and fails with ethernetip.ErrInvalidOption when c is nil (also a nil \*net.UDPConn): the counterpart of Listen for a socket the application opened.
+
 #### func NewEndpoint
 
 ```go
 func NewEndpoint(c Conn, opts ...EndpointOption) *Endpoint
 ```
 
-NewEndpoint returns an endpoint serving an open UDP socket, a \*net.UDPConn or a Conn of the application's. The endpoint owns it and closes it on Close. NewEndpoint calls the Conn's LocalAddr, and the SetMulticastInterface of a MulticastConn, on its caller.
+NewEndpoint returns an endpoint serving an open UDP socket, a \*net.UDPConn or a Conn of the application's. It does not check c, which must not be nil; [ListenConn](#func-listenconn) checks it. The endpoint owns it and closes it on Close. NewEndpoint calls the Conn's LocalAddr, and the SetMulticastInterface of a MulticastConn, on its caller.
 
 #### func (Endpoint) Abandoned
 

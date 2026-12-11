@@ -119,6 +119,13 @@ Closes the gaps of the repository audit against otfabric/engineering policy
     `ErrUnsupported`, `ErrProtocol`). Before, it retried those forever.
   - CIP refusals, a lost or refused session and a missing answer are
     still retried. Without a bound, it retries as before.
+### API
+
+- `client.DiscoverOptions.ListenPacket` supplies the discovery socket (another network namespace, a proxy, a test transport), as `WithDialer` does for a `Client` (API-R03). `scanner.WithMetrics` gives a scanner's own I/O endpoint its `IOMetrics`; with `WithEndpoint` it is refused (`ErrInvalidOption`). `implicit.ListenConn` and `logix.New` are the constructors that check their argument and return an error (API-R02); `NewEndpoint` and `logix.NewClient` stay.
+
+### Observability
+
+- `client.EventMalformed`: what the target sends that does not decode is a security event keyed by its session (and the Class 3 connection), with `Count` for the coalesced packets the reader dropped (OBS-R02). An `IOMetrics` that implements the new `ethernetip.IODropConnMetrics` gets `OnIODroppedConn`, with the connection ID of the dropped datagram, in place of `OnIODropped`.
 
 ---
 

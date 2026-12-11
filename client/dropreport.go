@@ -71,6 +71,7 @@ type dropReports struct {
 	total     [dropReasons]uint64
 	pending   [dropReasons]uint64
 	remote    [dropReasons]net.Addr
+	session   [dropReasons]uint32
 	lastErr   error
 	coalesced uint64
 }
@@ -81,9 +82,9 @@ func newDropReports(c *Client) *dropReports {
 	return r
 }
 
-// add counts a drop for reason from remote, with err for a malformed
-// packet, and signals the lane.
-func (r *dropReports) add(reason int, remote net.Addr, err error) {
+// add counts a drop for reason from remote on session, with err for a
+// malformed packet, and signals the lane.
+func (r *dropReports) add(reason int, remote net.Addr, err error, session uint32) {
 	r.mu.Lock()
 	r.total[reason]++
 	if r.pending[reason] > 0 {
@@ -92,6 +93,7 @@ func (r *dropReports) add(reason int, remote net.Addr, err error) {
 	}
 	r.pending[reason]++
 	r.remote[reason] = remote
+	r.session[reason] = session
 	if err != nil {
 		r.lastErr = err
 	}
@@ -107,7 +109,7 @@ func (r *dropReports) deliver() {
 	}
 	defer r.lw.end()
 	r.mu.Lock()
-	pending, remote, lastErr := r.pending, r.remote, r.lastErr
+	pending, remote, session, lastErr := r.pending, r.remote, r.session, r.lastErr
 	r.pending = [dropReasons]uint64{}
 	r.mu.Unlock()
 	for i, n := range pending {
@@ -123,6 +125,9 @@ func (r *dropReports) deliver() {
 			if m := r.c.opts.metrics; m != nil && i == dropMalformed {
 				from := remote[i]
 				r.c.call("Metrics.OnDecodeError", func() { m.OnDecodeError(from, lastErr) })
+			}
+			if i == dropMalformed {
+				r.c.observe(SecurityEvent{Kind: EventMalformed, Session: session[i], Count: n, Err: lastErr})
 			}
 		})
 		if !valid {

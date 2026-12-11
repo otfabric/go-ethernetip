@@ -96,6 +96,7 @@ type options struct {
 	local        string
 	mcast        *net.Interface
 	logger       ethernetip.Logger
+	metrics      ethernetip.Metrics
 	closeTimeout time.Duration
 }
 
@@ -155,6 +156,14 @@ func WithLogger(l ethernetip.Logger) Option {
 	return func(o *options) error { o.logger = l; return nil }
 }
 
+// WithMetrics sets the metrics of the scanner's own endpoint (see
+// [implicit.WithMetrics]): a value that implements [ethernetip.IOMetrics]
+// gets its I/O counts and drops. With WithEndpoint, New fails with
+// ErrInvalidOption: that endpoint's own metrics apply.
+func WithMetrics(m ethernetip.Metrics) Option {
+	return func(o *options) error { o.metrics = m; return nil }
+}
+
 // New returns a scanner of the target of c. Unless WithEndpoint is given,
 // it opens its own I/O endpoint, which Close closes.
 func New(c *client.Client, opts ...Option) (*Scanner, error) {
@@ -172,8 +181,11 @@ func New(c *client.Client, opts ...Option) (*Scanner, error) {
 		closeDone: make(chan struct{})}
 	s.logLane = logx.NewLane(&s.wg)
 	s.laneLog = s.log.OnLane(s.logLane)
+	if s.ep != nil && o.metrics != nil {
+		return nil, fmt.Errorf("%w: WithMetrics with WithEndpoint: set the metrics on that endpoint", ethernetip.ErrInvalidOption)
+	}
 	if s.ep == nil {
-		eo := []implicit.EndpointOption{implicit.WithLogger(o.logger), implicit.WithCloseTimeout(o.closeTimeout)}
+		eo := []implicit.EndpointOption{implicit.WithLogger(o.logger), implicit.WithCloseTimeout(o.closeTimeout), implicit.WithMetrics(o.metrics)}
 		if o.mcast != nil {
 			eo = append(eo, implicit.WithMulticastInterface(o.mcast))
 		}

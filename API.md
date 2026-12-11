@@ -70,7 +70,7 @@ timeout rules.
 | `ErrClosed`, `ErrNotConnected`, `ErrConnectFailed`, `ErrConnectionLost`, `ErrTimeout`, `ErrProtocol`, `ErrSession`, `ErrBusy`, `ErrUnsupported`, `ErrInvalidOption`, `ErrRefused`, `ErrCallbackExited` | sentinels ([ERRORS.md](ERRORS.md)) |
 | `CIPError`, `EncapError`, `StatusOf` | the peer's answers |
 | `Logger`, `FieldLogger`, `ContextLogger`, `NopLogger`, `NewStdLogger`, `NewSlogLogger`, `NewSlogFieldLogger` | logging ([OBSERVABILITY.md](OBSERVABILITY.md)) |
-| `Metrics`, `NopMetrics`, `RequestMetrics`, `ServerMetrics`, `IOMetrics`, `ConnectionInfo` | metrics |
+| `Metrics`, `NopMetrics`, `RequestMetrics`, `ServerMetrics`, `IOMetrics`, `IODropConnMetrics`, `ConnectionInfo` | metrics |
 | `State` | disconnected, connecting, connected, timed-out |
 
 ## `client`
@@ -80,7 +80,7 @@ timeout rules.
 | `New(addr, opts...)`, `Dial(ctx, addr, opts...)` | a client of a target (port 44818, 2221 with TLS) |
 | `WithTimeout`, `WithRoute`, `WithMaxPending`, `WithMaxPacket`, `WithAutoReconnect`, `WithOriginator`, `WithTLS`, `WithDialer`, `WithLogger`, `WithMetrics`, `WithStateHandler` | options |
 | `WithAllowedCommands`, `WithAllowedServices`, `WithAllowedConnections` | local allow-lists of the encapsulation commands, CIP services and connection paths the client sends; a refusal is a `*RefusedError` (`List`: `ListCommands`, `ListServices`, `ListConnections`; `Command`, `Service`, `Path`, `Err`) that matches `ErrRefused`, nothing sent ([SECURITY.md](SECURITY.md#application-defined-enforcement)) |
-| `WithSecurityEvents(func(SecurityEvent))` | the refusals and failed TLS handshakes as typed facts: `SecurityEvent` (`Kind` `EventRefused` or `EventHandshakeFailed`, `Target`, `Session`, `ConnID`, `Err`) ([OBSERVABILITY.md](OBSERVABILITY.md#security-events)) |
+| `WithSecurityEvents(func(SecurityEvent))` | the refusals, failed TLS handshakes and malformed packets as typed facts: `SecurityEvent` (`Kind` `EventRefused`, `EventHandshakeFailed` or `EventMalformed`, `Target`, `Session`, `ConnID`, `Count`, `Err`) ([OBSERVABILITY.md](OBSERVABILITY.md#security-events)) |
 | `Client.Connect`, `Close`, `Shutdown`, `Done`, `Err`, `State`, `Session`, `Addr`, `RemoteAddr`, `LocalAddr` | session; `Done` and `Err` say when and why the client ended (its first `Close`) |
 | `Client.TLS()` | the TLS state of the session (`*tls.ConnectionState`, a copy; nil without TLS or a session): the target's certificate is verified when `VerifiedChains` is not empty ([SECURITY.md](SECURITY.md#tls)) |
 | `Client.Do`, `DoRoute` | any explicit request (`cip.Request` → `cip.Response`) |
@@ -89,13 +89,13 @@ timeout rules.
 | `ForwardOpen`, `ForwardClose`, `NewTriad`, `NewConnectionID` | Connection Manager |
 | `OpenConnection(ctx, ConnectionOptions)` → `*Conn` | Class 3; `Conn.Do`, the same service helpers, `Info`, `Close` |
 | `Doer` | `Do(ctx, cip.Request)`: `*Client` and `*Conn` |
-| `Discover(ctx, DiscoverOptions)`, `ListIdentity(ctx, addr)`, `Device` | UDP discovery |
+| `Discover(ctx, DiscoverOptions)`, `ListIdentity(ctx, addr)`, `Device` | UDP discovery; `DiscoverOptions.ListenPacket` supplies the socket |
 
 ## `scanner`
 
 | Symbol | |
 |---|---|
-| `New(client, opts...)` with `WithLocalAddr`, `WithEndpoint`, `WithLogger` | a scanner of the client's target |
+| `New(client, opts...)` with `WithLocalAddr`, `WithEndpoint`, `WithLogger`, `WithMetrics` | a scanner of the client's target |
 | `Scanner.Open(ctx, IOConfig)` → `*IO`; `Scanner.Close(ctx)`, `Endpoint` | I/O connections |
 | `IOConfig` | instances, sizes, RPIs, floors on the O->T API (`OTAPIDivisor`, `MinOTAPI`), formats, class 0, multicast and its interface (`MulticastInterface`), timeout multiplier, large, key, `Reconnect`, `OnInput`, `OnState` |
 | `IO.SetOutput`, `SetRun`, `Input`, `State`, `Err`, `Done`, `Info`, `Stats`, `Close` | one connection |
@@ -115,8 +115,8 @@ timeout rules.
 
 ## `logix` (vendor specific)
 
-`NewClient(doer, WithMaxData, WithMaxTagListReplies, WithMaxTagListData,
-WithMaxTemplateReplies)` with `Read`, `Write`, `WriteBit`,
+`New(doer, opts...)` (checks the `Doer`) or `NewClient(doer, WithMaxData,
+WithMaxTagListReplies, WithMaxTagListData, WithMaxTemplateReplies)` with `Read`, `Write`, `WriteBit`,
 `ReadMany`, `ListTags`, `Template`, `DecodeStruct`, `ProgramName`;
 `ParseTag`; `Value` (`Int`, `Uint`, `Float`, `Bool`, `Text`) with `Ints`,
 `Uints`, `Floats`, `Strings`; `Template`, `Member`, `Field`, `SymbolType`;
@@ -148,7 +148,7 @@ WithMaxTemplateReplies)` with `Read`, `Write`, `WriteBit`,
 `IdentityItem`, `ServiceItem`, `SequencedAddress`, `ConnectedAddress`.
 
 `implicit`: `Message`, `Decode`, `Payload`, `AppendPayload`, `SplitPayload`,
-`Format`, `SeqNewer`; `Listen`/`NewEndpoint` → `*Endpoint` (`Open` →
+`Format`, `SeqNewer`; `Listen`/`ListenConn`/`NewEndpoint` → `*Endpoint` (`Open` →
 `*Connection`, `LocalAddr`, `Consumes`, `Stats` → `EndpointStats`, `Close`);
 `Conn` (`ReadFromUDPAddrPort`, `WriteToUDPAddrPort`, `LocalAddr`, `Close`)
 and `MulticastConn` (`JoinGroup`, `LeaveGroup`, `SetMulticastInterface`),

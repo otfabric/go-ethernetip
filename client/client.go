@@ -937,7 +937,7 @@ func (c *Client) readLoop(s *session, w *workers.Worker) {
 		c.onReceived(s.remote, pkt)
 		if pkt.Session != s.handle && pkt.Command != encap.CommandListIdentity &&
 			pkt.Command != encap.CommandListServices && pkt.Command != encap.CommandListInterfaces {
-			c.drops.add(dropForeignSession, s.remote, nil)
+			c.drops.add(dropForeignSession, s.remote, nil, s.handle)
 			continue
 		}
 		switch pkt.Command {
@@ -1045,7 +1045,7 @@ func (s *session) dispatch(pkt encap.Packet) {
 	delete(s.pending, id)
 	s.mu.Unlock()
 	if ch == nil {
-		s.c.drops.add(dropUnmatched, s.remote, nil)
+		s.c.drops.add(dropUnmatched, s.remote, nil, s.handle)
 		return
 	}
 	pkt.Data = append([]byte(nil), pkt.Data...)
