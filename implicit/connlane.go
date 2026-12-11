@@ -40,6 +40,9 @@ func (l *connLane) add(op func(), last bool) {
 	l.mu.Lock()
 	l.ops = append(l.ops, op)
 	l.ended = last
+	if last {
+		l.w.Owe(true)
+	}
 	l.mu.Unlock()
 	select {
 	case l.signal <- struct{}{}:
@@ -60,6 +63,9 @@ func (l *connLane) run(e *Endpoint) {
 		l.ops = nil
 		l.mu.Unlock()
 		for i, op := range ops {
+			if ended && i == len(ops)-1 {
+				l.w.Owe(false) // App runs the release itself
+			}
 			if l.w.App(op) {
 				continue
 			}

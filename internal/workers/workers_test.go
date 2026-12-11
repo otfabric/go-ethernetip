@@ -406,3 +406,56 @@ func TestAfterWait(t *testing.T) {
 		t.Errorf("ran = %v, AbandonedRunning = %d after AfterWait", ran, g.AbandonedRunning())
 	}
 }
+
+// TestOweCarriesCount: an abandoned App call of a worker that owes a
+// release hands its count in AbandonedRunning to AfterWait without a gap;
+// a release run by App itself is counted once.
+func TestOweCarriesCount(t *testing.T) {
+	var g Group
+	w := g.Add()
+	w.Owe(true)
+	release := make(chan struct{})
+	inApp := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer g.Done(w)
+		valid := w.App(func() { close(inApp); <-release })
+		if valid {
+			t.Error("App valid after Wait abandoned it")
+		}
+		if n := g.AbandonedRunning(); n != 1 {
+			t.Errorf("AbandonedRunning = %d between App and AfterWait, want 1", n)
+		}
+		w.AfterWait(func() {})
+	}()
+	<-inApp
+	if n := g.Wait(expired()); n != 1 {
+		t.Fatalf("Wait abandoned %d", n)
+	}
+	close(release)
+	<-done
+	if n := g.AbandonedRunning(); n != 0 {
+		t.Errorf("AbandonedRunning = %d after AfterWait, want 0", n)
+	}
+	// Not owed (cleared before App runs the release): App's own count.
+	var h Group
+	v := h.Add()
+	v.Owe(true)
+	v.Owe(false)
+	rel2, in2 := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer h.Done(v)
+		v.App(func() { close(in2); <-rel2 })
+	}()
+	<-in2
+	h.Wait(expired())
+	close(rel2)
+	deadline := time.Now().Add(2 * time.Second)
+	for h.AbandonedRunning() != 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if n := h.AbandonedRunning(); n != 0 {
+		t.Errorf("AbandonedRunning = %d after the release returned, want 0", n)
+	}
+}

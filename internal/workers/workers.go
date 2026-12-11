@@ -101,7 +101,19 @@ type Worker struct {
 	g     *Group
 	state atomic.Int32
 	depth int // nested App calls; owned by the worker's goroutine
+	// owed is set (Owe) while the worker owes the application a release
+	// (AfterWait): an abandoned App that returns then keeps its count in
+	// AbandonedRunning for it, and carried records that it did.
+	owed    atomic.Bool
+	carried bool // owned by the worker's goroutine
 }
+
+// Owe sets whether w owes the application a release that it runs with
+// AfterWait once abandoned: while it does, an abandoned App call that
+// returns hands its count in AbandonedRunning over to AfterWait, so that
+// the count does not read 0 between the two. Clear it before App runs the
+// release itself.
+func (w *Worker) Owe(owed bool) { w.owed.Store(owed) }
 
 // Add counts a goroutine of the group and returns its worker. Call it
 // before the goroutine starts.
@@ -181,7 +193,11 @@ func (w *Worker) App(f func()) (valid bool) {
 		w.depth = 0
 		valid = w.state.CompareAndSwap(inApp, inLibrary)
 		if !valid && w.state.CompareAndSwap(abandoned, returned) {
-			w.g.running.Add(-1)
+			if w.owed.Load() {
+				w.carried = true // AfterWait takes the count over
+			} else {
+				w.g.running.Add(-1)
+			}
 		}
 	}()
 	appframe.Call(f)
@@ -194,7 +210,10 @@ func (w *Worker) App(f func()) (valid bool) {
 // application gave it), the one application call that starts on a worker
 // once Wait returned. It is counted in AbandonedRunning while it runs.
 func (w *Worker) AfterWait(f func()) {
-	w.g.running.Add(1)
+	if !w.carried {
+		w.g.running.Add(1)
+	}
+	w.carried = false
 	defer w.g.running.Add(-1)
 	appframe.Call(f)
 }

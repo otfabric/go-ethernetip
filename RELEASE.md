@@ -82,7 +82,7 @@ return: the findings of the independent review of this release, Q24);
 of its independent gap check); `TestConnClosedAfterAbandonedJoin` (it
 fails against the second: the finding of its gap check); `TestCloseEndsJoinWait`,
 `TestLeaveGroupFailureLogged`, `TestJoinOnForeignInterfaceFails`,
-`TestWaitOthersFromApplicationCode`, `TestAfterWait`.
+`TestWaitOthersFromApplicationCode`, `TestAfterWait`, `TestOweCarriesCount`.
 
 Thanks to MatthewReed303 for this release's contribution (#60).
 
