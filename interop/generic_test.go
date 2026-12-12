@@ -45,13 +45,13 @@ var knownLimits = map[string]map[string]string{
 }
 
 // explicitArgs are added to a reference's attribute requests, with the
-// reason recorded in the matrix notes.
+// reason recorded in the matrix notes. None is needed at the pinned
+// references: libplctag 2.7.2 needed --connected (its unconnected requests
+// had no route path); 2.7.3 sends the route path.
 var explicitArgs = map[string]struct {
 	args []string
 	note string
-}{
-	"libplctag": {[]string{"--connected"}, "over Class 3: libplctag 2.7.2 builds unconnected requests without their route path"},
-}
+}{}
 
 // caps is a capability document (print-capabilities).
 type caps struct {

@@ -7,11 +7,18 @@
 
 ## Summary
 
-Removes unreachable code from the Forward_Open size negotiation of v0.20.0 (Codecov on #76).
+Removes unreachable code from the Forward_Open size negotiation of v0.20.0 (Codecov on #76). The interop suite runs against ethernetip-interop v0.10.0 (was v0.9.3) and parses the EDS cpppo generates. No behaviour change.
 
 ## Changes
 
 - `client`: negotiation no longer keeps a set of sizes and services already tried. The size only goes down, and the service only goes from Large_Forward_Open to Forward_Open, so no attempt can repeat. A table test covers the limit helper, where 0 means no limit. Behaviour is unchanged.
+
+### Tests
+
+- The interop suite pins the thirteen reference images of ethernetip-interop v0.10.0 by multi-arch digest, from its release manifest. Its upstream pins include cpppo 5.8.0 (was 5.2.5), libplctag 2.7.3 (was 2.7.2) and pylogix 1.1.8 (was 1.1.7). Matrix: 210 passed, 0 failed, 154 not applicable (was 209 passed, 155 not applicable).
+  - go-ethernetip reads ab_server 2.7.3's tag list (0x55).
+  - libplctag 2.7.3 sends its unconnected attribute requests with their route path. They are now tested unconnected, no longer forced onto Class 3.
+- `TestCpppoEDS` parses the EDS that cpppo 5.8.0 generates (the cpppo image's `print-eds`) for the `opener-sample` and `adapter` fixtures. It checks the identity, the Class 1 input-only connection and the assembly against the fixture, and that formatting and parsing again is stable. INTEROPERABILITY.md and FEATURE-STATUS.md describe this as one independent generator, not a corpus.
 
 ---
 
