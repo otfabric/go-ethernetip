@@ -1,5 +1,20 @@
 # go-ethernetip Releases
 
+## v0.20.1
+
+**Date:** unreleased
+**Previous release:** v0.20.0
+
+## Summary
+
+Removes unreachable code from the Forward_Open size negotiation of v0.20.0 (Codecov on #76).
+
+## Changes
+
+- `client`: negotiation no longer keeps a set of sizes and services already tried. The size only goes down, and the service only goes from Large_Forward_Open to Forward_Open, so no attempt can repeat. A table test covers the limit helper, where 0 means no limit. Behaviour is unchanged.
+
+---
+
 ## v0.20.0
 
 **Date:** 2026-12-12

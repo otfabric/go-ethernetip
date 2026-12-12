@@ -234,7 +234,7 @@ func TestNegotiateSizeGivesUp(t *testing.T) {
 			}
 			return sizeRefusal(cip.ConnStatusInvalidSize, 2000)
 		}, 2},
-		{"an offer tried before", ConnectionOptions{Size: 400}, func(_ int, a openAttempt) cip.Response {
+		{"a T->O limit above the O->T limit already met", ConnectionOptions{Size: 400}, func(_ int, a openAttempt) cip.Response {
 			if a.size == 400 {
 				return sizeRefusal(cip.ConnStatusInvalidOTSize, 200)
 			}
@@ -333,5 +333,16 @@ func TestConnSizeEnforced(t *testing.T) {
 	defer mu.Unlock()
 	if units != 1 {
 		t.Errorf("%d requests reached the target, want 1", units)
+	}
+}
+
+// TestLower: 0 is no limit on either side; otherwise the smaller wins.
+func TestLower(t *testing.T) {
+	for _, tc := range []struct{ a, b, want uint16 }{
+		{0, 0, 0}, {0, 300, 300}, {300, 0, 300}, {300, 400, 300}, {400, 300, 300}, {300, 300, 300},
+	} {
+		if got := lower(tc.a, tc.b); got != tc.want {
+			t.Errorf("lower(%d, %d) = %d, want %d", tc.a, tc.b, got, tc.want)
+		}
 	}
 }

@@ -129,9 +129,10 @@ type ConnectionOptions struct {
 	//     the same size both ways, is asked again with the largest size
 	//     within every limit named so far, when that is smaller than the
 	//     size refused and still carries a Class 3 message.
-	// Each attempt has a new connection triad and ID; a size and service
-	// are not tried twice, and at most MaxOpenAttempts Forward_Opens are
-	// sent. Any other refusal, or the last one, is returned as before.
+	// Each attempt has a new connection triad and ID; the size only goes
+	// down and the service only from Large_Forward_Open to Forward_Open,
+	// so none is tried twice, and at most MaxOpenAttempts Forward_Opens
+	// are sent. Any other refusal, or the last one, is returned as before.
 	// Conn.Options reports the size and service the connection opened
 	// with. Off by default: then the first refusal is returned.
 	NegotiateSize bool
@@ -265,22 +266,12 @@ func (c *Client) OpenConnection(ctx context.Context, opts ConnectionOptions) (*C
 
 // negotiation is what OpenConnection has learnt with NegotiateSize.
 type negotiation struct {
-	otMax, toMax uint16             // the largest sizes it named; 0: none
-	tried        map[openShape]bool // sizes and services sent
-}
-
-type openShape struct {
-	size  uint16
-	large bool
+	otMax, toMax uint16 // the largest sizes it named; 0: none
 }
 
 // next returns the options to try after the refusal err of a Forward_Open
 // sent with opts, and false when there is nothing (else) to try.
 func (n *negotiation) next(opts ConnectionOptions, err error) (ConnectionOptions, bool) {
-	if n.tried == nil {
-		n.tried = map[openShape]bool{}
-	}
-	n.tried[openShape{opts.Size, opts.Large}] = true
 	var ce *ethernetip.CIPError
 	if !errors.As(err, &ce) {
 		return opts, false
@@ -309,18 +300,15 @@ func (n *negotiation) next(opts ConnectionOptions, err error) (ConnectionOptions
 	default:
 		return opts, false
 	}
-	if n.tried[openShape{opts.Size, opts.Large}] {
-		return opts, false
-	}
 	return opts, true
 }
 
-// lower returns the smaller of a and the limit b; b 0 is no limit.
+// lower returns the smaller of two limits, where 0 is no limit.
 func lower(a, b uint16) uint16 {
-	if b == 0 || (a != 0 && a <= b) {
-		return a
+	if a == 0 || (b != 0 && b < a) {
+		return b
 	}
-	return b
+	return a
 }
 
 // classThreeTiming returns the timeout multiplier and the RPI in

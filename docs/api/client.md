@@ -545,9 +545,10 @@ type ConnectionOptions struct {
 	//     the same size both ways, is asked again with the largest size
 	//     within every limit named so far, when that is smaller than the
 	//     size refused and still carries a Class 3 message.
-	// Each attempt has a new connection triad and ID; a size and service
-	// are not tried twice, and at most MaxOpenAttempts Forward_Opens are
-	// sent. Any other refusal, or the last one, is returned as before.
+	// Each attempt has a new connection triad and ID; the size only goes
+	// down and the service only from Large_Forward_Open to Forward_Open,
+	// so none is tried twice, and at most MaxOpenAttempts Forward_Opens
+	// are sent. Any other refusal, or the last one, is returned as before.
 	// Conn.Options reports the size and service the connection opened
 	// with. Off by default: then the first refusal is returned.
 	NegotiateSize bool
