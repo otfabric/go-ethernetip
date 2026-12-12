@@ -1,5 +1,22 @@
 # go-ethernetip Releases
 
+## v0.20.2
+
+**Date:** unreleased
+**Previous release:** v0.20.1
+
+## Summary
+
+The interop suite runs against ethernetip-interop v0.10.1 (was v0.10.0). No library change.
+
+## Changes
+
+### Tests
+
+- The interop suite pins the thirteen reference images of ethernetip-interop v0.10.1 by multi-arch digest, from its release manifest. They are rebuilt from v0.10.0's upstream pins, with no adapter, contract or fixture change. Matrix unchanged: 210 passed, 0 failed, 154 not applicable.
+
+---
+
 ## v0.20.1
 
 **Date:** 2026-12-12
