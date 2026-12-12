@@ -87,7 +87,7 @@ timeout rules.
 | `GetAttributeSingle`, `SetAttributeSingle`, `GetAttributesAll`, `SetAttributesAll`, `GetAttributeList`, `Reset`, `Identity`, `MultipleService`, `ResponseError` | services |
 | `ListIdentity`, `ListServices`, `ListInterfaces` | over the session |
 | `ForwardOpen`, `ForwardClose`, `NewTriad`, `NewConnectionID` | Connection Manager |
-| `OpenConnection(ctx, ConnectionOptions)` → `*Conn` | Class 3; `Conn.Do`, the same service helpers, `Info`, `Close` |
+| `OpenConnection(ctx, ConnectionOptions)` → `*Conn` | Class 3; `Conn.Do`, the same service helpers, `Info`, `Options`, `Close`. `ConnectionOptions.NegotiateSize` follows the target's refusals: 0x08 to a Large_Forward_Open → Forward_Open of at most 511 octets; 0x0109/0x0127/0x0128 name the largest size accepted (both directions, O->T, T->O) → the largest size within every limit named, when smaller; at most `MaxOpenAttempts` (4). `Conn.Options` reports the size and service the connection opened with. `Conn.Do` refuses (`ErrInvalidOption`, nothing sent) a request larger than the connection size less the 2-octet sequence count |
 | `Doer` | `Do(ctx, cip.Request)`: `*Client` and `*Conn` |
 | `Discover(ctx, DiscoverOptions)`, `ListIdentity(ctx, addr)`, `Device` | UDP discovery; `DiscoverOptions.Listener` (a `PacketListener`, such as `*net.ListenConfig`) supplies the socket |
 

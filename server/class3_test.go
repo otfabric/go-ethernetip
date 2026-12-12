@@ -41,7 +41,8 @@ func TestClass3ReplyBeyondConnectionSize(t *testing.T) {
 }
 
 // A Class 3 Forward_Open whose sizes cannot carry the smallest message is
-// refused with 0x01/0x0127 or 0x0128 and the smallest size accepted.
+// refused with 0x01/0x0127 or 0x0128 and the largest size accepted: 511
+// for Forward_Open (65535 for Large_Forward_Open, below).
 func TestClass3MinimumSizes(t *testing.T) {
 	s := startIOServer(t)
 	p := dialPeer(t, s)
@@ -51,10 +52,10 @@ func TestClass3MinimumSizes(t *testing.T) {
 		ot, to uint16
 		ext    []uint16
 	}{
-		{"O->T 0", 0, 500, []uint16{uint16(cip.ConnStatusInvalidOTSize), minClass3OT}},
-		{"O->T 3", minClass3OT - 1, 500, []uint16{uint16(cip.ConnStatusInvalidOTSize), minClass3OT}},
-		{"T->O 0", 500, 0, []uint16{uint16(cip.ConnStatusInvalidTOSize), minClass3TO}},
-		{"T->O 5", 500, minClass3TO - 1, []uint16{uint16(cip.ConnStatusInvalidTOSize), minClass3TO}},
+		{"O->T 0", 0, 500, []uint16{uint16(cip.ConnStatusInvalidOTSize), 0x1FF}},
+		{"O->T 3", minClass3OT - 1, 500, []uint16{uint16(cip.ConnStatusInvalidOTSize), 0x1FF}},
+		{"T->O 0", 500, 0, []uint16{uint16(cip.ConnStatusInvalidTOSize), 0x1FF}},
+		{"T->O 5", 500, minClass3TO - 1, []uint16{uint16(cip.ConnStatusInvalidTOSize), 0x1FF}},
 		{"smallest", minClass3OT, minClass3TO, nil},
 	} {
 		fo := fwdOpen(3, cip.TriggerApplication, explicitPath)
@@ -69,6 +70,11 @@ func TestClass3MinimumSizes(t *testing.T) {
 		if resp.Status != cip.StatusConnectionFailure || len(resp.Extended) != 2 || resp.Extended[0] != tc.ext[0] || resp.Extended[1] != tc.ext[1] {
 			t.Errorf("%s: %s %x, want 0x01 %x", tc.name, resp.Status, resp.Extended, tc.ext)
 		}
+	}
+	large := fwdOpen(3, cip.TriggerApplication, explicitPath)
+	large.Large, large.OTParams.Size = true, 0
+	if resp, _ := p.open(large); len(resp.Extended) != 2 || resp.Extended[1] != 0xFFFF {
+		t.Errorf("Large_Forward_Open of O->T 0: %s %x, want 0x0127 0xFFFF", resp.Status, resp.Extended)
 	}
 }
 

@@ -94,7 +94,11 @@ decode). It matches `ErrRefused`. Not retryable.
 
 A `*ethernetip.CIPError` is retryable later only for a resource the target
 is short of: general status 0x02 (resource unavailable), or 0x01 with
-extended status 0x0113 (out of connections); any other status repeats. An
+extended status 0x0113 (out of connections); any other status repeats. A size refusal of a Class 3 Forward_Open (0x01 with 0x0109, 0x0127 or 0x0128,
+the largest size the target accepts in the second extended word) and a
+Large_Forward_Open refused with 0x08 are retried by `OpenConnection` itself
+when `ConnectionOptions.NegotiateSize` is set; the error returned is the
+last refusal. An
 `*ethernetip.EncapError` follows `ErrSession` above.
 
 ## Errors the server answers

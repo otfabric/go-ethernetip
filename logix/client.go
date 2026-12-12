@@ -34,7 +34,8 @@ type ClientOption func(*Client)
 // WithMaxData sets the largest data a request or reply may carry before
 // the fragmented services are used: about the connection size of a Class 3
 // connection less 40 octets, and 480 for unconnected messaging (the
-// default).
+// default). Over a *client.Conn, whose size a request must fit, the default
+// is its size less 40 octets when that is smaller than 480 (and at least 64).
 func WithMaxData(n int) ClientOption {
 	return func(c *Client) {
 		if n >= 64 {
@@ -91,6 +92,15 @@ func New(d client.Doer, opts ...ClientOption) (*Client, error) {
 func NewClient(d client.Doer, opts ...ClientOption) *Client {
 	c := &Client{d: d, maxData: 480, templates: map[uint16]*Template{},
 		maxListReplies: maxReadFragments, maxListData: maxReadData, maxTemplateReplies: maxReadFragments}
+	// A Class 3 connection smaller than the default carries less: its size
+	// less 40 octets (WithMaxData overrides it).
+	if cn, ok := d.(interface {
+		Options() client.ConnectionOptions
+	}); ok {
+		if n := int(cn.Options().Size) - 40; n >= 64 && n < c.maxData {
+			c.maxData = n
+		}
+	}
 	for _, o := range opts {
 		o(c)
 	}
