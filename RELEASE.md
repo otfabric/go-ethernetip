@@ -1,5 +1,41 @@
 # go-ethernetip Releases
 
+## v0.20.0
+
+**Date:** 2026-12-12
+**Previous release:** v0.19.0
+
+## Summary
+
+Forward_Open size negotiation for Class 3 connections, opt-in. It was
+found by comparing what libplctag 2.7.3 does with what go-ethernetip did.
+
+## Changes
+
+- **`client.ConnectionOptions.NegotiateSize`** lets the target settle a Class 3 connection's size and service when it refuses the first Forward_Open:
+  - A Large_Forward_Open refused as not supported (0x08) is sent again as a Forward_Open of at most 511 octets.
+  - A refusal with extended status 0x0109, 0x0127 or 0x0128 names, in its additional status, the largest size the target accepts: in both directions, O->T, or T->O. The client tracks each limit separately. It asks again with the largest size within every limit named so far, only when that is smaller than the size refused and still carries a Class 3 message. A later limit never raises an earlier one.
+
+  Each attempt has a new triad and connection ID. No size and service is tried twice, and at most `client.MaxOpenAttempts` (4) Forward_Opens are sent. Any other refusal, or the last one, is returned as before, and 0x0126 (configuration size) is not negotiated. Each retry is logged at info level.
+
+  Evidence: the meaning of the additional status follows IEC 61158-6-2:2019 Table 186. OpENer puts the correct I/O size after 0x0127/0x0128, ab_server 2.7.3 puts its supported size after 0x0109, and libplctag 2.7.3 reads that size as a ceiling. Tested with scripted targets and by hand against ab_server 2.7.3's `--no_large_fo` and `--reject_size`.
+- **`client.Conn.Options`** returns the options a connection was opened with: the defaults filled in, and the size and service the target accepted.
+- **`client.Conn.Do` enforces the connection size.** A request larger than the size less the 2-octet sequence count is refused with `ErrInvalidOption` before it is sent. Before, it was sent, and a target could refuse it or, like this library's server, serve it anyway.
+- **`logix` over a `*client.Conn`** defaults to the connection's size less 40 octets when that is below 480, so its requests fit the connection. `WithMaxData` still overrides it.
+- **Server: a Class 3 Forward_Open too small for a message is refused with the largest size accepted** (511, or 65535 for Large_Forward_Open) after 0x0127/0x0128. That is what the additional status means. Before, the server sent the smallest size it accepts.
+- **docs/LIMITATIONS.md** says what negotiation does not do, and that replies larger than the T->O size are accepted. **INTEROPERABILITY.md** no longer says ab_server has no Read-Modify-Write; it has one since 2.7.3.
+
+## Compatibility
+
+New API: `NegotiateSize`, `MaxOpenAttempts`, `Conn.Options`. Behaviour changes:
+- `Conn.Do` refuses a request that does not fit the connection.
+- `logix` sends smaller requests over a Class 3 connection under 520 octets.
+- The server's additional status after 0x0127/0x0128 for an undersized Class 3 connection is now its largest size.
+
+Without `NegotiateSize`, `OpenConnection` sends one Forward_Open, as before.
+
+---
+
 ## v0.19.0
 
 **Date:** 2026-12-11

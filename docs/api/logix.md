@@ -181,7 +181,7 @@ ClientOption configures a [Client](#type-client).
 func WithMaxData(n int) ClientOption
 ```
 
-WithMaxData sets the largest data a request or reply may carry before the fragmented services are used: about the connection size of a Class 3 connection less 40 octets, and 480 for unconnected messaging (the default).
+WithMaxData sets the largest data a request or reply may carry before the fragmented services are used: about the connection size of a Class 3 connection less 40 octets, and 480 for unconnected messaging (the default). Over a \*client.Conn, whose size a request must fit, the default is its size less 40 octets when that is smaller than 480 (and at least 64).
 
 #### func WithMaxTagListData
 

@@ -58,6 +58,7 @@ sources in [CATALOG.md](CATALOG.md).
 | Reset (Identity, types 0 and 1) | Implemented |
 | Unconnected_Send (routing) | Interop verified (pycomm3 `get_module_info`, cpppo routed tags; the library against cpppo) |
 | Forward_Open, Large_Forward_Open, Forward_Close | Interop verified (OpENer, EIPScanner, pycomm3, cpppo) |
+| Forward_Open size negotiation (`ConnectionOptions.NegotiateSize`) | Checked by hand against libplctag's ab_server 2.7.3 (2026-12-12): with `--no_large_fo` a Large_Forward_Open is refused 0x08 and the connection opens as a 511-octet Forward_Open; with `--reject_size=1 --supported_size=300` the refusal 0x01/0x0109 offers 300 octets and the connection opens with them; with both flags, in three Forward_Opens. Not in the automated matrix |
 | Connection Manager extended status codes | Implemented; refusals interop verified against OpENer and EIPScanner |
 | Fragmentation of Logix reads and writes | Interop verified (pycomm3, cpppo) |
 | Get_Connection_Data, Search_Connection_Data, Get_Connection_Owner | Not implemented (diagnostic services) |
@@ -105,7 +106,7 @@ Every class has the class attributes 1 (revision), 2 (max instance), 3
 |---|:-:|:-:|---|
 | Read Tag, Write Tag (symbolic, program scope, arrays up to 3 dimensions, structure members, BOOL members) | ✅ | ✅ | Interop verified (pycomm3 and cpppo against the emulation; the client against cpppo) |
 | Read/Write Tag Fragmented | ✅ | ✅ | Interop verified |
-| Read-Modify-Write (bits of integers, BOOL array elements) | ✅ | ✅ | Interop verified (pycomm3, pylogix, eip-rs, node-ethernet-ip and libplctag against the emulation; cpppo and ab_server have none) |
+| Read-Modify-Write (bits of integers, BOOL array elements) | ✅ | ✅ | Interop verified (pycomm3, pylogix, eip-rs, node-ethernet-ip and libplctag against the emulation; cpppo has none, and ab_server serves it since 2.7.3, but no case runs the client against it) |
 | Multiple tags in one Multiple Service Packet | ✅ | ✅ | Interop verified (pycomm3) |
 | Instance addressing (Symbol object) | — | ✅ | Implemented |
 | Tag list (Get Instance Attribute List, 0x55) | ✅ | ✅ | Interop verified (pycomm3, pylogix, libplctag, gologix, eip-rs and node-ethernet-ip against the emulation) |

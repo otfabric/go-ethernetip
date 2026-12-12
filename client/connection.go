@@ -118,7 +118,40 @@ type ConnectionOptions struct {
 	// Path is the application path of the connection; nil means the
 	// Message Router (@2/1).
 	Path cip.Path
+	// NegotiateSize lets the target settle the size and the service when
+	// it refuses the first Forward_Open:
+	//   - a Large_Forward_Open refused as not supported (general status
+	//     0x08) is sent again as a Forward_Open, of at most 511 octets;
+	//   - a refusal with extended status 0x0109 (invalid connection
+	//     size), 0x0127 (invalid O->T size) or 0x0128 (invalid T->O size)
+	//     names, in its additional status, the largest size the target
+	//     accepts: of both directions, of O->T, of T->O. The connection,
+	//     the same size both ways, is asked again with the largest size
+	//     within every limit named so far, when that is smaller than the
+	//     size refused and still carries a Class 3 message.
+	// Each attempt has a new connection triad and ID; a size and service
+	// are not tried twice, and at most MaxOpenAttempts Forward_Opens are
+	// sent. Any other refusal, or the last one, is returned as before.
+	// Conn.Options reports the size and service the connection opened
+	// with. Off by default: then the first refusal is returned.
+	NegotiateSize bool
 }
+
+// MaxOpenAttempts is the most Forward_Opens OpenConnection sends with
+// ConnectionOptions.NegotiateSize.
+const MaxOpenAttempts = 4
+
+// maxPlainSize is the largest size a Forward_Open (not Large) carries: its
+// connection parameters hold the size in 9 bits.
+const maxPlainSize = 0x1FF
+
+// minClass3Size is the smallest connection that carries a Class 3
+// message both ways: the sequence count and a reply header.
+const minClass3Size = 2 + 4
+
+// seqSize is the sequence count that precedes every Class 3 message,
+// part of the connection size.
+const seqSize = 2
 
 // Conn is a connected (Class 3) explicit messaging connection. Requests
 // are sent with SendUnitData, one at a time, in the order they are made.
@@ -128,6 +161,7 @@ type Conn struct {
 	c    *Client
 	s    *session
 	info ethernetip.ConnectionInfo
+	opts ConnectionOptions
 
 	turn chan struct{} // one request at a time
 
@@ -160,25 +194,41 @@ func (c *Client) OpenConnection(ctx context.Context, opts ConnectionOptions) (*C
 		opts.Path = cip.MessageRouterPath()
 	}
 	mult, rpi := classThreeTiming(opts.Timeout)
-	triad := c.NewTriad()
-	toID := NewConnectionID()
-	params := cip.NetworkParams{Type: cip.ConnectionPointToPoint, Priority: cip.PriorityLow, Variable: true, Size: opts.Size}
-	fo := cip.ForwardOpen{
-		Large:             opts.Large,
-		TOConnID:          toID,
-		Triad:             triad,
-		TimeoutMultiplier: mult,
-		OTRPI:             rpi,
-		OTParams:          params,
-		TORPI:             rpi,
-		TOParams:          params,
-		Transport:         cip.TransportClass3Server,
-		Path:              opts.Path,
+	var (
+		fo    cip.ForwardOpen
+		reply cip.ForwardOpenReply
+		neg   negotiation
+	)
+	for attempt := 1; ; attempt++ {
+		params := cip.NetworkParams{Type: cip.ConnectionPointToPoint, Priority: cip.PriorityLow, Variable: true, Size: opts.Size}
+		fo = cip.ForwardOpen{
+			Large:             opts.Large,
+			TOConnID:          NewConnectionID(),
+			Triad:             c.NewTriad(),
+			TimeoutMultiplier: mult,
+			OTRPI:             rpi,
+			OTParams:          params,
+			TORPI:             rpi,
+			TOParams:          params,
+			Transport:         cip.TransportClass3Server,
+			Path:              opts.Path,
+		}
+		var err error
+		reply, _, err = c.ForwardOpen(ctx, fo)
+		if err == nil {
+			break
+		}
+		if !opts.NegotiateSize || attempt >= MaxOpenAttempts {
+			return nil, err
+		}
+		next, ok := neg.next(opts, err)
+		if !ok {
+			return nil, err
+		}
+		c.log.Info("Forward_Open refused, trying again", "error", err, "size", next.Size, "large", next.Large, "attempt", attempt+1)
+		opts = next
 	}
-	reply, _, err := c.ForwardOpen(ctx, fo)
-	if err != nil {
-		return nil, err
-	}
+	triad := fo.Triad
 	c.mu.Lock()
 	s := c.sess
 	c.mu.Unlock()
@@ -194,6 +244,7 @@ func (c *Client) OpenConnection(ctx context.Context, opts ConnectionOptions) (*C
 			OTRPI: time.Duration(reply.OTAPI) * time.Microsecond, TORPI: time.Duration(reply.TOAPI) * time.Microsecond,
 			Path: fo.Path,
 		},
+		opts:      opts,
 		turn:      make(chan struct{}, 1),
 		closeDone: make(chan struct{}),
 	}
@@ -210,6 +261,66 @@ func (c *Client) OpenConnection(ctx context.Context, opts ConnectionOptions) (*C
 	s.mu.Unlock()
 	c.log.Info("connection opened", "class", 3, "ot", reply.OTConnID, "to", reply.TOConnID)
 	return cn, nil
+}
+
+// negotiation is what OpenConnection has learnt with NegotiateSize.
+type negotiation struct {
+	otMax, toMax uint16             // the largest sizes it named; 0: none
+	tried        map[openShape]bool // sizes and services sent
+}
+
+type openShape struct {
+	size  uint16
+	large bool
+}
+
+// next returns the options to try after the refusal err of a Forward_Open
+// sent with opts, and false when there is nothing (else) to try.
+func (n *negotiation) next(opts ConnectionOptions, err error) (ConnectionOptions, bool) {
+	if n.tried == nil {
+		n.tried = map[openShape]bool{}
+	}
+	n.tried[openShape{opts.Size, opts.Large}] = true
+	var ce *ethernetip.CIPError
+	if !errors.As(err, &ce) {
+		return opts, false
+	}
+	switch {
+	case ce.Status == cip.StatusServiceNotSupported && opts.Large:
+		opts.Large = false
+		opts.Size = min(opts.Size, maxPlainSize)
+	case ce.Status == cip.StatusConnectionFailure && len(ce.Extended) >= 2:
+		limit := ce.Extended[1]
+		switch cip.ConnectionStatus(ce.Extended[0]) {
+		case cip.ConnStatusInvalidSize:
+			n.otMax, n.toMax = lower(n.otMax, limit), lower(n.toMax, limit)
+		case cip.ConnStatusInvalidOTSize:
+			n.otMax = lower(n.otMax, limit)
+		case cip.ConnStatusInvalidTOSize:
+			n.toMax = lower(n.toMax, limit)
+		default:
+			return opts, false
+		}
+		size := lower(lower(opts.Size, n.otMax), n.toMax)
+		if size >= opts.Size || size < minClass3Size {
+			return opts, false
+		}
+		opts.Size = size
+	default:
+		return opts, false
+	}
+	if n.tried[openShape{opts.Size, opts.Large}] {
+		return opts, false
+	}
+	return opts, true
+}
+
+// lower returns the smaller of a and the limit b; b 0 is no limit.
+func lower(a, b uint16) uint16 {
+	if b == 0 || (a != 0 && a <= b) {
+		return a
+	}
+	return b
 }
 
 // classThreeTiming returns the timeout multiplier and the RPI in
@@ -242,6 +353,15 @@ func microseconds(d time.Duration) uint32 {
 // Info returns the connection's IDs, triad and intervals.
 func (cn *Conn) Info() ethernetip.ConnectionInfo { return cn.info }
 
+// Options returns the options the connection was opened with: the
+// defaults filled in, and with NegotiateSize the size and service the
+// target accepted.
+func (cn *Conn) Options() ConnectionOptions {
+	o := cn.opts
+	o.Path = append(cip.Path(nil), o.Path...)
+	return o
+}
+
 // Do sends a request over the connection and returns the response. A
 // response whose status is not success is returned with a
 // *ethernetip.CIPError.
@@ -268,6 +388,11 @@ func (cn *Conn) do(ctx context.Context, req cip.Request) (cip.Response, error) {
 	msg, err := req.Encode()
 	if err != nil {
 		return cip.Response{}, fmt.Errorf("%w: %w", ethernetip.ErrInvalidOption, err)
+	}
+	// The connection size counts the sequence count too.
+	if limit := int(cn.opts.Size) - seqSize; len(msg) > limit {
+		return cip.Response{}, fmt.Errorf("%w: a request of %d octets on a connection of %d (at most %d after the sequence count)",
+			ethernetip.ErrInvalidOption, len(msg), cn.opts.Size, limit)
 	}
 	if ctx.Err() != nil {
 		// Expired while waiting for a turn: nothing was sent.

@@ -28,6 +28,12 @@ const DefaultVendorID uint16 = 0xFFFF
 
 DefaultVendorID is the originator vendor ID the client puts in Forward\_Open requests unless WithOriginator sets another. No ODVA vendor ID is assigned to this library: 0xFFFF marks the originator as unregistered. Products should use their own vendor ID.
 
+```go
+const MaxOpenAttempts = 4
+```
+
+MaxOpenAttempts is the most Forward\_Opens OpenConnection sends with ConnectionOptions.NegotiateSize.
+
 ## Functions
 
 ### func NewConnectionID
@@ -495,6 +501,14 @@ func (cn *Conn) MultipleService(ctx context.Context, reqs []cip.Request) ([]cip.
 
 MultipleService sends a Multiple Service Packet over the connection.
 
+#### func (Conn) Options
+
+```go
+func (cn *Conn) Options() ConnectionOptions
+```
+
+Options returns the options the connection was opened with: the defaults filled in, and with NegotiateSize the size and service the target accepted.
+
 #### func (Conn) SetAttributeSingle
 
 ```go
@@ -520,6 +534,23 @@ type ConnectionOptions struct {
 	// Path is the application path of the connection; nil means the
 	// Message Router (@2/1).
 	Path cip.Path
+	// NegotiateSize lets the target settle the size and the service when
+	// it refuses the first Forward_Open:
+	//   - a Large_Forward_Open refused as not supported (general status
+	//     0x08) is sent again as a Forward_Open, of at most 511 octets;
+	//   - a refusal with extended status 0x0109 (invalid connection
+	//     size), 0x0127 (invalid O->T size) or 0x0128 (invalid T->O size)
+	//     names, in its additional status, the largest size the target
+	//     accepts: of both directions, of O->T, of T->O. The connection,
+	//     the same size both ways, is asked again with the largest size
+	//     within every limit named so far, when that is smaller than the
+	//     size refused and still carries a Class 3 message.
+	// Each attempt has a new connection triad and ID; a size and service
+	// are not tried twice, and at most MaxOpenAttempts Forward_Opens are
+	// sent. Any other refusal, or the last one, is returned as before.
+	// Conn.Options reports the size and service the connection opened
+	// with. Off by default: then the first refusal is returned.
+	NegotiateSize bool
 }
 ```
 

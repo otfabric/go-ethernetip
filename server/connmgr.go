@@ -651,12 +651,17 @@ func (cm *connectionManager) openExplicit(ctx context.Context, ex *exchange, r *
 	// Each Class 3 message carries the 16-bit sequence count: a connection
 	// smaller than that plus the smallest request (service and path size)
 	// or the smallest reply (its four-octet header) cannot carry one. The
-	// additional status is the smallest size accepted.
+	// additional status of 0x0127 and 0x0128 is the largest size accepted
+	// (IEC 61158-6-2:2019 Table 186): any the service's size field holds.
+	largest := uint16(0x1FF)
+	if fo.Large {
+		largest = 0xFFFF
+	}
 	if int(fo.OTParams.Size) < minClass3OT {
-		return cip.ForwardOpenReply{}, nil, connFailure(cip.ConnStatusInvalidOTSize, minClass3OT)
+		return cip.ForwardOpenReply{}, nil, connFailure(cip.ConnStatusInvalidOTSize, largest)
 	}
 	if int(fo.TOParams.Size) < minClass3TO {
-		return cip.ForwardOpenReply{}, nil, connFailure(cip.ConnStatusInvalidTOSize, minClass3TO)
+		return cip.ForwardOpenReply{}, nil, connFailure(cip.ConnStatusInvalidTOSize, largest)
 	}
 	if ex.sess == nil {
 		return cip.ForwardOpenReply{}, nil, connFailure(cip.ConnStatusMiscellaneous)

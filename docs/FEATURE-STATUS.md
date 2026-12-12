@@ -34,6 +34,7 @@ Status words, as in INTEROPERABILITY.md:
 | Server objects: Port, TCP/IP Interface, Ethernet Link, user objects | Implemented | |
 | Server objects: Parameter, File, QoS, DLR, CIP Security objects | Not implemented | |
 | Class 3 connected messaging | Interop verified | |
+| Forward_Open size negotiation (client, Class 3, opt-in) | Implemented | e2e against scripted targets with separate O->T and T->O maxima and against the library's server; checked by hand against libplctag's ab_server 2.7.3 (`--no_large_fo`, `--reject_size`), not in the automated matrix |
 | Class 1 cyclic I/O, exclusive owner, input only, listen only, T->O multicast | Interop verified | |
 | Class 0 I/O, run/idle, timeouts and recovery, electronic key check, Sockaddr Info | Implemented | |
 | Application trigger | Partial | server, Class 3 only |
