@@ -90,14 +90,14 @@ see where more interop or more features would help.
 | **Project** | | | | | | | | | | | | | |  |
 | Language | Go | C | C++ | Python | Python | C | Go | Python | Java | Rust | TypeScript | C# | Go | Go |
 | Licence | MIT | adapted BSD | MIT | MIT | GPL-3.0 | MPL-2.0 or LGPL-2.0+ | MIT | Apache-2.0 | EPL-1.0 | MIT | MIT | MIT | WTFPL | Apache-2.0 |
-| Version compared | this module | master fb90c99 | 1.3.0+33 | 1.2.16 | 5.2.5 | 2.7.2 | 0.44.0-beta | 1.1.7 | main ce0688a | main 16e2236 | 2.0.0 | master 58b91a0 | master 535f797 | 0.2.1 |
+| Version compared | this module | master fb90c99 | 1.3.0+33 | 1.2.16 | 5.8.0 | 2.7.3 | 0.45.0-beta | 1.1.8 | main ce0688a | main 16e2236 | 2.0.0 | master 58b91a0 | master 535f797 | 0.2.1 |
 | Originator (scanner, client) | ✅ | — | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Target (adapter, server) | ✅ | ✅ | — | — | Logix simulator | ab_server simulator | Logix tags, Class 1 I/O | — | — | — | — | — | — | Logix tags, structures, Class 1 I/O |
 | Dependencies | none (standard library) | none | none | none | greenery | none | crc16 | none | none (JRE) | tokio and others | none (Node.js) | none (.NET) | none | lanbcast |
 | **Discovery and encapsulation** | | | | | | | | | | | | | |  |
 | ListIdentity over TCP | C, T | ✅ | — | ✅ | C, T | — | C, T | — | ✅ | ✅ | ✅ | — | ✅ | C, T |
 | ListIdentity over UDP, discovery | C, T; broadcast | ✅ | ✅ | ✅ | C, T | — | — | broadcast only | ✅ | ✅ | ✅ | unicast ¹ | — | C, T; broadcast |
-| ListServices | C, T | ✅ | — | — | C, T | — | C ² | — | ✅ | TCP | — | — | ✅ | — |
+| ListServices | C, T | ✅ | — | — | C, T | — | C, T | — | ✅ | TCP | — | — | ✅ | — |
 | ListInterfaces | C, T | ✅ | — | — | T | — | — | — | — | — | — | — | not tested | — |
 | EtherNet/IP over TLS (port 2221) | explicit messaging (TLS support, not CIP Security) | — | — | — | — | — | — | — | — | — | — | — | — | — |
 | CIP Security (DTLS, security objects, profile) | — (not implemented) | — | — | — | — | — | — | — | — | — | — | — | — | — |
@@ -107,7 +107,7 @@ see where more interop or more features would help.
 | Get_Attributes_All | C, T | ✅ | ✅ | ✅ | C, T | C ³ | C; T (Identity) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | C; T (Identity) |
 | Get_Attribute_List | C, T | ✅ | — | — | T | — | — | — | — | — | — | — | — | T: Template object only |
 | Multiple Service Packet | C, T | — | C (adapter-built) | Logix reads | C, T | C: tag reads; T | C; T: Class 3 tag services | tag reads | tag reads | ✅ | ✅ | — | ✅ | C, T |
-| Unconnected_Send routing | C, T | — | — | ✅ | C, T | T ³ | T | ✅ | ✅ | ✅ | — | — | ✅ | C, T |
+| Unconnected_Send routing | C, T | — | — | ✅ | C, T | C, T | T | ✅ | ✅ | ✅ | — | — | ✅ | C, T |
 | Class 3 connected explicit messaging | C, T | ✅ | — | ✅ | T | C, T | C (always), T | Logix only | — | ✅ | ✅ | — | ✅ | C, T |
 | Large_Forward_Open | C, T | ✅ | ✅ | ✅ | T | C, T | C, T | ✅ | — | — | ✅ | ✅ | not used | C, T |
 | Identity and Assembly objects (target) | ✅ | ✅ | n/a | n/a | Identity; assemblies as attributes | — | Identity only | n/a | n/a | n/a | n/a | n/a | n/a | Identity; assemblies as attributes |
@@ -126,7 +126,7 @@ see where more interop or more features would help.
 | Write Tag Fragmented | client and emulation | — | — | ✅ | T | T; C above 4000 octets | — | above 3.9 kB | — | ✅ | — | — | — | C, T |
 | Several tags in one Multiple Service Packet | client and emulation | — | — | ✅ | T | C, T | C, T | ✅ | ✅ | ✅ | ✅ | — | ✅ | C, T |
 | LINT, LREAL | client and emulation | — | — | ✅ | T | C, T | C, T | ✅ | — | ✅ | ✅ | — | ✅ | C, T |
-| Tag list (0x55) | client and emulation | — | — | ✅ | — | C | C ⁵ | ✅ | — | ✅ | ✅ | — | ✅ | C, T |
+| Tag list (0x55) | client and emulation | — | — | ✅ | — | C, T | C, T ⁵ | ✅ | — | ✅ | ✅ | — | ✅ | C, T |
 | STRING | client and emulation | — | — | ✅ | not tested | C, T | C | ✅ | ✅ | ✅ | ✅ | — | ✅ | C, T |
 | Structures (templates): read | client and emulation | — | — | ✅ | — | raw octets | raw octets | raw octets | — | ✅ | ✅ | — | raw octets | C, T |
 | Structures: write | client and emulation | — | — | ✅ | — | members only | members only | members only | — | ✅ | members only ⁶ | — | — | raw octets; T |
@@ -149,14 +149,14 @@ November 2026.
 
 ¹ EEIP.NET's own ListIdentity broadcasts without SO_BROADCAST and fails on
 Linux; the adapter sends one unicast datagram built and parsed by EEIP.NET.
-² gologix's target answers ListServices with the wrong command and
-Get_Attribute_Single with malformed replies; Set_Attribute_Single only on
+² gologix's target answers Get_Attribute_Single with malformed replies; Set_Attribute_Single only on
 its own class 0xC8.
-³ libplctag 2.7.2 builds unconnected requests without their route path, so
-its attribute requests work over Class 3 only; ab_server has no attributes.
+³ ab_server, libplctag's target, serves no attributes.
 ⁴ OpENer stops the shared production and drops the owner when a
 listen-only connection closes first.
-⁵ gologix's target answers the tag list without the requested attributes.
+⁵ gologix's target (0.45.0-beta) serves the controller-scoped tag list,
+but not inside a Multiple Service Packet; its Read Tag finds a tag by name
+only, not by the Symbol instance a tag list gives.
 ⁶ node-ethernet-ip writes a whole structure with the template instance ID
 instead of the structure handle (refused 0x2107).
 ⁷ libplctag writes a BOOL array element as `Bits[1].5` (DWORD, bit), not
@@ -357,10 +357,10 @@ NAT).
 | [OpENer](https://github.com/EIPStackGroup/OpENer) | master fb90c99 (v2.3+592) | adapted BSD | target (adapter) |
 | [EIPScanner](https://github.com/nimbuscontrols/EIPScanner) | 1.3.0+33 (12c89a5) | MIT | originator (scanner) |
 | [pycomm3](https://github.com/ottowayi/pycomm3) | 1.2.16 | MIT | originator (generic CIP and Logix) |
-| [cpppo](https://github.com/pjkundert/cpppo) | 5.2.5 | GPL-3.0 | target (Logix simulator) and originator |
-| [libplctag](https://github.com/libplctag/libplctag) | 2.7.2 | MPL-2.0 or LGPL-2.0+ | originator (Logix and generic CIP) and target (ab_server simulator) |
-| [gologix](https://github.com/danomagnum/gologix) | 0.44.0-beta | MIT | originator and target (Logix tags, Class 1 I/O) |
-| [pylogix](https://github.com/dmroeder/pylogix) | 1.1.7 | Apache-2.0 | originator (Logix) |
+| [cpppo](https://github.com/pjkundert/cpppo) | 5.8.0 | GPL-3.0 | target (Logix simulator) and originator |
+| [libplctag](https://github.com/libplctag/libplctag) | 2.7.3 | MPL-2.0 or LGPL-2.0+ | originator (Logix and generic CIP) and target (ab_server simulator) |
+| [gologix](https://github.com/danomagnum/gologix) | 0.45.0-beta | MIT | originator and target (Logix tags, Class 1 I/O) |
+| [pylogix](https://github.com/dmroeder/pylogix) | 1.1.8 | Apache-2.0 | originator (Logix) |
 | [etherip](https://github.com/ornl-epics/etherip) | main ce0688a | EPL-1.0 | originator (Logix, generic) |
 | [eip-rs (rseip)](https://github.com/Joylei/eip-rs) | main 16e2236 | MIT | originator (generic CIP and Logix) |
 | [node-ethernet-ip](https://github.com/cmseaton42/node-ethernet-ip) | 2.0.0 | MIT | originator (Logix, generic) |

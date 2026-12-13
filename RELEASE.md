@@ -1,5 +1,26 @@
 # go-ethernetip Releases
 
+## v0.20.3
+
+**Date:** unreleased
+**Previous release:** v0.20.2
+
+## Summary
+
+The interop suite runs against ethernetip-interop v0.10.3 (was v0.10.1), whose gologix 0.45.0-beta serves the tag list. No library change.
+
+## Changes
+
+### Tests
+
+- The interop suite pins the thirteen reference images of ethernetip-interop v0.10.3 by multi-arch digest, from its release manifest. Its gologix is 0.45.0-beta (was 0.44.0-beta): its server serves the Logix tag list, and the client's tag list against it passes (was not applicable). Matrix: 211 passed, 0 failed, 153 not applicable (was 210 passed, 154 not applicable).
+
+### Documentation
+
+- README: the reference versions (cpppo 5.8.0, libplctag 2.7.3, gologix 0.45.0-beta, pylogix 1.1.8) and the comparison cells that changed with them: gologix's target answers ListServices and serves the tag list, ab_server serves the tag list, and libplctag routes unconnected requests.
+
+---
+
 ## v0.20.2
 
 **Date:** 2026-12-12

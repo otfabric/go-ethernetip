@@ -31,8 +31,8 @@ import (
 )
 
 // The reference images this version is qualified against:
-// otfabric/ethernetip-interop v0.10.1 (OpENer fb90c99, cpppo 5.8.0,
-// EIPScanner 12c89a5, pycomm3 1.2.16, libplctag 2.7.3, gologix 0.44.0-beta,
+// otfabric/ethernetip-interop v0.10.3 (OpENer fb90c99, cpppo 5.8.0,
+// EIPScanner 12c89a5, pycomm3 1.2.16, libplctag 2.7.3, gologix 0.45.0-beta,
 // pylogix 1.1.8, etherip ce0688a, eip-rs 16e2236, node-ethernet-ip 2.0.0,
 // EEIP.NET 58b91a0, go-ethernet-ip (loki-os) 535f797, cB-Sigma enip 0.2.1),
 // pinned by multi-arch index digest so
@@ -52,7 +52,7 @@ import (
 // a server of the generic tests, only when ETHERNETIP_INTEROP_OTFABRIC_IMAGE
 // names an image, and what it shows is compatibility between releases of this
 // library, not independent verification.
-const interopRelease = "v0.10.1"
+const interopRelease = "v0.10.3"
 
 const otfabric = "otfabric"
 
@@ -119,19 +119,19 @@ func checkSelection() error {
 }
 
 var pinned = map[string]string{
-	"opener":     "sha256:e18962e0877eb9e4ee30e8460368fdcdac97f0184f4fc598a584fca67e573136",
-	"eipscanner": "sha256:018b1117149e218f628ee2504214ecd596b5cccae8265f84f4172a9fb33b5acd",
-	"cpppo":      "sha256:1b3a744bb74a217e8d78ceb9b20b95441fd1d25d7063ee04a55c6da7fec624a1",
-	"pycomm3":    "sha256:d1f4d247111002f339846eb4a43be3bfb16686519745a4f56c3dc684d64ba546",
-	"libplctag":  "sha256:ac3b20ff9a9df09a5c6ff0d55dbf871e5759b009c23f8b48f7b0c6a6b6c1e926",
-	"gologix":    "sha256:c63bc237b007ef2e18340adb5f735d87813d499be2d4882eedd33e846679d790",
-	"pylogix":    "sha256:d0f4d96f1797d42eda87d95037b953d755be665f398b356c76ea132c92ac4458",
-	"etherip":    "sha256:4fd2d83ea5c8d0630cbd6418ed128be29abb59a447f68a0d097654c0b3be4ed0",
-	"eiprs":      "sha256:8514a40382009790f28a902cd7f4a0791d9f4fb64c89be60b231efabc41b094f",
-	"nodeeip":    "sha256:ad6c587d41a063191f720d1466e592b4635c446bd8420474d8cb16461518a712",
-	"eeip":       "sha256:124acd64f9329d7dd0999babfd1cb2d952965a93b835d739ba05732b7f020419",
-	"lokieip":    "sha256:02d736acd798bc8a83711530703da149b9b695edf5f06559eb845d54216864a5",
-	"cbsigma":    "sha256:0aac3b4bb418d5d4586d5e31ccb955f4620c41547fc73529e1ab43dd3f4f4eb9",
+	"opener":     "sha256:3185bbcbb7fbcff75e96553825a47e639ddaa9d7d4835e51ec2a64a1464abb54",
+	"eipscanner": "sha256:931755c60c42cd3ecd306322bec29e53fdac698aaf5e3b37e8f29e91ef6eadd4",
+	"cpppo":      "sha256:d5a653ce43061784de09b170f862e0173f9f2607659c89900e7bfb3384ff9b4d",
+	"pycomm3":    "sha256:4af9d14c7bd29abe8207e4fb7a6f502de2504a0448078cfaeabd1df859045468",
+	"libplctag":  "sha256:d552641bcb99b34129b72a5ad53a526e36c2363b053a38e6605a783305554874",
+	"gologix":    "sha256:7910ef32a23b5260e1428b59fe40f5a8d60f940e12accc423a3911ffb97e8358",
+	"pylogix":    "sha256:0445f07117f6e0d4d624671c7890ba93c758e7e27a1b021a8d069986c42441d3",
+	"etherip":    "sha256:c7a1ea979f1ef0728c27fa33c6f83d316c5100a45153599da8e8d68b74548e18",
+	"eiprs":      "sha256:d4fae4a8bdb49204ffa3e748b550d5944886d00e25d0fd2c858cced3153b7554",
+	"nodeeip":    "sha256:eb8ec67e6f8ddd293b525f5c91a1698bdb57085442aa15d9c776d62b74e1c5bf",
+	"eeip":       "sha256:5b9612ca13fedb20ba9f8443c3a5ea33fcad014784cdfcab2a66ba7cc2a20501",
+	"lokieip":    "sha256:67dd3f81f02eba83ce073a9386bc6e8fd49312830ed422e6d5d2bc03c5292ef6",
+	"cbsigma":    "sha256:f2fca6cafab810f264eeaf5cc341c80081a1b8f1634b6d3d87d7a878a30280bd",
 }
 
 func image(name string) string {
