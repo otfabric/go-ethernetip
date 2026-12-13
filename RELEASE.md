@@ -2,7 +2,7 @@
 
 ## v0.20.3
 
-**Date:** unreleased
+**Date:** 2026-12-13
 **Previous release:** v0.20.2
 
 ## Summary
