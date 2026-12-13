@@ -40,6 +40,19 @@ other over loopback TCP and UDP; no mocks stand in for the network.
   at 97 %).
 - Capture tests read only committed files: no download, no network.
 
+## Interop pins
+
+`interop/harness_test.go` pins the reference images of one
+ethernetip-interop release by digest (`interopRelease`, `pinned`). Move the
+pins only when that release changes what the suite tests against: an
+adapter, an upstream pin, a case, a fixture or the contract. A harness
+release that changes none of these (for example one that only records a
+run of the `ethernetip-interop-otfabric` image) rebuilds the same images
+under new digests; re-pinning to it changes no result and needs a release
+of this library, which in turn leads to another own-image build and
+another harness release. Skip such releases; the first paragraph of the
+harness release notes says whether the reference images changed.
+
 ## Failures on main
 
 A test that fails on `main`, in a merge commit's run or in a scheduled
