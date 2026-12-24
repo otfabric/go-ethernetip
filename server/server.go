@@ -52,11 +52,17 @@ type Server struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	mu        sync.Mutex
-	objects   map[cip.Class]Object
-	symbols   SymbolHandler
-	sessions  map[uint32]*session
-	conns     map[*session]bool // every TCP connection, registered or not
+	mu       sync.Mutex
+	objects  map[cip.Class]Object
+	symbols  SymbolHandler
+	sessions map[uint32]*session
+	conns    map[*session]bool // every TCP connection, registered or not
+
+	// bySource counts the TCP connections and registered sessions of each
+	// source (sourceOf) that has any; shares are their shares.
+	bySource map[netip.Prefix]*sourceCount
+	shares   shares
+
 	tcp       net.Listener
 	tcpAddr   net.Addr // tcp's address, taken when it was given (serveOn)
 	udp       *net.UDPConn
@@ -84,12 +90,13 @@ type Server struct {
 	// pendingDiscovery counts the delayed UDP replies waiting in timers.
 	pendingDiscovery atomic.Int32
 	// limitRefused counts the TCP connections refused at
-	// LimitTCPConnections and not reported yet; limitReporting is held by
-	// the one goroutine reporting them (refuseOverLimit), and limitRemote
-	// is the address of the latest.
-	limitRefused   atomic.Uint64
+	// LimitTCPConnections and LimitTCPConnectionsPerSource (tcpLimitOf) and
+	// not reported yet; limitReporting is held by the one goroutine
+	// reporting them (refuseOverLimit), and limitRemote is the address of
+	// the latest of each.
+	limitRefused   [tcpLimits]atomic.Uint64
 	limitReporting atomic.Bool
-	limitRemote    atomic.Pointer[net.Addr]
+	limitRemote    [tcpLimits]atomic.Pointer[net.Addr]
 	// udpDecisions counts the Authorizer's decisions on UDP discovery
 	// requests in progress, each on a goroutine of its own in s.wg, at
 	// most maxUDPDecisions, and udpPlaces their senders' shares; udpEvents
@@ -119,6 +126,10 @@ func New(opts ...Option) (*Server, error) {
 			return nil, err
 		}
 	}
+	sessionShare, tcpShare, cipShare, err := o.shares()
+	if err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	var seed [8]byte
 	_, _ = rand.Read(seed[:])
@@ -129,6 +140,8 @@ func New(opts ...Option) (*Server, error) {
 		objects:    map[cip.Class]Object{},
 		sessions:   map[uint32]*session{},
 		conns:      map[*session]bool{},
+		bySource:   map[netip.Prefix]*sourceCount{},
+		shares:     shares{sessions: sessionShare, tcp: tcpShare, cip: cipShare},
 		ttl:        1,
 		inactivity: o.inactivity,
 		closeDone:  make(chan struct{}),
@@ -570,12 +583,15 @@ func (s *Server) DroppedLogEntries() uint64 { return s.logs.Dropped() }
 // registered sessions, as many connections again that have not registered
 // (ListIdentity over TCP, a session being refused or closing) and some
 // headroom for small limits.
-func (s *Server) maxTCPConns() int {
-	n := s.opts.maxSessions
-	if n > (math.MaxInt-16)/2 {
+func (s *Server) maxTCPConns() int { return maxTCPConns(s.opts.maxSessions) }
+
+// maxTCPConns returns the limit of open TCP connections for maxSessions
+// registered sessions (Server.maxTCPConns).
+func maxTCPConns(maxSessions int) int {
+	if maxSessions > (math.MaxInt-16)/2 {
 		return math.MaxInt
 	}
-	return 2*n + 16
+	return 2*maxSessions + 16
 }
 
 // Sessions returns the number of registered sessions.

@@ -144,6 +144,17 @@ therefore run at the same time, on two goroutines. `Shutdown` reports what
 each queue holds within its one bound and counts the rest in that queue's
 counter.
 
+The TCP connections closed at accept beyond the server's limit
+(`LimitTCPConnections`) or one source's share (`LimitTCPConnectionsPerSource`)
+are reported by one goroutine at a time: those closed while a report runs
+are counted, and the next report carries their number
+(`SecurityEvent.Count`) in one `EventLimit`, one `EventConnectionRefused`
+and one Warn entry for each limit ("too many TCP connections: connections
+closed", "too many TCP connections from one source: connections closed",
+with `count`, `limit` and the latest `remote`). A RegisterSession beyond
+`WithMaxSessions` or one source's share is reported as an `EventLimit` of
+`LimitSessions` or `LimitSessionsPerSource`.
+
 The UDP discovery requests the server does not answer because of a limit
 (`LimitDiscoveryDecisions`, `LimitDiscoveryDecisionsPerSender`,
 `LimitPendingDiscovery`) are also counted (`Server.DiscoveryRefusals`) and

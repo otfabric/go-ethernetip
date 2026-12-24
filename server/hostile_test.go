@@ -203,7 +203,7 @@ func TestHostileForeignSessionHandle(t *testing.T) {
 // and the slots come back when sessions end.
 func TestHostileRegisterFlood(t *testing.T) {
 	const limit = 3
-	s := startServer(t, WithMaxSessions(limit))
+	s := startServer(t, WithMaxSessions(limit), apart())
 	var owners []*peer
 	for range limit {
 		p := dialPeer(t, s)

@@ -1007,7 +1007,7 @@ func TestSecurityEvents(t *testing.T) {
 			t.Error("empty name")
 		}
 	}
-	for l := LimitTCPConnections; l <= LimitDiscoveryDecisionsPerSender+1; l++ {
+	for l := LimitTCPConnections; l <= LimitSessionsPerSource+1; l++ {
 		if l.String() == "" {
 			t.Error("empty name")
 		}

@@ -588,8 +588,8 @@ const (
 	// LimitConnections: WithMaxConnections; Forward_Open answers
 	// 0x01/0x0113.
 	LimitConnections
-	// LimitConnectionsPerOriginator: WithMaxConnectionsPerOriginator;
-	// Forward_Open answers 0x01/0x0113.
+	// LimitConnectionsPerOriginator: WithMaxConnectionsPerOriginator, the
+	// share of one source; Forward_Open answers 0x01/0x0113.
 	LimitConnectionsPerOriginator
 	// LimitPacketSize: WithMaxPacket; the packet is answered 0x0065 and
 	// the connection closed.
@@ -608,6 +608,15 @@ const (
 	// address or the /64 of its IPv6 address (4, an eighth of
 	// LimitDiscoveryDecisions); the request is not answered.
 	LimitDiscoveryDecisionsPerSender
+	// LimitTCPConnectionsPerSource: the TCP connections of one source, its
+	// IPv4 address or the /64 of its IPv6 address (see
+	// WithMaxSessionsPerSource); the new connection is closed before it is
+	// reported, and reported as LimitTCPConnections is, at most one report
+	// in flight (SecurityEvent.Count).
+	LimitTCPConnectionsPerSource
+	// LimitSessionsPerSource: WithMaxSessionsPerSource; RegisterSession
+	// answers 0x0002.
+	LimitSessionsPerSource
 )
 
 // String returns the limit's name, for example "sessions".
@@ -631,6 +640,10 @@ func (l Limit) String() string {
 		return "discovery-decisions"
 	case LimitDiscoveryDecisionsPerSender:
 		return "discovery-decisions-per-sender"
+	case LimitTCPConnectionsPerSource:
+		return "tcp-connections-per-source"
+	case LimitSessionsPerSource:
+		return "sessions-per-source"
 	default:
 		return fmt.Sprintf("Limit(%d)", uint8(l))
 	}

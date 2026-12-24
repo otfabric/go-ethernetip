@@ -23,9 +23,10 @@ type ioConn struct {
 	cm   *connectionManager
 	info ethernetip.ConnectionInfo
 	orig netip.Addr
-	peer Peer      // the peer whose Forward_Open opened it
-	out  *Assembly // the O->T point
-	in   *Assembly // the T->O point
+	src  netip.Prefix // orig's source (connectionManager.full)
+	peer Peer         // the peer whose Forward_Open opened it
+	out  *Assembly    // the O->T point
+	in   *Assembly    // the T->O point
 	// consumer consumes O->T; for point-to-point T->O it produces too.
 	consumer *implicit.Connection
 	prod     *production // multicast T->O, shared
@@ -50,6 +51,7 @@ type production struct {
 
 func (c *ioConn) connInfo() ethernetip.ConnectionInfo { return c.info }
 func (c *ioConn) originator() netip.Addr              { return c.orig }
+func (c *ioConn) source() netip.Prefix                { return c.src }
 func (c *ioConn) opener() Peer                        { return c.peer }
 
 func (c *ioConn) shutdown(error) {
@@ -199,7 +201,8 @@ func (cm *connectionManager) openIO(ctx context.Context, ex *exchange, r *Reques
 		cm.mu.Unlock()
 		return reply, nil, connFailure(cip.ConnStatusMiscellaneous)
 	}
-	if l := cm.full(orig); l != 0 {
+	src := cm.s.source(r.Remote)
+	if l := cm.full(src); l != 0 {
 		cm.mu.Unlock()
 		return reply, nil, limitFailure(l)
 	}
@@ -208,7 +211,7 @@ func (cm *connectionManager) openIO(ctx context.Context, ex *exchange, r *Reques
 		cm.mu.Unlock()
 		return reply, nil, connFailure(cip.ConnStatusNonListenOnlyNotOpened)
 	}
-	c := &ioConn{cm: cm, orig: orig, peer: r.Peer, out: out, in: in, listen: listenOnly}
+	c := &ioConn{cm: cm, orig: orig, src: src, peer: r.Peer, out: out, in: in, listen: listenOnly}
 	if out.kind == AssemblyOutput {
 		// The output is claimed in the same critical section as the check,
 		// so that concurrent Forward_Opens cannot both own it.

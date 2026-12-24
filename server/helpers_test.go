@@ -31,6 +31,22 @@ const (
 	cfgSize       = 4
 )
 
+// apart makes every TCP connection of a test on loopback a source of its
+// own (WithMaxSessionsPerSource): its port stands for an IPv4 address, so
+// that a test can take a whole pool from one host.
+func apart() Option {
+	return func(o *options) error {
+		o.sourceFn = func(a net.Addr) netip.Prefix {
+			ta, ok := a.(*net.TCPAddr)
+			if !ok {
+				return sourceOf(a)
+			}
+			return netip.PrefixFrom(netip.AddrFrom4([4]byte{10, 1, byte(ta.Port >> 8), byte(ta.Port)}), 32)
+		}
+		return nil
+	}
+}
+
 // startServer starts a server on loopback, with the I/O endpoint on a free
 // port, and closes it at the end of the test.
 func startServer(t testing.TB, opts ...Option) *Server {

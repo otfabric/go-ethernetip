@@ -61,6 +61,9 @@ type connectionManager struct {
 type conn interface {
 	connInfo() ethernetip.ConnectionInfo
 	originator() netip.Addr
+	// source is the originator's source, whose share it counts in
+	// (connectionManager.full).
+	source() netip.Prefix
 	// opener is the peer whose Forward_Open opened the connection.
 	opener() Peer
 	// shutdown stops the connection; the registry entry is removed by the
@@ -573,22 +576,20 @@ const (
 )
 
 // full returns the connection limit that leaves no room for another
-// connection from orig, 0 when there is room. cm.mu is held.
-func (cm *connectionManager) full(orig netip.Addr) Limit {
+// connection from the source src (sourceOf: an IPv4 address or the /64 of
+// an IPv6 address; the originators without an address share one), 0 when
+// there is room. cm.mu is held.
+func (cm *connectionManager) full(src netip.Prefix) Limit {
 	if len(cm.conns) >= cm.s.opts.maxConnections {
 		return LimitConnections
 	}
-	limit := cm.s.opts.maxPerOriginator
-	if limit == 0 {
-		return 0
-	}
 	n := 0
 	for _, c := range cm.conns {
-		if c.originator() == orig {
+		if c.source() == src {
 			n++
 		}
 	}
-	if n >= limit {
+	if n >= cm.s.shares.cip {
 		return LimitConnectionsPerOriginator
 	}
 	return 0
@@ -625,6 +626,7 @@ type explicitConn struct {
 	info    ethernetip.ConnectionInfo
 	sess    *session
 	orig    netip.Addr
+	src     netip.Prefix
 	peer    Peer
 	timeout time.Duration
 	toSize  int // the T->O connection size
@@ -675,6 +677,7 @@ func (cm *connectionManager) openExplicit(ctx context.Context, ex *exchange, r *
 		sess:    ex.sess,
 		peer:    r.Peer,
 		orig:    remoteIP(remote),
+		src:     cm.s.source(remote),
 		timeout: cip.ConnectionTimeout(time.Duration(fo.OTRPI)*time.Microsecond, fo.TimeoutMultiplier),
 		toSize:  int(fo.TOParams.Size),
 	}
@@ -696,7 +699,7 @@ func (cm *connectionManager) openExplicit(ctx context.Context, ex *exchange, r *
 		f.err = ethernetip.ErrConnectionLost
 		return cip.ForwardOpenReply{}, nil, f
 	}
-	if l := cm.full(ec.orig); l != 0 {
+	if l := cm.full(ec.src); l != 0 {
 		cm.mu.Unlock()
 		return cip.ForwardOpenReply{}, nil, limitFailure(l)
 	}
@@ -745,6 +748,7 @@ func (cm *connectionManager) opened(p Peer, info ethernetip.ConnectionInfo) {
 
 func (ec *explicitConn) connInfo() ethernetip.ConnectionInfo { return ec.info }
 func (ec *explicitConn) originator() netip.Addr              { return ec.orig }
+func (ec *explicitConn) source() netip.Prefix                { return ec.src }
 func (ec *explicitConn) opener() Peer                        { return ec.peer }
 
 func (ec *explicitConn) shutdown(error) {

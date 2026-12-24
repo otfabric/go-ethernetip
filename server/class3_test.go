@@ -124,16 +124,49 @@ func TestMaxConnectionsPerOriginator(t *testing.T) {
 	q.mustOpen(fwdOpen(3, cip.TriggerApplication, explicitPath))
 }
 
-// Without the option, one originator may use every connection.
+// outOfConnections fails t unless resp refuses a Forward_Open with
+// 0x01/0x0113.
+func outOfConnections(t *testing.T, resp cip.Response, what string) {
+	t.Helper()
+	if resp.Status != cip.StatusConnectionFailure || len(resp.Extended) == 0 || resp.Extended[0] != uint16(cip.ConnStatusOutOfConnections) {
+		t.Fatalf("%s: %s %x, want 0x01/0x0113", what, resp.Status, resp.Extended)
+	}
+}
+
+// Without the option (or with 0), one originator has an eighth of
+// WithMaxConnections, at least one: it cannot take every connection, and
+// another originator still opens its own; WithMaxConnections holds over
+// all of them.
 func TestMaxConnectionsPerOriginatorDefault(t *testing.T) {
-	s := startIOServer(t, WithMaxConnections(3))
-	p := dialPeer(t, s)
-	p.register()
+	for _, tc := range []struct {
+		opts  []Option
+		share int
+	}{
+		{[]Option{WithMaxConnections(16)}, 2},
+		{[]Option{WithMaxConnections(16), WithMaxConnectionsPerOriginator(0)}, 2},
+		{[]Option{WithMaxConnections(2)}, 1},
+	} {
+		s := startIOServer(t, append(tc.opts, apart())...)
+		p := dialPeer(t, s)
+		p.register()
+		for range tc.share {
+			p.mustOpen(fwdOpen(3, cip.TriggerApplication, explicitPath))
+		}
+		resp, _ := p.open(fwdOpen(3, cip.TriggerApplication, explicitPath))
+		outOfConnections(t, resp, "beyond one originator's share")
+		q := dialPeer(t, s)
+		q.register()
+		q.mustOpen(fwdOpen(3, cip.TriggerApplication, explicitPath))
+	}
+	// The server's limit, with every originator below its share.
+	s := startIOServer(t, WithMaxConnections(3), apart())
 	for range 3 {
+		p := dialPeer(t, s)
+		p.register()
 		p.mustOpen(fwdOpen(3, cip.TriggerApplication, explicitPath))
 	}
+	p := dialPeer(t, s)
+	p.register()
 	resp, _ := p.open(fwdOpen(3, cip.TriggerApplication, explicitPath))
-	if resp.Status != cip.StatusConnectionFailure || len(resp.Extended) == 0 || resp.Extended[0] != uint16(cip.ConnStatusOutOfConnections) {
-		t.Fatalf("beyond WithMaxConnections: %s %x", resp.Status, resp.Extended)
-	}
+	outOfConnections(t, resp, "beyond WithMaxConnections")
 }

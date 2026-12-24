@@ -142,7 +142,7 @@ func TestTimeoutReportsOverflow(t *testing.T) {
 // another hold one goroutine in a consumer that does not return.
 func TestOrphanReportsBounded(t *testing.T) {
 	k := &stalledClosed{release: make(chan struct{})}
-	s := startIOServer(t, WithMaxConnections(2), WithSecurityEvents(k.observe), WithCloseTimeout(50*time.Millisecond))
+	s := startIOServer(t, WithMaxConnections(3), WithMaxConnectionsPerOriginator(2), WithSecurityEvents(k.observe), WithCloseTimeout(50*time.Millisecond))
 	p := dialPeer(t, s)
 	p.register()
 	sock := newIOSocket(t)

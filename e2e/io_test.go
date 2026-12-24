@@ -74,7 +74,7 @@ func connStatus(err error) cip.ConnectionStatus {
 }
 
 func TestIORefusals(t *testing.T) {
-	a := startAdapter(t, server.WithMaxConnections(3))
+	a := startAdapter(t, server.WithMaxConnections(4), server.WithMaxConnectionsPerOriginator(3))
 	c := dial(t, a.addr)
 	s := newScanner(t, c)
 	ctx := ctxT(t)
@@ -110,7 +110,7 @@ func TestIORefusals(t *testing.T) {
 			}
 		})
 	}
-	// Two input-only connections fill the limit of three.
+	// Two input-only connections fill the originator's share of three.
 	for i := range 2 {
 		cfg := exclusiveOwner(10 * time.Millisecond)
 		cfg.OutputInstance, cfg.OutputSize = asmInputOnly, 0
