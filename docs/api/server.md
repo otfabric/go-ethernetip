@@ -311,8 +311,8 @@ const (
 	// LimitConnections: WithMaxConnections; Forward_Open answers
 	// 0x01/0x0113.
 	LimitConnections
-	// LimitConnectionsPerOriginator: WithMaxConnectionsPerOriginator;
-	// Forward_Open answers 0x01/0x0113.
+	// LimitConnectionsPerOriginator: WithMaxConnectionsPerOriginator, the
+	// share of one source; Forward_Open answers 0x01/0x0113.
 	LimitConnectionsPerOriginator
 	// LimitPacketSize: WithMaxPacket; the packet is answered 0x0065 and
 	// the connection closed.
@@ -331,6 +331,15 @@ const (
 	// address or the /64 of its IPv6 address (4, an eighth of
 	// LimitDiscoveryDecisions); the request is not answered.
 	LimitDiscoveryDecisionsPerSender
+	// LimitTCPConnectionsPerSource: the TCP connections of one source, its
+	// IPv4 address or the /64 of its IPv6 address (see
+	// WithMaxSessionsPerSource); the new connection is closed before it is
+	// reported, and reported as LimitTCPConnections is, at most one report
+	// in flight (SecurityEvent.Count).
+	LimitTCPConnectionsPerSource
+	// LimitSessionsPerSource: WithMaxSessionsPerSource; RegisterSession
+	// answers 0x0002.
+	LimitSessionsPerSource
 )
 ```
 
@@ -559,7 +568,7 @@ WithMaxConnections limits the open CIP connections (Class 0, 1 and 3); Forward\_
 func WithMaxConnectionsPerOriginator(n int) Option
 ```
 
-WithMaxConnectionsPerOriginator limits the open CIP connections (Class 0, 1 and 3) of one originator, by IP address, so that one originator cannot take every connection of WithMaxConnections; Forward\_Open beyond it is refused with 0x01/0x0113 (out of connections). Class 3 connections end with their session, I/O connections do not, so the originator, not the session, is what is counted. Default 0: no limit beyond WithMaxConnections (originators behind one NAT address share it).
+WithMaxConnectionsPerOriginator limits the open CIP connections (Class 0, 1 and 3) of one originator, so that one originator cannot take every connection of WithMaxConnections; Forward\_Open beyond it is refused with 0x01/0x0113 (out of connections). Class 3 connections end with their session, I/O connections do not, so the originator, not the session, is what is counted. An originator is a source as WithMaxSessionsPerSource defines it: an IPv4 address or the /64 of an IPv6 address. Default, and for 0: max(1, WithMaxConnections/8). n must be below WithMaxConnections (or 1 when WithMaxConnections is 1): New fails with ErrInvalidOption otherwise. Originators behind one NAT address share one share.
 
 #### func WithMaxPacket
 
@@ -575,7 +584,19 @@ WithMaxPacket sets the largest encapsulation data length accepted; a session tha
 func WithMaxSessions(n int) Option
 ```
 
-WithMaxSessions limits the registered sessions; RegisterSession beyond it is refused with insufficient memory. Default 64. It bounds the TCP connections too, registered or not: beyond 2\*n+16 a new connection is closed as soon as it is accepted.
+WithMaxSessions limits the registered sessions; RegisterSession beyond it is refused with insufficient memory. Default 64. It bounds the TCP connections too, registered or not: beyond 2\*n+16 a new connection is closed as soon as it is accepted. One source has a share of each (see WithMaxSessionsPerSource).
+
+#### func WithMaxSessionsPerSource
+
+```go
+func WithMaxSessionsPerSource(n int) Option
+```
+
+WithMaxSessionsPerSource sets the share of one source of the registered sessions (WithMaxSessions): RegisterSession beyond it is refused with insufficient memory (LimitSessionsPerSource). A source is an IPv4 address (an IPv4-mapped IPv6 address counts as the IPv4 address) or the /64 of an IPv6 address; the connections of an application's listener (UseListeners) whose remote address is not a TCP address with an IP address share one source. Default max(1, WithMaxSessions/8).
+
+One source also has a share of the TCP connections, registered or not (2\*WithMaxSessions+16): an eighth of them, at least one, and at least one more than its share of sessions; beyond it a new connection from that source is closed as soon as it is accepted, before the TLS handshake and the Authorizer (LimitTCPConnectionsPerSource).
+
+n must be at least 1 and below WithMaxSessions (or 1 when WithMaxSessions is 1): New fails with ErrInvalidOption otherwise. Sources behind one NAT address share one share: raise it for them.
 
 #### func WithMetrics
 
@@ -935,6 +956,9 @@ type Server struct {
 
 	// every TCP connection, registered or not
 
+	// bySource counts the TCP connections and registered sessions of each
+	// source (sourceOf) that has any; shares are their shares.
+
 	// tcp's address, taken when it was given (serveOn)
 
 	// closeDone is closed when the first Shutdown returns.
@@ -948,9 +972,10 @@ type Server struct {
 	// pendingDiscovery counts the delayed UDP replies waiting in timers.
 
 	// limitRefused counts the TCP connections refused at
-	// LimitTCPConnections and not reported yet; limitReporting is held by
-	// the one goroutine reporting them (refuseOverLimit), and limitRemote
-	// is the address of the latest.
+	// LimitTCPConnections and LimitTCPConnectionsPerSource (tcpLimitOf) and
+	// not reported yet; limitReporting is held by the one goroutine
+	// reporting them (refuseOverLimit), and limitRemote is the address of
+	// the latest of each.
 
 	// udpDecisions counts the Authorizer's decisions on UDP discovery
 	// requests in progress, each on a goroutine of its own in s.wg, at

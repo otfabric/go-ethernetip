@@ -294,7 +294,7 @@ func (s *Server) tcpConns() int {
 // connections, registered or not; one more is closed on accept, and a
 // closed one makes room again.
 func TestTCPConnectionLimit(t *testing.T) {
-	s := startServer(t, WithMaxSessions(1), WithInactivityTimeout(0))
+	s := startServer(t, WithMaxSessions(1), WithInactivityTimeout(0), apart())
 	limit := s.maxTCPConns()
 	if limit != 18 {
 		t.Fatalf("limit %d", limit)
@@ -359,7 +359,7 @@ func TestPartialHeaderTimeout(t *testing.T) {
 // never open more connections than the limit.
 func TestConcurrentForwardOpenLimit(t *testing.T) {
 	const limit, sessions = 2, 16
-	s := startIOServer(t, WithMaxConnections(limit))
+	s := startIOServer(t, WithMaxConnections(limit), apart())
 	peers := make([]*peer, sessions)
 	for i := range peers {
 		peers[i] = dialPeer(t, s)
@@ -388,6 +388,38 @@ func TestConcurrentForwardOpenLimit(t *testing.T) {
 	wg.Wait()
 	if opened != limit || refused != sessions-limit || len(s.Connections()) != limit {
 		t.Errorf("%d opened, %d refused, %d connections", opened, refused, len(s.Connections()))
+	}
+}
+
+// TestConcurrentRegisterLimit: RegisterSessions racing on many
+// connections, each a source of its own, never register more sessions
+// than the limit; the others are answered with insufficient memory.
+func TestConcurrentRegisterLimit(t *testing.T) {
+	const limit, conns = 10, 30
+	s := startServer(t, WithMaxSessions(limit), apart())
+	peers := make([]*peer, conns)
+	for i := range peers {
+		peers[i] = dialPeer(t, s)
+	}
+	status := make([]encap.Status, conns)
+	var wg sync.WaitGroup
+	for i, p := range peers {
+		wg.Go(func() { status[i] = registerStatus(p) })
+	}
+	wg.Wait()
+	ok, refused := 0, 0
+	for _, st := range status {
+		switch st {
+		case encap.StatusSuccess:
+			ok++
+		case encap.StatusInsufficientMemory:
+			refused++
+		default:
+			t.Errorf("RegisterSession status %s", st)
+		}
+	}
+	if ok != limit || refused != conns-limit || s.Sessions() != limit {
+		t.Errorf("%d registered, %d refused, %d sessions", ok, refused, s.Sessions())
 	}
 }
 

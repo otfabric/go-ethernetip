@@ -4,6 +4,38 @@ What to check in an application when it moves to a release with changes
 under "### Breaking" in RELEASE.md. Releases that are not listed need no
 change.
 
+## v0.21.0
+
+### One source has a share of the server's sessions and connections
+
+A source, an IPv4 address or an IPv6 /64, now holds at most a share of
+each pool of the server, below the pool's total:
+
+| Pool | Total | One source's share (default) | Beyond it |
+|---|---|---|---|
+| sessions | `WithMaxSessions` (64) | `WithMaxSessionsPerSource`, `max(1, total/8)` (8) | RegisterSession answers 0x0002, `LimitSessionsPerSource` |
+| TCP connections, registered or not | 2 × `WithMaxSessions` + 16 (144) | an eighth, and at least one more than its sessions (18) | closed at accept, `LimitTCPConnectionsPerSource` |
+| CIP connections | `WithMaxConnections` (128) | `WithMaxConnectionsPerOriginator`, `max(1, total/8)` (16) | Forward_Open answers 0x01/0x0113, `LimitConnectionsPerOriginator` |
+
+`WithMaxConnectionsPerOriginator(0)` means the default, no longer no
+limit. A share at or above its total (when the total is above 1) is
+refused by `New` with `ErrInvalidOption`.
+
+A deployment where many clients reach the server from one address (one
+host, a NAT gateway, or an IPv6 /64) raises the shares, below the totals:
+
+```go
+srv, err := server.New(
+	server.WithMaxSessions(64),
+	server.WithMaxSessionsPerSource(48), // TCP share: 49
+	server.WithMaxConnections(128),
+	server.WithMaxConnectionsPerOriginator(96),
+)
+```
+
+A test that opens more sessions or connections from loopback than a
+share allows sets the shares the same way.
+
 ## v0.18.0
 
 ### `implicit.NewEndpoint` takes an `implicit.Conn`

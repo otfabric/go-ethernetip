@@ -1,5 +1,78 @@
 # go-ethernetip Releases
 
+## v0.21.0
+
+**Date:** 2026-12-24
+**Previous release:** v0.20.4
+
+## Summary
+
+One source, an IPv4 address or an IPv6 /64, has a share of each pool of
+the server, below the pool's total: the registered sessions (`WithMaxSessionsPerSource`, new), the TCP
+connections, registered or not, counted from accept, and the CIP
+connections (`WithMaxConnectionsPerOriginator`, now on by default).
+
+Breaking in behaviour only (docs/upgrading.md has code).
+
+## Changes
+
+### Breaking
+
+- **server**: one source, an IPv4 address (an IPv4-mapped IPv6 address
+  counts as its IPv4 address) or an IPv6 /64, holds at most its share of
+  each pool, strictly below the pool's total when the total is above 1:
+  of the sessions `WithMaxSessionsPerSource` (default `max(1, n/8)` of
+  `WithMaxSessions`: 8 of 64), beyond which RegisterSession answers
+  0x0002 (`LimitSessionsPerSource`); of the TCP connections, registered
+  or not, an eighth of them and at least one more than its sessions (18
+  of 144 by default, 2 of 18 with `WithMaxSessions(1)`, at most the
+  total minus one with `WithMaxSessionsPerSource` raised), beyond which a
+  new connection is closed at accept, before the TLS handshake, the
+  Authorizer and RegisterSession (`LimitTCPConnectionsPerSource`); of the
+  CIP connections `WithMaxConnectionsPerOriginator` (default
+  `max(1, n/8)` of `WithMaxConnections`: 16 of 128). The connections
+  whose remote address has no IP address (an application's listener,
+  `UseListeners`) share one share. Before, only the pools' totals applied, and
+  `WithMaxConnectionsPerOriginator` when it was set, by exact address. Who
+  notices: a deployment or a test where more clients than a share reach the server from one address (one host, or a NAT gateway)
+  or from one IPv6 /64.
+- **server**: `WithMaxConnectionsPerOriginator(0)` means the default
+  share, no longer no limit; `New` refuses a share at or above its pool's
+  total (`WithMaxSessionsPerSource`, `WithMaxConnectionsPerOriginator`)
+  with `ErrInvalidOption`, unless the total is 1. Who notices: an
+  application that sets `WithMaxConnectionsPerOriginator` to 0 or to
+  `WithMaxConnections` or more.
+
+### Additions
+
+- **server**: `WithMaxSessionsPerSource`; the limits
+  `LimitTCPConnectionsPerSource` and `LimitSessionsPerSource`, reported
+  as `LimitTCPConnections` and `LimitSessions` are (`EventLimit`,
+  `EventConnectionRefused`, `SecurityEvent.Count`).
+
+### Fixes
+
+- **server**: a connection that ends while its RegisterSession is being
+  decided (`Server.Disconnect`, also from the Authorizer or the security
+  events) registers no session. Before, the session it registered after
+  its end stayed in the session table, holding one place of
+  `WithMaxSessions` until the server closed.
+
+### Tests
+
+- **server**: the shares from IPv4 and IPv6 sources, an IPv6 /64 as one
+  source, connections without an IP address, a decision of the
+  Authorizer pending, a connection that sent nothing and a registered
+  session holding their place, small totals, the defaults and the
+  options' validation; the reports of `LimitTCPConnectionsPerSource`
+  bounded as those of `LimitTCPConnections` are; the tests that fill a
+  pool give each connection a source of its own;
+  `TestRegisterSessionAfterDisconnect` (the session of a connection
+  ended while its RegisterSession is decided, and its places given back
+  once).
+
+---
+
 ## v0.20.4
 
 **Date:** 2026-12-13

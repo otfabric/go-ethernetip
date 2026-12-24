@@ -33,13 +33,16 @@ type Interface struct {
 }
 
 type options struct {
-	identity          cip.Identity
-	logger            ethernetip.Logger
-	metrics           ethernetip.Metrics
-	tls               *tls.Config
-	maxSessions       int
+	identity     cip.Identity
+	logger       ethernetip.Logger
+	metrics      ethernetip.Metrics
+	tls          *tls.Config
+	maxSessions  int
+	maxPerSource int // WithMaxSessionsPerSource; 0: the default
+	// sourceFn replaces sourceOf; only tests set it.
+	sourceFn          func(net.Addr) netip.Prefix
 	maxConnections    int
-	maxPerOriginator  int
+	maxPerOriginator  int // 0: the default
 	maxPacket         int
 	inactivity        time.Duration
 	ioAddr            string
@@ -214,13 +217,41 @@ var errTLSRand = errors.New("server: the TLS configuration of GetConfigForClient
 // WithMaxSessions limits the registered sessions; RegisterSession beyond
 // it is refused with insufficient memory. Default 64. It bounds the TCP
 // connections too, registered or not: beyond 2*n+16 a new connection is
-// closed as soon as it is accepted.
+// closed as soon as it is accepted. One source has a share of each (see
+// WithMaxSessionsPerSource).
 func WithMaxSessions(n int) Option {
 	return func(o *options) error {
 		if n < 1 {
 			return invalidOption("max sessions %d", n)
 		}
 		o.maxSessions = n
+		return nil
+	}
+}
+
+// WithMaxSessionsPerSource sets the share of one source of the registered
+// sessions (WithMaxSessions): RegisterSession beyond it is refused with
+// insufficient memory (LimitSessionsPerSource). A source is an IPv4
+// address (an IPv4-mapped IPv6 address counts as the IPv4 address) or the
+// /64 of an IPv6 address; the connections of an application's listener
+// (UseListeners) whose remote address is not a TCP address with an IP
+// address share one source. Default max(1, WithMaxSessions/8).
+//
+// One source also has a share of the TCP connections, registered or not
+// (2*WithMaxSessions+16): an eighth of them, at least one, and at least
+// one more than its share of sessions; beyond it a new connection from
+// that source is closed as soon as it is accepted, before the TLS
+// handshake and the Authorizer (LimitTCPConnectionsPerSource).
+//
+// n must be at least 1 and below WithMaxSessions (or 1 when
+// WithMaxSessions is 1): New fails with ErrInvalidOption otherwise.
+// Sources behind one NAT address share one share: raise it for them.
+func WithMaxSessionsPerSource(n int) Option {
+	return func(o *options) error {
+		if n < 1 {
+			return invalidOption("max sessions per source %d", n)
+		}
+		o.maxPerSource = n
 		return nil
 	}
 }
@@ -239,12 +270,15 @@ func WithMaxConnections(n int) Option {
 }
 
 // WithMaxConnectionsPerOriginator limits the open CIP connections (Class
-// 0, 1 and 3) of one originator, by IP address, so that one originator
-// cannot take every connection of WithMaxConnections; Forward_Open beyond
-// it is refused with 0x01/0x0113 (out of connections). Class 3 connections
-// end with their session, I/O connections do not, so the originator, not
-// the session, is what is counted. Default 0: no limit beyond
-// WithMaxConnections (originators behind one NAT address share it).
+// 0, 1 and 3) of one originator, so that one originator cannot take every
+// connection of WithMaxConnections; Forward_Open beyond it is refused with
+// 0x01/0x0113 (out of connections). Class 3 connections end with their
+// session, I/O connections do not, so the originator, not the session, is
+// what is counted. An originator is a source as WithMaxSessionsPerSource
+// defines it: an IPv4 address or the /64 of an IPv6 address. Default, and
+// for 0: max(1, WithMaxConnections/8). n must be below WithMaxConnections
+// (or 1 when WithMaxConnections is 1): New fails with ErrInvalidOption
+// otherwise. Originators behind one NAT address share one share.
 func WithMaxConnectionsPerOriginator(n int) Option {
 	return func(o *options) error {
 		if n < 0 || n > math.MaxUint16 {
@@ -253,6 +287,41 @@ func WithMaxConnectionsPerOriginator(n int) Option {
 		o.maxPerOriginator = n
 		return nil
 	}
+}
+
+// shareOf returns the default share of one source of a pool of total
+// places: an eighth, at least one; below total whenever total is above 1.
+func shareOf(total int) int { return max(1, total/8) }
+
+// checkShare checks n, a share of one source of a pool of total places
+// set by the option named name: at most total-1, or 1 for a total of 1.
+func checkShare(name string, n, total int) error {
+	if n > max(1, total-1) {
+		return invalidOption("%s %d: not below the total %d", name, n, total)
+	}
+	return nil
+}
+
+// shares resolves the shares of one source (sessions, TCP connections,
+// CIP connections) from the options, and checks those set.
+func (o *options) shares() (sessions, tcp, cip int, err error) {
+	sessions = shareOf(o.maxSessions)
+	if o.maxPerSource != 0 {
+		if err = checkShare("max sessions per source", o.maxPerSource, o.maxSessions); err != nil {
+			return 0, 0, 0, err
+		}
+		sessions = o.maxPerSource
+	}
+	tcpTotal := maxTCPConns(o.maxSessions)
+	tcp = max(shareOf(tcpTotal), min(sessions+1, max(1, tcpTotal-1)))
+	cip = shareOf(o.maxConnections)
+	if o.maxPerOriginator != 0 {
+		if err = checkShare("max connections per originator", o.maxPerOriginator, o.maxConnections); err != nil {
+			return 0, 0, 0, err
+		}
+		cip = o.maxPerOriginator
+	}
+	return sessions, tcp, cip, nil
 }
 
 // WithMaxPacket sets the largest encapsulation data length accepted; a

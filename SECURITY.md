@@ -293,8 +293,16 @@ The server bounds what a peer can make it hold:
 
 - packets above `WithMaxPacket` (4096 octets by default) close the
   session; sessions are limited by `WithMaxSessions` (64), connections by
-  `WithMaxConnections` (128), and per originator address by
-  `WithMaxConnectionsPerOriginator` (off by default); a connection whose
+  `WithMaxConnections` (128); one source (an IPv4 address or an IPv6 /64)
+  has a share of each pool, strictly below its total: of the sessions
+  `WithMaxSessionsPerSource` (an eighth, 8), of the TCP connections,
+  registered or not, an eighth of them and at least one more than its
+  sessions (18), counted from accept, before the TLS handshake, the
+  Authorizer and RegisterSession, of the CIP connections
+  `WithMaxConnectionsPerOriginator` (an eighth, 16); the connections whose
+  remote address has no IP address (an application's listener) share one
+  share; peers behind one NAT address, and hosts of one IPv6 /64
+  (all link-local ones among them), share theirs; a connection whose
   TLS handshake fails frees its place at once; Class 3 replies are bounded
   by the connection's T->O size and unconnected replies by the
   encapsulation packet, and Multiple Service Packet, Get_Attribute_List and
@@ -336,9 +344,11 @@ fixed bound is a constant of the library.
 | EPATH segments of one path | 256 | fixed (cip) |
 | Attributes of one Get_Attribute_List | 256 | fixed (server) |
 | Sessions | 64 | `server.WithMaxSessions` |
+| Sessions per source | an eighth of the sessions (8) | `server.WithMaxSessionsPerSource` |
 | CIP connections | 128 (at most 65535) | `server.WithMaxConnections` |
-| CIP connections per originator address | off | `server.WithMaxConnectionsPerOriginator` |
+| CIP connections per source | an eighth of the CIP connections (16) | `server.WithMaxConnectionsPerOriginator` |
 | TCP connections, before a session | 2 × sessions + 16 | follows `WithMaxSessions` |
+| TCP connections per source, before a session | an eighth of the TCP connections, at least the sessions per source + 1 (18) | follows `WithMaxSessions` and `WithMaxSessionsPerSource` |
 | Idle TCP connection | 120 s | `server.WithInactivityTimeout` |
 | UDP discovery decisions in progress | 32, of which 4 per sender | fixed (server) |
 | Delayed UDP ListIdentity replies | 256 | fixed (server) |

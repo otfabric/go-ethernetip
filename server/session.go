@@ -31,6 +31,10 @@ type session struct {
 	conn   net.Conn
 	remote net.Addr
 	local  net.Addr
+
+	// src is the source of remote (sourceOf), whose shares it counts in.
+	src netip.Prefix
+
 	// id numbers the connection (Peer.Conn); tls is its TLS state, nil
 	// without TLS, set before it is served.
 	id  uint64
@@ -110,13 +114,17 @@ func (s *Server) serveConn(c net.Conn, w *workers.Worker, ext bool) {
 	if !ss.connCall("RemoteAddr", addrs) {
 		return
 	}
+	// The connection takes a place, of the server's and of its source's,
+	// before the TLS handshake, the Authorizer and RegisterSession.
+	ss.src = s.source(ss.remote)
 	s.mu.Lock()
-	if s.closed || len(s.conns) >= s.maxTCPConns() {
-		closed := s.closed
+	if s.closed {
 		s.mu.Unlock()
-		if !closed {
-			s.refuseOverLimit(ss)
-		}
+		return
+	}
+	if l := s.takeTCPLocked(ss.src); l != 0 {
+		s.mu.Unlock()
+		s.refuseOverLimit(ss, l)
 		return
 	}
 	s.conns[ss] = true
@@ -148,45 +156,71 @@ func (s *Server) serveConn(c net.Conn, w *workers.Worker, ext bool) {
 	ss.run()
 }
 
-// refuseOverLimit refuses ss, a TCP connection over LimitTCPConnections,
-// and reports the connections refused so far (s.limitRefused) on its
-// goroutine, a worker of s.wg: Close waits for a report in progress within
-// its bound and counts it as abandoned past it. At most one goroutine
-// reports at a time, holding s.limitReporting until it returns; those
-// refused meanwhile only raise the count, which its next report carries,
-// and end at once. Nothing is reported once the server is closing.
-func (s *Server) refuseOverLimit(ss *session) {
+// TCP limits whose refusals are counted and reported together
+// (refuseOverLimit), as indexes of s.limitRefused and s.limitRemote.
+const (
+	tcpLimitTotal  = iota // LimitTCPConnections
+	tcpLimitSource        // LimitTCPConnectionsPerSource
+	tcpLimits
+)
+
+// tcpLimitOf returns the index of l, LimitTCPConnections or
+// LimitTCPConnectionsPerSource.
+func tcpLimitOf(l Limit) int {
+	if l == LimitTCPConnectionsPerSource {
+		return tcpLimitSource
+	}
+	return tcpLimitTotal
+}
+
+// refuseOverLimit refuses ss, a TCP connection over l
+// (LimitTCPConnections or LimitTCPConnectionsPerSource), and reports the
+// connections refused so far (s.limitRefused) on its goroutine, a worker of
+// s.wg: Close waits for a report in progress within its bound and counts it
+// as abandoned past it. At most one goroutine reports at a time, for both
+// limits, holding s.limitReporting until it returns; those refused
+// meanwhile only raise the count of their limit, which its next report
+// carries, and end at once. Nothing is reported once the server is
+// closing.
+func (s *Server) refuseOverLimit(ss *session, l Limit) {
 	// Counted and closed before it is reported.
-	s.limitRemote.Store(&ss.remote)
-	s.limitRefused.Add(1)
+	i := tcpLimitOf(l)
+	s.limitRemote[i].Store(&ss.remote)
+	s.limitRefused[i].Add(1)
 	ss.close()
 	for s.limitReporting.CompareAndSwap(false, true) {
 		s.reportLimit(ss.w)
-		if s.limitRefused.Load() == 0 || s.ctx.Err() != nil {
+		if s.limitRefused[tcpLimitTotal].Load()+s.limitRefused[tcpLimitSource].Load() == 0 || s.ctx.Err() != nil {
 			return
 		}
 	}
 }
 
-// reportLimit reports the refusals counted so far, as one log line and one
-// EventLimit and EventConnectionRefused carrying their number, on the
-// goroutine of the worker w, and releases s.limitReporting, also when
-// application code ends the goroutine (runtime.Goexit).
+// reportLimit reports the refusals counted so far, for each limit as one
+// log line and one EventLimit and EventConnectionRefused carrying their
+// number, on the goroutine of the worker w, and releases s.limitReporting,
+// also when application code ends the goroutine (runtime.Goexit).
 func (s *Server) reportLimit(w *workers.Worker) {
 	defer s.limitReporting.Store(false)
-	if n := s.limitRefused.Swap(0); n > 0 && s.ctx.Err() == nil {
-		s.observeLimit(w, n)
+	for i := range tcpLimits {
+		if n := s.limitRefused[i].Swap(0); n > 0 && s.ctx.Err() == nil {
+			s.observeLimit(w, i, n)
+		}
 	}
 }
 
-// observeLimit reports n refusals at LimitTCPConnections on the goroutine
-// of the worker w.
-func (s *Server) observeLimit(w *workers.Worker, n uint64) {
-	p := Peer{Remote: *s.limitRemote.Load()}
-	s.log.Warn("too many TCP connections: connections closed", "remote", p.Remote.String(), "count", n, "limit", s.maxTCPConns())
+// observeLimit reports n refusals at the TCP limit i on the goroutine of
+// the worker w.
+func (s *Server) observeLimit(w *workers.Worker, i int, n uint64) {
+	p := Peer{Remote: *s.limitRemote[i].Load()}
+	l, msg, limit := LimitTCPConnections, "too many TCP connections: connections closed", s.maxTCPConns()
+	if i == tcpLimitSource {
+		l, msg, limit = LimitTCPConnectionsPerSource, "too many TCP connections from one source: connections closed", s.shares.tcp
+	}
+	s.log.Warn(msg, "remote", p.Remote.String(), "count", n, "limit", limit)
 	for _, kind := range []SecurityEventKind{EventLimit, EventConnectionRefused} {
 		if s.ctx.Err() == nil {
-			s.observeIn(w, SecurityEvent{Kind: kind, Peer: p, Limit: LimitTCPConnections, Count: n, Err: ethernetip.ErrBusy})
+			s.observeIn(w, SecurityEvent{Kind: kind, Peer: p, Limit: l, Count: n, Err: ethernetip.ErrBusy})
 		}
 	}
 }
@@ -293,12 +327,18 @@ func (ss *session) close() {
 		ss.cancel()
 		ss.closeConn()
 		ss.s.mu.Lock()
-		delete(ss.s.conns, ss)
+		tcp, sessions := 0, 0
+		if ss.s.conns[ss] {
+			delete(ss.s.conns, ss)
+			tcp = 1
+		}
 		for h, x := range ss.s.sessions {
 			if x == ss {
 				delete(ss.s.sessions, h)
+				sessions++
 			}
 		}
+		ss.s.releaseLocked(ss.src, tcp, sessions)
 		ss.s.mu.Unlock()
 		ss.s.cm.sessionClosed(ss)
 	})
@@ -455,9 +495,18 @@ func (ss *session) register(pkt encap.Packet) {
 		return
 	}
 	s.mu.Lock()
-	if s.closed || len(s.sessions) >= s.opts.maxSessions {
+	// A connection ended meanwhile (Disconnect, also from the Authorizer
+	// or the security events) has released its places: it registers none.
+	if !s.conns[ss] {
 		s.mu.Unlock()
-		s.refuseFull(ss, pkt)
+		if s.ctx.Err() == nil {
+			ss.sessionRefused(encap.StatusInsufficientMemory, ErrDecisionEnded)
+		}
+		return
+	}
+	if l := s.sessionLimitLocked(ss.src); s.closed || l != 0 {
+		s.mu.Unlock()
+		s.refuseFull(ss, pkt, l)
 		return
 	}
 	var h uint32
@@ -467,6 +516,7 @@ func (ss *session) register(pkt encap.Packet) {
 		h = binary.LittleEndian.Uint32(b[:])
 	}
 	s.sessions[h] = ss
+	s.countSessionLocked(ss.src)
 	s.mu.Unlock()
 	ss.handle = h
 	ss.observe(SecurityEvent{Kind: EventSessionRegistered, Peer: ss.peer(), Command: pkt.Command, Packet: ss.packets})
@@ -476,22 +526,25 @@ func (ss *session) register(pkt encap.Packet) {
 	s.log.Debug("session registered", "remote", ss.remote.String(), "session", h)
 }
 
-// sessionsFull refuses a RegisterSession when the session table is full or
-// the server closing, and reports whether it did.
+// sessionsFull refuses a RegisterSession when the session table, or the
+// share of the session's source of it, is full or the server closing, and
+// reports whether it did.
 func (s *Server) sessionsFull(ss *session, pkt encap.Packet) bool {
 	s.mu.Lock()
-	full := s.closed || len(s.sessions) >= s.opts.maxSessions
+	l := s.sessionLimitLocked(ss.src)
+	full := s.closed || l != 0
 	s.mu.Unlock()
 	if full {
-		s.refuseFull(ss, pkt)
+		s.refuseFull(ss, pkt, l)
 	}
 	return full
 }
 
-// refuseFull answers a RegisterSession the session table has no room for.
-func (s *Server) refuseFull(ss *session, pkt encap.Packet) {
+// refuseFull answers a RegisterSession the session table, or the share of
+// the session's source, has no room for (l; 0 when the server closes).
+func (s *Server) refuseFull(ss *session, pkt encap.Packet, l Limit) {
 	if s.ctx.Err() == nil {
-		ss.observe(SecurityEvent{Kind: EventLimit, Peer: ss.peer(), Command: pkt.Command, Packet: ss.packets, Limit: LimitSessions,
+		ss.observe(SecurityEvent{Kind: EventLimit, Peer: ss.peer(), Command: pkt.Command, Packet: ss.packets, Limit: l,
 			EncapStatus: encap.StatusInsufficientMemory, Err: ethernetip.ErrBusy})
 		ss.sessionRefused(encap.StatusInsufficientMemory, ethernetip.ErrBusy)
 	}

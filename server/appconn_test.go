@@ -287,6 +287,45 @@ func TestApplicationConnectionServed(t *testing.T) {
 	}
 }
 
+// TestAcceptedWhileClosing: a connection of an application's listener
+// whose RemoteAddr returns after Close began, within Close's bound, takes
+// no place, is not served and is closed; nothing is abandoned.
+func TestAcceptedWhileClosing(t *testing.T) {
+	g := newGate("RemoteAddr")
+	s := appListenerServer(t, appListener(t, g), WithCloseTimeout(time.Minute))
+	c := dialRaw(t, s)
+	g.await(t, "RemoteAddr")
+	closed := make(chan error, 1)
+	go func() { closed <- s.Close() }()
+	waitFor(t, "Close to begin", func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.closed
+	})
+	g.open()
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(boundWait):
+		t.Fatal("Close has not returned")
+	}
+	if n, conns, sources := s.Abandoned(), s.tcpConns(), len(s.bySource); n != 0 || conns != 0 || sources != 0 {
+		t.Fatalf("Abandoned %d, %d connections, %d sources held", n, conns, sources)
+	}
+	_ = c.SetReadDeadline(time.Now().Add(boundWait))
+	if _, err := c.Read(make([]byte, 1)); err == nil || errors.Is(err, context.DeadlineExceeded) || isTimeout(err) {
+		t.Fatalf("the connection was not closed: %v", err)
+	}
+}
+
+// isTimeout reports whether err is a timeout.
+func isTimeout(err error) bool {
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
+}
+
 // panicConn is a connection whose Read or Write panics.
 type panicConn struct {
 	net.Conn

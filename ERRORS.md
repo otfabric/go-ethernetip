@@ -128,5 +128,6 @@ last refusal. An
 | encapsulation: packet above `WithMaxPacket` | status 0x65, then the connection is closed |
 | encapsulation: options not zero | discarded without answer |
 | a reply larger than an encapsulation packet (SendRRData), a SendUnitData, or the T->O size of its Class 3 connection (sequence count included) can carry | 0x11 reply data too large |
-| TCP connections beyond 2 × `WithMaxSessions` + 16, registered or not | closed on accept, without answer |
+| TCP connections beyond 2 × `WithMaxSessions` + 16, registered or not, or beyond one source's share of them (an eighth, and at least one more than its share of sessions, `WithMaxSessionsPerSource`) | closed on accept, without answer |
+| RegisterSession beyond `WithMaxSessions` or one source's share (`WithMaxSessionsPerSource`, an eighth by default) | status 0x02 |
 | delayed UDP ListIdentity replies beyond 256 waiting | not answered |

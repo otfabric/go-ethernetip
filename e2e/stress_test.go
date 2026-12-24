@@ -21,10 +21,11 @@ import (
 )
 
 // TestStressManyClients runs many clients at once, each with its own
-// session, doing single and multiple service requests.
+// session, doing single and multiple service requests. They all connect
+// from loopback, one source: its share of the sessions holds them.
 func TestStressManyClients(t *testing.T) {
-	a := startAdapter(t, server.WithMaxSessions(100))
 	const clients, requests = 40, 40
+	a := startAdapter(t, server.WithMaxSessions(100), server.WithMaxSessionsPerSource(clients))
 	var wg sync.WaitGroup
 	errs := make(chan error, clients)
 	for i := range clients {
@@ -96,12 +97,14 @@ func TestStressSharedSession(t *testing.T) {
 	}
 }
 
-// TestStressSessionLimit registers more sessions than the server allows,
-// concurrently: exactly the limit succeeds, the others are refused with
-// insufficient memory, and after closing all of them there is room again.
+// TestStressSessionLimit registers more sessions than one source may,
+// concurrently, from loopback: exactly its share succeeds; the others are
+// refused, with insufficient memory or, beyond the source's share of the
+// TCP connections, closed at accept; after closing all of them there is
+// room again.
 func TestStressSessionLimit(t *testing.T) {
 	const limit = 10
-	a := startAdapter(t, server.WithMaxSessions(limit))
+	a := startAdapter(t, server.WithMaxSessions(limit+1), server.WithMaxSessionsPerSource(limit))
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var ok []*client.Client
@@ -116,7 +119,7 @@ func TestStressSessionLimit(t *testing.T) {
 				return
 			}
 			var ee *ethernetip.EncapError
-			if errors.As(err, &ee) && ee.Status == encap.StatusInsufficientMemory && errors.Is(err, ethernetip.ErrConnectFailed) {
+			if errors.Is(err, ethernetip.ErrConnectFailed) && (!errors.As(err, &ee) || ee.Status == encap.StatusInsufficientMemory) {
 				refused++
 				return
 			}
@@ -141,7 +144,7 @@ func TestStressSessionLimit(t *testing.T) {
 // TestStressConnections opens many I/O and Class 3 connections at once:
 // input-only connections share the input assembly; each exchanges data.
 func TestStressConnections(t *testing.T) {
-	a := startAdapter(t, server.WithMaxConnections(64))
+	a := startAdapter(t, server.WithMaxConnections(64), server.WithMaxConnectionsPerOriginator(32))
 	c := dial(t, a.addr, client.WithMaxPending(4))
 	s := newScanner(t, c)
 	ctx := ctxT(t)
@@ -218,9 +221,10 @@ func TestStressConnections(t *testing.T) {
 // auto-reconnect keep sending: requests fail only with connection errors
 // and all clients work again after the last restart.
 func TestStressReconnectStorm(t *testing.T) {
-	a := startAdapter(t)
-	addr := a.addr
 	const clients = 10
+	share := server.WithMaxSessionsPerSource(clients) // all from loopback
+	a := startAdapter(t, share)
+	addr := a.addr
 	cs := make([]*client.Client, clients)
 	for i := range cs {
 		cs[i] = dial(t, addr, client.WithAutoReconnect(), client.WithTimeout(500*time.Millisecond))
@@ -251,7 +255,7 @@ func TestStressReconnectStorm(t *testing.T) {
 	for range 5 {
 		time.Sleep(50 * time.Millisecond)
 		_ = srv.Close()
-		srv = startAdapterAt(t, addr).srv
+		srv = startAdapterAt(t, addr, share).srv
 	}
 	close(stop)
 	wg.Wait()
