@@ -13,6 +13,8 @@ A pure Go implementation of EtherNet/IP and the Common Industrial Protocol
 adapters, drives and sensors. No cgo, no dependencies outside the standard
 library.
 
+New to EtherNet/IP? Start with [PROTOCOL.md](PROTOCOL.md).
+
 The library provides:
 
 - A **client** (originator of explicit messages): sessions, unconnected
