@@ -128,8 +128,8 @@ Deferred out of M1, open and not covered by any figure:
    Done with its pull request; [L5X.md](L5X.md).
 8. Comparison of two projects and of a project with a controller, with the
    outcomes compatible, incompatible, indeterminate and excluded; schema
-   fingerprint (L9). It decides the name of the package above `l5x` and
-   `logix`.
+   fingerprint (L9). Done with its pull request: package `logixproject`,
+   above `l5x` and `logix`; [L5X.md](L5X.md#comparison).
 9. Go code from a project (L10). It binds with the defaults of `Bind`: the
    checks of the type, of changes and of the external access. Doing without
    one of them is a choice of the caller, visible in the caller's code, and

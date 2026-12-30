@@ -96,6 +96,101 @@ r.Writable() // Read/Write as a whole, and known not to be a constant
 - That two names lead to the same storage is what the file says. A controller
   does not tell it.
 
+## Comparison
+
+Package
+[`logixproject`](https://pkg.go.dev/github.com/otfabric/go-ethernetip/logixproject)
+compares a project that is **required** with another one, or with what a
+controller tells. It only reads.
+
+```go
+r := logixproject.Compare(required, actual)
+
+lc := logix.NewClient(c, logix.WithExternalAccess())
+r, err := logixproject.CompareController(ctx, lc, required)
+for _, d := range r.Declarations {
+	for _, x := range d.Reasons {
+		fmt.Println(d.Kind, d.Name, x.Outcome, x.Code, x.Msg)
+	}
+}
+```
+
+| Outcome | Meaning |
+|---|---|
+| `Compatible` | what is required is there and agrees |
+| `Incompatible` | a difference is certain |
+| `Indeterminate` | something that counts cannot be verified. It is not a kind of compatible |
+| `Excluded` | outside what is compared: a safety part |
+
+The report has an outcome for each data type, program and tag, and one for
+the whole: one `Incompatible` makes it that, else one `Indeterminate` does. A
+tag also has the outcome of the types it is made of (`Needs`). What only the
+other side has is in `Additional` and changes nothing.
+
+Between two projects, a declaration that a **whole** project does not have is
+missing for certain. One that a part does not have is `Indeterminate`, and so
+is everything in a program that the other project excludes. The
+access as declared (`access`) and what is left of it through aliases and
+members (`effective-access`) are two reasons.
+
+A controller does not tell everything a project declares. Always
+`Indeterminate` are therefore:
+
+| Code | What a controller does not tell |
+|---|---|
+| `constant` | whether a tag is a constant |
+| `member-access` | the external access of a member |
+| `alias-target` | that a tag is an alias, and of what. How it lists an alias is not documented, so whatever it lists, or not, is no certain difference |
+| `usage`, `kind` | that a program tag is a parameter, for which the same holds; that a tag is produced or consumed |
+| `family` | that a type is a string type |
+| `missing` | whether a tag that has no external access in the project exists: it is not in the list |
+| `type-not-described` | the project names a type and does not describe it |
+| `type-not-seen` | a type that no tag shows |
+| `change-mark` | whether the tags changed meanwhile, for a controller without class 0xAC |
+
+So a comparison with a controller is hardly ever `Compatible`. A caller who
+answers for some of these says so, by code:
+
+```go
+o := r.OutcomeAccepting(logixproject.CodeConstant, logixproject.CodeMemberAccess)
+```
+
+A certain difference cannot be accepted, and the report keeps every reason.
+**What is accepted is an assumption, not a verified fact.** It permits no
+write and replaces neither the access in the project nor the checks of
+`logix.Bind`.
+
+A report in which nothing was compared, of an empty project for example, is
+`Indeterminate`, and one of excluded declarations alone `Excluded`.
+A compatible project is not the project that runs in the controller; no
+source describes how a controller would tell that. A comparison does not
+replace the checks of `logix.Bind` before a value is used.
+
+## Fingerprint
+
+`Fingerprint` is SHA-256 over a canonical text of the declarations, written
+`l5x1:` and 64 hexadecimal digits. `FingerprintSelection` covers the tags that
+a program uses, with the targets of aliases, the excluded ones too, and the
+types they need.
+`WriteSchema` and `WriteSelection` write the text itself, for a diff. It
+starts with `otfabric-l5x-schema`, the version, `complete` or `part`, and
+`all` or `selection`, so that neither a part nor a selection has the
+fingerprint of a whole project. [ADR 0002](adr/0002-l5x-project-model.md),
+point 13, has the format; [an example](../logixproject/testdata/demo.schema)
+is a fixture of the tests.
+
+| Changes it | Does not change it |
+|---|---|
+| names, types, family and class, dimensions, order of members, bits and hosts, hidden | values, descriptions, radix |
+| usage, access, constant, kind and target of an alias | upper and lower case |
+| programs, excluded tags and programs, something no longer or newly unknown | the order of types, programs and tags |
+| whole project or part | the controller's name, type and revision, dates |
+
+Two equal fingerprints say that two files **declare** the same. What is
+unknown, not described or excluded in both is **not shown to be the same**:
+`Compare` reports it. And a fingerprint is no identity of what runs in a
+controller, which has none that a source describes.
+
 ## Limits
 
 A file is untrusted input. `Limits` bounds its size, depth, records, names

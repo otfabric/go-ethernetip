@@ -5,7 +5,8 @@ tells a client: the tag list of the Symbol object and the templates of
 the Template object, which package `logix` reads. It belongs to
 [ADR 0002](adr/0002-l5x-project-model.md) and is the base of the
 comparison between a project and a controller. The column of the file is
-what package [`l5x`](L5X.md) reads; the comparison is not implemented yet.
+what package [`l5x`](L5X.md) reads; the comparison is that of package
+[`logixproject`](L5X.md#comparison).
 
 Each line says how far the relation is established:
 
@@ -75,8 +76,11 @@ Each line says how far the relation is established:
    structures, a structure in a structure, and the end of a structure
    are not shown by a complete example.
 4. **An alias exists only in the file.** A client of a controller sees a
-   tag. The comparison can check that the alias and its target have the
-   same type; it cannot check that they share storage.
-5. **Access can be compared in one direction only**, and only for None:
-   a tag that the file hides must not be in the list. Read Only waits for
-   a source for its attribute.
+   tag. The comparison looks at its type and access, and reports a
+   difference as indeterminate: how a controller lists an alias is not
+   documented. It cannot check that the two share storage.
+5. **A tag that the file hides is not in the list**, and one that does not
+   exist is not either: the comparison reports it as indeterminate. The
+   access of a listed tag is attribute 10 of the Symbol object, whose values
+   are those of two independent clients and of no Rockwell source
+   ([LIMITATIONS.md](LIMITATIONS.md)). `logix.Bind` relies on the same.
