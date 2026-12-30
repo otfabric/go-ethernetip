@@ -47,6 +47,36 @@ StructTypeCode is the type code that precedes a structure handle in tag services
 ## Variables
 
 ```go
+var ErrAccess = errors.New("logix: access not allowed")
+```
+
+ErrAccess reports a write to a tag whose external access does not allow it, or a value that may not be accessed as a whole; nothing was sent.
+
+```go
+var ErrChanged = errors.New("logix: the controller's tags changed")
+```
+
+ErrChanged reports that the controller's tags or structures changed, or that the session was opened again, since a [Binding](#type-binding) was compared with them: what it knows no longer counts and nothing was written. Bind again.
+
+```go
+var ErrMismatch = errors.New("logix: the Go type is not the tag's")
+```
+
+ErrMismatch reports a Go type that is not the type of the tag it was bound to. Every \*[MismatchError](#type-mismatcherror) matches it.
+
+```go
+var ErrNoChangeMark = errors.New("logix: no change mark")
+```
+
+ErrNoChangeMark reports a controller that does not tell now whether its tags changed: it answered the read of [ChangeMark](#type-changemark) with general status 0x05. A controller answers that while a project is being downloaded; a device that has no such object answers the same, 0x08 or 0x16, so the two cannot always be told apart from the answer.
+
+```go
+var ErrOutcomeUnknown = errors.New("logix: outcome of the write unknown")
+```
+
+ErrOutcomeUnknown reports a write that was sent and of which the client cannot tell whether, or how far, it took effect: no answer came, a part of it was taken, or the controller changed around it. It is not sent again; read the tag before deciding.
+
+```go
 var ErrTagName = fmt.Errorf("logix: invalid tag name")
 ```
 
@@ -75,12 +105,139 @@ StringTemplate is the template of the predefined STRING type.
 
 ## Types
 
+### type BindOption
+
+```go
+type BindOption func(*bindOptions)
+```
+
+BindOption configures [Bind](#func-bind).
+
+#### func ByMember
+
+```go
+func ByMember() BindOption
+```
+
+ByMember reads a structure member by member, by name, instead of as a whole. It is the way the manual gives for the types that may not be read as a whole: predefined, Add-On-Defined and module-defined ones, types that contain them, and types with a member whose external access is None. The Go type then needs only the members of interest. The members are read in several requests, so they are not of one instant.
+
+#### func WithoutChangeCheck
+
+```go
+func WithoutChangeCheck() BindOption
+```
+
+WithoutChangeCheck makes a binding do without class 0xAC, for a target that does not have it: a download between Bind and a later access is then noticed only when it changes the type of the tag as a whole or closes the session.
+
+### type Binding
+
+```go
+type Binding[T any] struct {
+	// contains filtered or unexported fields
+}
+```
+
+Binding is a tag, or an element or member of one, with the Go type T that was compared with the type the controller gives it. It is safe for concurrent use.
+
+A binding ends with a change of the controller's tags (class 0xAC), with [Client.Refresh](#func-client-refresh) and with the session: then Read and Write fail with ErrChanged, and the tag has to be bound again.
+
+#### func Bind
+
+```go
+func Bind[T any](ctx context.Context, c *Client, tag string, opts ...BindOption) (*Binding[T], error)
+```
+
+Bind compares T with the type of the tag and returns the binding when they agree. It reads the tag list of the tag's scope and the templates it needs, no value, and writes nothing. A difference is a [MismatchError](#type-mismatcherror) that names every member it is about.
+
+	bool                                BOOL
+	int8, int16, int32, int64           SINT, INT, DINT, LINT
+	uint8, uint16, uint32, uint64       USINT, UINT, UDINT, ULINT
+	float32, float64                    REAL, LREAL
+	string                              STRING
+	[N]T                                an array of one dimension, of N
+	[N]bool                             a BOOL array, N a multiple of 32
+	struct                              a structure
+
+The exported fields of a struct are members by their name or by the name in their tag, \`logix:"Name"\`, without regard to case; \`logix:"-"\` leaves a field out. A struct has every member of the structure, unless it is read [ByMember](#func-bymember). The layout comes from the controller's template and never from the order of the fields.
+
+A structure is bound as a whole only when 1756-PM020H allows it (KindStruct) and its template is unambiguous; otherwise Bind fails with ErrAccess or a [MismatchError](#type-mismatcherror), and ByMember is the alternative.
+
+#### func (Binding[T]) Read
+
+```go
+func (b *Binding[T]) Read(ctx context.Context) (T, error)
+```
+
+Read reads the value. The controller's change mark is read after it, and a value read across a change is not returned.
+
+#### func (Binding[T]) Tag
+
+```go
+func (b *Binding[T]) Tag() string
+```
+
+Tag returns the name the binding was made with.
+
+#### func (Binding[T]) Write
+
+```go
+func (b *Binding[T]) Write(ctx context.Context, v T) error
+```
+
+Write writes the whole value, in this order: the octets of a structure that are no member of T (hidden members, unused bits, padding) are read, so that they go back as they were; the change mark is read, and nothing is written when it changed; the value is written, once; the change mark is read again. When it changed around the write, or the write has no answer, the error matches ErrOutcomeUnknown.
+
+A binding [ByMember](#func-bymember) of a structure has no Write: use WriteMembers.
+
+Write is not a transaction. Between the read and the write the program or another client may set an unused bit, which the write then sets back, and a value larger than one request is written in several.
+
+#### func (Binding[T]) WriteMembers
+
+```go
+func (b *Binding[T]) WriteMembers(ctx context.Context, v T, names ...string) ([]WriteResult, error)
+```
+
+WriteMembers writes the named members of v and no others, each by its own name, with one outcome each ([Client.WriteTags](#func-client-writetags)). A name is relative to the binding ("Speed", "Limit.High", "Fans\[1].Speed"); that of a structure or of an array of structures stands for all members in it. The change mark is read before and after, as in Write: when it changed before, nothing is written; when it changed after, the error matches ErrOutcomeUnknown and so do the outcomes that were OutcomeWritten.
+
+### type BrowsedTag
+
+```go
+type BrowsedTag struct {
+	Tag
+	Kind TagKind
+}
+```
+
+BrowsedTag is a tag of [Client.Browse](#func-client-browse).
+
+### type ChangeMark
+
+```go
+type ChangeMark struct {
+	Attr1, Attr2         uint16
+	Attr3, Attr4, Attr10 uint32
+	// Locked is set instead of the values when the controller answered with
+	// general status 0x10: it is password locked, and its memory cannot be
+	// altered until it is unlocked.
+	Locked bool
+}
+```
+
+ChangeMark is what a Logix controller tells about changes of its tags and structures: the attributes 1, 2, 3, 4 and 10 of class 0xAC, instance 1. The manual gives the values no meaning of their own: two marks are only equal or different, and a difference means that the tag list and the templates have to be read again. It does not identify a project, and a mark says nothing about another controller or another connection.
+
+Marks are compared with ==.
+
 ### type Client
 
 ```go
 type Client struct {
 
 	// The bounds of ListTags and Template; see the ClientOptions.
+
+	// What was read from the controller, dropped as a whole when it changed
+	// (dropLocked): gen counts the drops, mark is the last change mark and
+	// session the session it was read over.
+
+	// by lower-case program, "" for the controller
 
 }
 ```
@@ -103,6 +260,24 @@ func NewClient(d client.Doer, opts ...ClientOption) *Client
 
 NewClient returns a client of the controller d speaks to. It does not check d: a nil d fails at the first request. [New](#func-new) checks it.
 
+#### func (Client) Browse
+
+```go
+func (c *Client) Browse(ctx context.Context) ([]BrowsedTag, error)
+```
+
+Browse reads the tags of the controller and of all its programs, and says of each what it is. It reads the template of every structure type in use. The controller's own tags are included, as KindSystem.
+
+#### func (Client) CheckChanges
+
+```go
+func (c *Client) CheckChanges(ctx context.Context) (bool, error)
+```
+
+CheckChanges reads the controller's [ChangeMark](#type-changemark) and reports whether it differs from the last one this client read. The first call reports true: there is nothing to compare with. When it reports true, or fails with ErrNoChangeMark, the templates and tag lists the client holds are dropped and read again when they are needed next.
+
+They are also dropped when the client.Client below opened another session (client.WithAutoReconnect), whether or not CheckChanges is called.
+
 #### func (Client) DecodeStruct
 
 ```go
@@ -117,7 +292,17 @@ DecodeStruct decodes the first element of a structure value, reading the templat
 func (c *Client) ListTags(ctx context.Context, program string) ([]Tag, error)
 ```
 
-ListTags reads the tag list of the Symbol object with Get Instance Attribute List (0x55): controller-scoped tags when program is "", the tags of a program ("Program:Main") otherwise. System tags and the names of programs are included as the controller reports them. Like a fragmented read, the list stops with ethernetip.ErrProtocol beyond 16 MiB of replies or 65536 replies (WithMaxTagListData, WithMaxTagListReplies).
+ListTags reads the tag list of the Symbol object with Get Instance Attribute List (0x55): controller-scoped tags when program is "", the tags of a program ("Program:Main") otherwise. System tags and the names of programs are included as the controller reports them; Browse tells them apart. A tag whose external access is None is not in the controller's list (1756-PM020H, page 40). Like a fragmented read, the list stops with ethernetip.ErrProtocol beyond 16 MiB of replies or 65536 replies (WithMaxTagListData, WithMaxTagListReplies).
+
+#### func (Client) Poll
+
+```go
+func (c *Client) Poll(ctx context.Context, interval time.Duration, tags []TagRead, f func(Round) error) error
+```
+
+Poll reads the tags at once and then every interval, and calls f with each round, until ctx ends or f returns an error, which it returns. A round that failed is reported and the next one is tried: f decides.
+
+It is polling: a value that changed and changed back between two rounds is not seen, and nothing is sent by the controller on its own. Rounds do not overlap; f runs on the caller's goroutine.
 
 #### func (Client) ProgramName
 
@@ -135,13 +320,39 @@ func (c *Client) Read(ctx context.Context, tag string, count int) (Value, error)
 
 Read reads count elements of a tag (or of an element or member of one) with Read Tag, continuing with Read Tag Fragmented while the controller answers with partial transfers.
 
+#### func (Client) ReadChangeMark
+
+```go
+func (c *Client) ReadChangeMark(ctx context.Context) (ChangeMark, error)
+```
+
+ReadChangeMark reads the controller's [ChangeMark](#type-changemark). It only reads: [Client.CheckChanges](#func-client-checkchanges) compares it with the last one.
+
 #### func (Client) ReadMany
 
 ```go
 func (c *Client) ReadMany(ctx context.Context, tags []string) ([]Result, error)
 ```
 
-ReadMany reads one element of each tag in one Multiple Service Packet (per batch that fits the client's maximum). Errors of single tags are in their Result; the returned error is for the exchange itself.
+ReadMany reads one element of each tag: ReadTags with a count of 1.
+
+#### func (Client) ReadTags
+
+```go
+func (c *Client) ReadTags(ctx context.Context, tags []TagRead) ([]Result, error)
+```
+
+ReadTags reads several tags, grouped in Multiple Service Packets that fit the client's maximum. Each tag has its own outcome in its Result; the returned error is for an exchange as a whole, and ends the reading. A value that does not fit in the reply with the others is read again alone.
+
+The values are not of one instant: the controller's program runs between two packets, and the manual does not promise that it waits within one.
+
+#### func (Client) Refresh
+
+```go
+func (c *Client) Refresh()
+```
+
+Refresh drops the templates and tag lists the client holds, so that they are read again, and with them what every [Binding](#type-binding) was compared with.
 
 #### func (Client) Template
 
@@ -149,7 +360,7 @@ ReadMany reads one element of each tag in one Multiple Service Packet (per batch
 func (c *Client) Template(ctx context.Context, id uint16) (*Template, error)
 ```
 
-Template reads a structure template (Template object instance id): its attributes, then its definition with Read\_Template (at most 65536 replies, like a fragmented read; WithMaxTemplateReplies). Templates are cached.
+Template reads a structure template (Template object instance id): its attributes, then its definition with Read\_Template (at most 65536 replies, like a fragmented read; WithMaxTemplateReplies). Templates are kept until CheckChanges sees a change, Refresh is called or the client below opens another session.
 
 #### func (Client) Write
 
@@ -157,7 +368,7 @@ Template reads a structure template (Template object instance id): its attribute
 func (c *Client) Write(ctx context.Context, tag string, v Value) error
 ```
 
-Write writes v to a tag (or an element or member of one) with Write Tag, or Write Tag Fragmented when the data is larger than the client's maximum. The value's type must be the tag's.
+Write writes v to a tag (or an element or member of one) with Write Tag, or Write Tag Fragmented when the data is larger than the client's maximum. The value's type must be the tag's. A write is never sent again by the client; [OutcomeOf](#func-outcomeof) tells what its error says about the tag.
 
 #### func (Client) WriteBit
 
@@ -167,6 +378,16 @@ func (c *Client) WriteBit(ctx context.Context, tag string, size int, set bool) e
 
 WriteBit sets or clears one bit of an integer tag with Read-Modify-Write Tag; the name ends in the bit number ("Flags.3"). size is the integer's size in octets (1, 2, 4 or 8).
 
+#### func (Client) WriteTags
+
+```go
+func (c *Client) WriteTags(ctx context.Context, tags []TagWrite) ([]WriteResult, error)
+```
+
+WriteTags writes several tags in the order given, grouped in Multiple Service Packets that fit the client's maximum; a value beyond it is written alone, in fragments. Each tag has its own outcome: one that is refused does not hold back the others, and a write is never sent twice. The returned error is for an exchange as a whole and ends the writing: the tags of that packet have the outcome it leaves them, usually OutcomeUnknown, and those after it are OutcomeNotSent.
+
+It is not a transaction: the controller may take some and refuse others, and its program runs between two packets.
+
 ### type ClientOption
 
 ```go
@@ -174,6 +395,14 @@ type ClientOption func(*Client)
 ```
 
 ClientOption configures a [Client](#type-client).
+
+#### func WithExternalAccess
+
+```go
+func WithExternalAccess() ClientOption
+```
+
+WithExternalAccess makes ListTags ask for each tag's external access (attribute 10 of the Symbol object) and set Tag.Access. Controllers have it since firmware revision 18, as pycomm3 knows it; what an older one answers to the request is not known here, so it is off by default.
 
 #### func WithMaxData
 
@@ -207,6 +436,56 @@ func WithMaxTemplateReplies(n int) ClientOption
 
 WithMaxTemplateReplies sets the most Read\_Template replies Template reads for one definition before it stops with ethernetip.ErrProtocol. Default 65536, as for a fragmented read; n below 1 is ignored.
 
+### type Control
+
+```go
+type Control struct {
+	LEN, POS                       int32
+	EN, EU, DN, EM, ER, UL, IN, FD bool
+}
+```
+
+Control is the predefined CONTROL (array and file instructions).
+
+### type Counter
+
+```go
+type Counter struct {
+	PRE, ACC           int32
+	CU, CD, DN, OV, UN bool
+}
+```
+
+Counter is the predefined COUNTER (CTU, CTD).
+
+### type ExternalAccess
+
+```go
+type ExternalAccess uint8
+```
+
+ExternalAccess is what a tag lets a client outside the controller do: the External Access of Logix Designer.
+
+```go
+const (
+	// AccessUnknown: not asked for, or a value without a known meaning.
+	AccessUnknown ExternalAccess = iota
+	AccessReadWrite
+	AccessReadOnly
+	AccessNone
+)
+```
+
+The external access of a tag. On the wire (attribute 10 of the Symbol object) read/write is 0, read only 2 and none 3, as pycomm3 and cB-Sigma's enip know it; the manual names the setting and not the attribute.
+
+#### func (ExternalAccess) String
+
+```go
+func (a ExternalAccess) String() string
+```
+
+String returns the name Logix Designer uses.
+
 ### type Field
 
 ```go
@@ -228,7 +507,8 @@ Field is a decoded structure member.
 type Member struct {
 	Name string
 	// Type is the member's type; for a BOOL member Info is its bit number
-	// in the host octet at Offset.
+	// in the host at Offset: 0 to 7 in a user-defined type, whose hosts are
+	// SINTs, and up to 31 elsewhere.
 	Type SymbolType
 	// Info is the array length of an array member, or the bit number of a
 	// BOOL member.
@@ -248,6 +528,74 @@ func (m Member) Hidden() bool
 
 Hidden reports whether the member is a host of BOOL members or another compiler-generated member that is not part of the user's definition.
 
+### type MismatchError
+
+```go
+type MismatchError struct {
+	Tag string
+	// Problems has one line for each difference, the first 32 of them.
+	Problems []string
+}
+```
+
+MismatchError says in what a Go type differs from the type of a tag.
+
+#### func (MismatchError) Error
+
+```go
+func (e *MismatchError) Error() string
+```
+
+Error returns all the differences in one line.
+
+#### func (MismatchError) Is
+
+```go
+func (e *MismatchError) Is(target error) bool
+```
+
+Is makes a MismatchError match ErrMismatch.
+
+### type Outcome
+
+```go
+type Outcome uint8
+```
+
+Outcome is what is known of a write.
+
+```go
+const (
+	// OutcomeNotSent: nothing was sent, and the tag is as it was.
+	OutcomeNotSent Outcome = iota
+	// OutcomeWritten: the controller answered with success.
+	OutcomeWritten
+	// OutcomeRefused: the controller answered with an error; it did not take
+	// the write.
+	OutcomeRefused
+	// OutcomeUnknown: see ErrOutcomeUnknown.
+	OutcomeUnknown
+)
+```
+
+The outcomes of a write.
+
+#### func OutcomeOf
+
+```go
+func OutcomeOf(err error) Outcome
+```
+
+OutcomeOf returns what the error of Write, WriteBit or a [Binding](#type-binding)'s Write says about the write. An error it cannot place is OutcomeUnknown.
+
+#### func (Outcome) String
+
+```go
+func (o Outcome) String() string
+```
+
+String returns a short name of the outcome.
+
 ### type Result
 
 ```go
@@ -258,7 +606,25 @@ type Result struct {
 }
 ```
 
-Result is the outcome of one tag of ReadMany.
+Result is the outcome of one tag of ReadTags and ReadMany.
+
+### type Round
+
+```go
+type Round struct {
+	// Time is when the round began.
+	Time time.Time
+	// Results are the outcomes of the tags, in their order; Err is the error
+	// of the round as a whole, as ReadTags returns them.
+	Results []Result
+	Err     error
+	// Missed is how many rounds were left out since the last one, because it
+	// or the function took longer than the interval.
+	Missed int
+}
+```
+
+Round is one round of [Client.Poll](#func-client-poll).
 
 ### type SymbolType
 
@@ -352,10 +718,56 @@ type Tag struct {
 	Type SymbolType
 	// Dims are the array dimensions (zero when absent).
 	Dims [3]uint32
+	// Access is the tag's external access: AccessUnknown unless the client
+	// asks for it (WithExternalAccess).
+	Access ExternalAccess
 }
 ```
 
 Tag is an entry of the controller's tag list.
+
+### type TagKind
+
+```go
+type TagKind uint8
+```
+
+TagKind says what a tag is, by the rules of 1756-PM020H (pages 42 and 43), and with it how the manual allows it to be accessed.
+
+```go
+const (
+	// KindSystem is a tag of the controller itself, not to be accessed.
+	KindSystem TagKind = iota
+	// KindProgram is the name of a program ("Program:Main").
+	KindProgram
+	// KindAtomic is a tag or array of an atomic type.
+	KindAtomic
+	// KindStruct is a tag of a user-defined type whose nested types are all
+	// user-defined: it may be read and written as a whole.
+	KindStruct
+	// KindPredefined is a tag of a predefined type (TIMER, COUNTER, STRING):
+	// the manual allows its atomic members by name, not the whole. STRING is
+	// the exception this package makes (see StringTemplate).
+	KindPredefined
+	// KindRestricted is a tag of an Add-On-Defined type, an alias of a
+	// module's tag, or of a user-defined type that contains such a type or a
+	// predefined one: its atomic members by name, not the whole.
+	KindRestricted
+	// KindModule is a tag of an I/O module ("Local:1:I"): its atomic members
+	// by name, not the whole.
+	KindModule
+)
+```
+
+The kinds of a tag.
+
+#### func (TagKind) String
+
+```go
+func (k TagKind) String() string
+```
+
+String returns a short name of the kind.
 
 ### type TagPath
 
@@ -385,6 +797,17 @@ ParseTag parses a Logix tag name into its symbolic path:
 	Local:1:I.Data[0]   the data of an I/O module (controller scope)
 
 Each name becomes an ANSI extended symbol segment, each index a member segment. The tag of an I/O module is named by the controller with colons ("Local:1:I", "Remote:2:C", "Rack:O") and is one symbol.
+
+### type TagRead
+
+```go
+type TagRead struct {
+	Tag   string
+	Count int
+}
+```
+
+TagRead names a tag to read and how many elements of it.
 
 ### type TagServer
 
@@ -440,7 +863,15 @@ AddTemplate adds a structure template. Its ID (1 to 0x0FFF) and handle must be u
 func (ts *TagServer) Attach(s *server.Server)
 ```
 
-Attach registers the emulation on a server: the symbol handler, the Symbol (0x6B), Template (0x6C) and Program Name (0x64) objects.
+Attach registers the emulation on a server: the symbol handler, the Symbol (0x6B), Template (0x6C) and Program Name (0x64) objects, and class 0xAC, which tells a client that the tags changed (see ChangeMark).
+
+#### func (TagServer) ChangeMark
+
+```go
+func (ts *TagServer) ChangeMark() ChangeMark
+```
+
+ChangeMark returns the values the emulation answers for class 0xAC. They change with every tag, template and external access; a tag's value does not change them. They are the emulation's own: no controller has them.
 
 #### func (TagServer) CheckRead
 
@@ -490,6 +921,14 @@ func (ts *TagServer) Set(name string, v Value) error
 
 Set replaces the whole value of a tag; the value's type and size must be the tag's.
 
+#### func (TagServer) SetAccess
+
+```go
+func (ts *TagServer) SetAccess(name string, a ExternalAccess) error
+```
+
+SetAccess sets the external access of a tag; read/write until then. A tag with AccessNone is not in the tag list and is answered as one that does not exist (0x05). A write to a tag with AccessReadOnly is refused with general status 0x0F, before CheckWrite, as cB-Sigma's enip refuses it: what a controller answers in the two cases is not in 1756-PM020H.
+
 ### type TagServerOption
 
 ```go
@@ -513,6 +952,17 @@ func WithProgramName(name string) TagServerOption
 ```
 
 WithProgramName sets the name the Program Name object returns; default "OTFabric".
+
+### type TagWrite
+
+```go
+type TagWrite struct {
+	Tag   string
+	Value Value
+}
+```
+
+TagWrite names a tag and the value to write to it.
 
 ### type Template
 
@@ -539,6 +989,17 @@ func (t *Template) Decode(data []byte, lookup func(id uint16) *Template) ([]Fiel
 ```
 
 Decode decodes one element of the structure from data (at least Size octets). Members of structure type are decoded with lookup when it finds their template, and are otherwise left raw in Value. Hidden members are left out. The fields' data is one copy of data, shared by members that overlap: what a Decode allocates grows with data and the number of members, not with their product.
+
+### type Timer
+
+```go
+type Timer struct {
+	PRE, ACC   int32
+	EN, TT, DN bool
+}
+```
+
+Timer is the predefined TIMER (TON, TOF, RTO); times in milliseconds.
 
 ### type Value
 
@@ -653,3 +1114,15 @@ func (v Value) Uint(i int) (uint64, error)
 ```
 
 Uint returns element i of an unsigned integer value.
+
+### type WriteResult
+
+```go
+type WriteResult struct {
+	Tag     string
+	Outcome Outcome
+	Err     error
+}
+```
+
+WriteResult is the outcome of one tag of WriteTags. Err is nil exactly when Outcome is OutcomeWritten.

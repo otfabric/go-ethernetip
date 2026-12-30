@@ -105,5 +105,9 @@ These wait for a decision of the project owner; nothing is in progress.
 
 ## Next actions
 
-The decisions of [docs/ROADMAP.md](docs/ROADMAP.md#decisions-for-the-maintainer),
-then its milestone M1. See also [Open issues](#open-issues-owner-decisions).
+Milestone M1 of [docs/ROADMAP.md](docs/ROADMAP.md) is in progress (started
+2026-12-30): points 1, 2, 4 and 5 are on `feat/logix-m1-change-detection`;
+next are point 3 (ethernetip-interop: contract 1.1, a fixture with nested
+types without a STRING, refused access) and, after a library release, point
+6 (ethernetipctl). The
+[decisions](docs/ROADMAP.md#decisions-for-the-maintainer) are still open. See also [Open issues](#open-issues-owner-decisions).

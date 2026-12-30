@@ -13,8 +13,8 @@ permissions:
 
 jobs:
   docs:
-    uses: otfabric/.github/.github/workflows/docs-check.yml@v3.8.0
+    uses: otfabric/.github/.github/workflows/docs-check.yml@v3.9.0
     with:
       policy-version: v1.12.0
-      docsync-version: v0.4.0
+      docsync-version: v0.6.1
     secrets: inherit

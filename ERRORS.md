@@ -48,6 +48,11 @@ CIP status; the sentinels below reach code that calls the packages directly.
 | `eds.ErrSyntax` | text that is not an EDS file; every `*eds.SyntaxError` matches it and adds the position | `eds.Parse` on a file with a broken section or entry | no |
 | `logix.ErrTagName` | a tag name that does not parse | `logix.ParseTag` | no |
 | `logix.ErrType` | a value used with a type it does not have | `Value` accessors on another type, a template's data that does not fit the structure | no |
+| `logix.ErrMismatch` | a Go type is not the type the controller gives the tag, or the controller answered another type than its template says; every `*logix.MismatchError` matches it and lists the differences by member | `Bind`, `Binding.Read`, `Binding.Write` | no: change the Go type |
+| `logix.ErrAccess` | the tag or structure may not be accessed that way: a predefined, Add-On-Defined or module structure as a whole, a system tag, a write to a tag that is read only for clients | `Bind`, `Binding.Write`, `Binding.WriteMembers` | no: bind `ByMember`, or not at all |
+| `logix.ErrChanged` | the controller's tags or structures changed, or the session was opened again, since the binding was made; before a write, nothing was written | `Binding` methods | after `Bind` again |
+| `logix.ErrNoChangeMark` | the controller does not tell whether its tags changed: a download is in progress, or it has no object of class 0xAC | `ReadChangeMark`, `CheckChanges`, `Bind`, `Binding` methods | later; `WithoutChangeCheck` for a device without the object |
+| `logix.ErrOutcomeUnknown` | a write was sent and nothing says whether it took effect: no answer, a connection that ended, a later fragment that failed, or a change of the controller around the write | `Write`, `WriteTags`, `Binding.Write`, `Binding.WriteMembers` | **never by itself**: read the tag and decide |
 | `server.ErrDecisionEnded` | an `Authorizer` allowed an operation after the server closed or the connection ended; it matches `ErrRefused` | a decision that blocked past `Close` or `Disconnect` | no |
 
 ## Typed errors

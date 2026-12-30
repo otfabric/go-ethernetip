@@ -172,7 +172,8 @@ else is.
 | encapsulation command 0x0001 | an item naming the module | status 0x0001, invalid command | the command is not public |
 | Identity attributes 0x65, 0x66 | values | 0x14 per attribute | vendor-specific attributes |
 | Message Router Get_Attributes_All | its 43 classes only | its own classes, then attributes 2 and 3 | the server's object list; the optional attributes |
-| Rockwell-private and Logix objects (0x64, 0x68 to 0x8E, 0xAC, 0xB2) | values | 0x05 or 0x08 | the server does not hold them; the Logix emulation holds tags and templates only |
+| Rockwell-private and Logix objects (0x64, 0x68 to 0x8E, 0xB2) | values | 0x05 or 0x08 | the server does not hold them; the Logix emulation holds tags and templates only |
+| Class 0xAC, change detection | the controller's values | 0x05 or 0x08; with the Logix emulation attached, values of its own | the values are a controller's |
 | Forward_Close of a connection opened before the capture | success | 0x01 / 0x0107 | its state is not in the recording |
 | Template object Get_Attributes_All | handle, members, an unidentified attribute, words, size | not implemented | the third attribute is not identified |
 | Template definition | "COUNTER" | "Name;n…" | firmware 15.4 omits the suffix; the emulation keeps it (pycomm3 and eip-rs read it) |

@@ -118,11 +118,24 @@ timeout rules.
 `New(doer, opts...)` (checks the `Doer`) or `NewClient(doer, WithMaxData,
 WithMaxTagListReplies, WithMaxTagListData, WithMaxTemplateReplies)` with `Read`, `Write`, `WriteBit`,
 `ReadMany`, `ListTags`, `Template`, `DecodeStruct`, `ProgramName`;
+`Browse` → `BrowsedTag` with its `TagKind` (`KindAtomic`, `KindStruct`,
+`KindPredefined`, `KindRestricted`, `KindModule`, `KindProgram`,
+`KindSystem`) and, with `WithExternalAccess`, its `ExternalAccess`
+(`AccessReadWrite`, `AccessReadOnly`, `AccessNone`, `AccessUnknown`);
+`ReadChangeMark` → `ChangeMark`, `CheckChanges`, `Refresh`;
+`ReadTags` (`TagRead` → `Result`), `WriteTags` (`TagWrite` →
+`WriteResult`), `Outcome` and `OutcomeOf` (`OutcomeWritten`,
+`OutcomeRefused`, `OutcomeNotSent`, `OutcomeUnknown`), `Poll` → `Round`;
+`Bind[T]` → `*Binding[T]` (`Tag`, `Read`, `Write`, `WriteMembers`) with the
+`BindOption`s `ByMember` and `WithoutChangeCheck`, and the
+types `Timer`, `Counter` and `Control` for the predefined structures; the errors `ErrTagName`,
+`ErrType`, `ErrMismatch` (`MismatchError`), `ErrAccess`, `ErrChanged`,
+`ErrNoChangeMark` and `ErrOutcomeUnknown`;
 `ParseTag`; `Value` (`Int`, `Uint`, `Float`, `Bool`, `Text`) with `Ints`,
 `Uints`, `Floats`, `Strings`; `Template`, `Member`, `Field`, `SymbolType`;
 `NewTagServer(WithProgramName, WithMaxReply)` with `AddTag`,
-`AddStructTag`, `AddTemplate`, `Get`, `Set`, `OnWrite`, `CheckRead`,
-`CheckWrite`, `Attach`. See
+`AddStructTag`, `AddTemplate`, `Get`, `Set`, `SetAccess`, `ChangeMark`,
+`OnWrite`, `CheckRead`, `CheckWrite`, `Attach`. See
 [docs/LOGIX.md](docs/LOGIX.md).
 
 ## `eds`

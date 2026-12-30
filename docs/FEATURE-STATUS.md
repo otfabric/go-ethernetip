@@ -40,6 +40,11 @@ Status words, as in INTEROPERABILITY.md:
 | Application trigger | Partial | server, Class 3 only |
 | Class 2, redundant owner, CIP Safety, scheduled priority | Not implemented | |
 | Logix tags: read, write, fragmented, read-modify-write, tag list, templates | Interop verified | client and emulation; the emulation holds tags and templates only |
+| Logix Go types by member (`Bind` with `ByMember`), several tags with one outcome each (`ReadTags`, `WriteTags`) | Interop verified | against cB-Sigma's enip |
+| Logix Go types, whole structure (`Bind`) | Tested | the octets of the examples of 1756-PM020H (pages 48 to 50, 61, 62) and the emulation; no interop fixture has a structure without a STRING yet |
+| Logix change detection (class 0xAC) | Tested | the recorded answers of a 1756-L63 and the emulation; no reference implements the object |
+| Logix external access in the tag list (`WithExternalAccess`) | Interop verified | read/write only: no fixture has a read-only tag |
+| Logix polling (`Poll`) | Tested | |
 | Instance addressing (Symbol object) | Implemented | emulation only |
 | Logix I/O module tag names (`Local:1:I.Data[0]`) | Implemented | sent as one symbol, as pycomm3 and libplctag do; no controller recording or interop peer with module tags |
 | Emulation access checks (`CheckRead`, `CheckWrite`) | Implemented | |
@@ -53,7 +58,7 @@ Status words, as in INTEROPERABILITY.md:
 | Unit, end-to-end, chaos, stress and leak suites with the race detector | [TESTING.md](../TESTING.md) |
 | Coverage of at least 90 % in total and per package | `make coverage-check coverage-pkg-check` |
 | Fuzz targets on the decoders, the client and the server, in CI and in `fuzz.yml` | `make fuzz` (every `Fuzz` function) |
-| Independent peers: ethernetip-interop v0.10.4, images pinned by digest | `interop/harness_test.go`, `interop.yml`, nightly |
+| Independent peers: ethernetip-interop v0.10.6, images pinned by digest | `interop/harness_test.go`, `interop.yml`, nightly |
 | Recorded traffic of a 1756-L63 ControlLogix (15.4), a 1756-ENBT/A (4.3), a Micro850 (12.11), a MicroLogix 1400 and unidentified targets: decode, encode, client and server replay | [testdata/captures](../testdata/captures/README.md), `*/capture_test.go` |
 
 ## Platforms

@@ -1,7 +1,8 @@
 # Roadmap: engineering workflows for Rockwell Logix
 
-Proposed on 2026-12-30, for review. **No milestone after M0 starts before
-the maintainer accepts the scope.** The baseline behind it is
+Proposed on 2026-12-30; the maintainer started M1 the same day. ADR 0002
+and the [decisions](#decisions-for-the-maintainer) below are still open.
+The baseline behind it is
 [GAP-ANALYSIS.md](GAP-ANALYSIS.md); the first design is
 [ADR 0002](adr/0002-l5x-project-model.md).
 
@@ -42,7 +43,7 @@ exact commit, the independent evidence, what differs and what is left.
 | | Milestone | Gaps | Result |
 |---|---|---|---|
 | M0 | Baseline | — | This pull request |
-| M1 | Checked access to tags | L1 to L8, C3, H1 to H7 | A Go type is compared with the controller before the first value, a change is noticed before a write, several tags have one outcome each |
+| M1 (in progress: points 1, 2, 4 and 5 in go-ethernetip) | Checked access to tags | L1 to L8, C3, H1 to H7 | A Go type is compared with the controller before the first value, a change is noticed before a write, several tags have one outcome each |
 | M2 | Project from L5X, Go code | L9, L10, C1, C2 | `inspect`, `validate`, `diff` and generated Go code from a project |
 | M3 | Simulated controller, image | L11, L12, C4 to C7, H8 | A controller from a project and a scenario; the same simulated controller read by independent clients and by generated code |
 | M4 | Snapshots, guides | L13, C8 | Data of chosen tags saved, compared and checked against a project; three guides |
@@ -100,7 +101,10 @@ an explicit decision.
 ### What depends on what
 
 - Point 4 needs point 1 (a binding is only as good as the check before
-  a write) and point 3 (independent targets with nested types).
+  a write) and point 3 (independent targets with nested types). Done
+  before point 3: by member it runs against cB-Sigma's enip; a structure
+  as a whole waits for the richer fixture of point 3 (H3), because the
+  one there has a STRING member.
 - M2 needs nothing of M1 to read a file. Its comparison with a
   controller (point 8) and its generated code (point 9) need points 2
   and 4.

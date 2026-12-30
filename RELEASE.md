@@ -1,5 +1,61 @@
 # go-ethernetip Releases
 
+## v0.22.0
+
+**Status:** draft
+
+**Previous release:** v0.21.0
+
+## Summary
+
+Checked access to the tags of a Logix controller: a Go type is compared
+with the controller's own description of a tag before the first value, a
+change of the controller is noticed before a write, and several tags have
+one outcome each. The first milestone of
+[docs/ROADMAP.md](docs/ROADMAP.md). Additions only.
+
+## Changes
+
+### Added
+
+- **logix**: `Bind[T]` compares a Go type with a tag, or an element or
+  member of one, and returns a `Binding` that reads and writes it. The
+  layout comes from the controller's template; an ambiguous one is refused,
+  and so are the structures 1756-PM020H does not allow to be accessed as a
+  whole, unless they are bound `ByMember`. `WriteMembers` writes the
+  members named. `Timer`, `Counter` and `Control` for the predefined
+  structures. New errors: `ErrMismatch` (`MismatchError`), `ErrAccess`,
+  `ErrChanged`.
+- **logix**: change detection with class 0xAC (`ReadChangeMark`,
+  `CheckChanges`, `ErrNoChangeMark`). The templates the client holds are
+  dropped with a change, with `Refresh` and with the end of the session;
+  before, they were kept as long as the client.
+- **logix**: `ReadTags` and `WriteTags` for several tags with one result
+  each; `Outcome` and `OutcomeOf` tell a refused write from one that was not
+  sent and one whose fate is unknown (`ErrOutcomeUnknown`), which is never
+  repeated; `Poll`.
+- **logix**: `Browse` lists the tags of the controller and all programs with
+  their kind; `WithExternalAccess` adds the external access.
+- **logix**: the emulation serves class 0xAC (`ChangeMark`) and an external
+  access per tag (`SetAccess`).
+
+### Fixed
+
+- **logix**: `Template.Decode` gave the wrong bit for a BOOL member above
+  bit 7 of its host (1756-PM020H, page 47: up to bit 31), as in the control
+  word of a predefined structure.
+- **logix**: `Write` of a value in several fragments that fails after the
+  first one matches `ErrOutcomeUnknown`: a part may have been written. The
+  error still matches what it matched before.
+
+### Tests
+
+- Interop on ethernetip-interop v0.10.6. enip v0.2.1 applies the index of a
+  path to its last member, so a member behind an array element
+  (`Fans[1].Speed`) is not tested against it.
+
+---
+
 ## v0.21.0
 
 **Date:** 2026-12-24
