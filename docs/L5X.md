@@ -131,7 +131,9 @@ other side has is in `Additional`, each with its kind, and changes nothing.
 A `Reason` can be used without its text: `Code`, the `Member` it is about,
 what each side has (`Required`, `Actual`: a type, dimensions, an access and so
 on), and for something excluded the code of the exclusion (`Exclusion`).
-`ReasonCodes`, `l5x.ProblemCodes` and `l5x.ExclusionCodes` list all codes.
+`ReasonCodes`, `l5x.ProblemCodes` and `l5x.ExclusionCodes` list all codes. A
+structure of the controller whose name cannot be read is given by the number
+of its template (`structure 0x0F83`): the difference is certain without it.
 
 Between two projects, a declaration that a **whole** project does not have is
 missing for certain. One that a part does not have is `Indeterminate`, and so
@@ -148,7 +150,8 @@ A controller does not tell everything a project declares. Always
 | `member-access` | the external access of a member |
 | `alias-target` | that a tag is an alias, and of what. How it lists an alias is not documented, so whatever it lists, or not, is no certain difference |
 | `usage`, `kind` | that a program tag is a parameter, for which the same holds; that a tag is produced or consumed |
-| `family` | that a type is a string type; and, whatever the controller tells, what a class or family without a known meaning is |
+| `family` | that a type is a string type; and, whatever the controller tells, what a family without a known meaning is |
+| `class` | whatever the controller tells, what a class without a known meaning is |
 | `missing` | whether a tag that has no external access in the project exists: it is not in the list |
 | `type-not-described` | the project names a type and does not describe it |
 | `type-not-seen` | a type that no tag shows |

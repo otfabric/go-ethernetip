@@ -70,6 +70,8 @@ type controller struct {
 	listed map[string]*logix.BrowsedTag
 	types  map[string]*Declaration
 	seen   map[seenType]bool
+	// unnamed is set once the name of a structure could not be read.
+	unnamed bool
 }
 
 // seenType is a data type of the project beside a template of the controller.
@@ -201,8 +203,11 @@ func (c *controller) typ(name string) *Declaration {
 	if t.IsString() {
 		d.add(Indeterminate, CodeFamily, "a controller does not tell that a type is a string type")
 	}
-	if !t.Recognized() {
-		d.add(Indeterminate, CodeFamily, fmt.Sprintf("the class %s with the family %s has no known meaning", orNone(t.Class), orNone(t.Family)))
+	if t.Class != "User" {
+		d.differ(Indeterminate, CodeClass, t.Class, "", fmt.Sprintf("the class %s has no known meaning", orNone(t.Class)))
+	}
+	if !knownFamily(t.Family) {
+		d.differ(Indeterminate, CodeFamily, t.Family, "", fmt.Sprintf("the family %s has no known meaning", orNone(t.Family)))
 	}
 	d.needMembers(t, c.typ)
 	return d
@@ -326,8 +331,8 @@ func (c *controller) compareType(ctx context.Context, typ string, array bool, go
 		}
 		switch {
 		case got.IsStruct():
-			name, err := c.typeName(ctx, got)
-			return differ(Incompatible, name, ", and the structure %s in the controller", name), err
+			name := c.typeName(ctx, got)
+			return differ(Incompatible, name, ", and %s in the controller", name), nil
 		case !known:
 			return differ(Indeterminate, got.Atomic().String(), ", whose type code is not known, and 0x%02X in the controller", uint16(got.Atomic())), nil
 		case got.Atomic() != want:
@@ -359,16 +364,22 @@ func (c *controller) compareType(ctx context.Context, typ string, array bool, go
 	return nil, c.members(ctx, t, tmpl, certain)
 }
 
-// typeName returns the name of a type of the controller.
-func (c *controller) typeName(ctx context.Context, got logix.SymbolType) (string, error) {
+// typeName returns the name of a type of the controller, to describe a
+// difference that is established without it. The template of a structure is
+// therefore not required: when it cannot be read, the name is the template's
+// number, which the tag list gave, and no other is read for a name.
+func (c *controller) typeName(ctx context.Context, got logix.SymbolType) string {
 	if !got.IsStruct() {
-		return got.Atomic().String(), nil
+		return got.Atomic().String()
 	}
-	tmpl, err := c.lc.Template(ctx, got.Template())
-	if err != nil {
-		return "", fmt.Errorf("template of a structure: %w", err)
+	if !c.unnamed {
+		tmpl, err := c.lc.Template(ctx, got.Template())
+		if err == nil {
+			return templateName(tmpl)
+		}
+		c.unnamed = true
 	}
-	return templateName(tmpl), nil
+	return fmt.Sprintf("structure 0x%04X", got.Template())
 }
 
 // listedText writes what a member of the controller is, as [memberText] does,
@@ -433,11 +444,7 @@ func (c *controller) members(ctx context.Context, t *l5x.DataType, tmpl *logix.T
 		if !twice && declared {
 			continue
 		}
-		name, err := c.typeName(ctx, m.Type)
-		if err != nil {
-			return err
-		}
-		text := listedText(name, m)
+		text := listedText(c.typeName(ctx, m.Type), m)
 		if twice {
 			differ(m.Name, "", text, "is twice in the controller")
 		}

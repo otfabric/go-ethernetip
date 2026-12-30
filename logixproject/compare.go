@@ -163,7 +163,7 @@ func namedTypes(p *l5x.Project) map[string]bool {
 
 func compareTypes(d *Declaration, a, b *l5x.DataType) {
 	differs(d, CodeFamily, "family", a.Family, b.Family, knownFamily(a.Family) && knownFamily(b.Family))
-	differs(d, CodeFamily, "class", a.Class, b.Class, a.Class == "User" && b.Class == "User" || a.Class != "" && b.Class != "" && a.Class != b.Class)
+	differs(d, CodeClass, "class", a.Class, b.Class, a.Class == "User" && b.Class == "User" || a.Class != "" && b.Class != "" && a.Class != b.Class)
 	sameNames := true
 	for i := range a.Members {
 		m := &a.Members[i]

@@ -39,11 +39,13 @@ const (
 	// CodeAlias: what an alias stands for.
 	CodeAlias = "alias-target"
 	// CodeMembers: the members of a type, with type, size and place of a
-	// bit; CodeMemberAccess: their external access; CodeFamily: whether it
-	// is a string type, and its class.
+	// bit; CodeMemberAccess: their external access.
 	CodeMembers      = "members"
 	CodeMemberAccess = "member-access"
-	CodeFamily       = "family"
+	// CodeFamily: whether a type is a string type; CodeClass: whose type it
+	// is, as the file says it ("User").
+	CodeFamily = "family"
+	CodeClass  = "class"
 	// CodeNotDescribed: a type that the file names and does not describe.
 	CodeNotDescribed = "type-not-described"
 	// CodeNotSeen: a type that no tag of the controller shows.
