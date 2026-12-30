@@ -28,6 +28,7 @@ func FuzzParse(f *testing.F) {
 		fileStart + tags(baseTag("S", "STRING", "", text("5", "'$t$$$01a$''"))) + fileEnd,
 		fileStart + `<Programs><Program Name="M">` + tags(baseTag("A", "TIMER", "", decorated(structure("TIMER", speed)))+aliasTag("B", "A.Speed")) + `</Program></Programs>` + fileEnd,
 		fileStart + tags(baseTag("R", "REAL", "", `<Data Format="L5K">1</Data>`+decorated(single("REAL", "-1.5e-010")))) + fileEnd,
+		fileStart + tags(baseTag("A", "DINT", "", "")+baseTag("B", "DINT", `Class="Safety"`, "")) + `<Programs><Program Name="M">` + tags(baseTag("B", "DINT", `Usage="InOut"`, "")+aliasTag("C", "B")) + `</Program></Programs>` + fileEnd,
 	} {
 		f.Add(s)
 	}
@@ -76,6 +77,12 @@ func checkTags(t *testing.T, p *Project, program string, ts []Tag) {
 				t.Fatalf("%s: value %v without a problem, or the reverse", where, x.Value.State)
 			}
 			checkValue(t, p, &x.Value, x.Type, x.Dims)
+		}
+		if err == nil && r.Writable() && (!x.Usage.stores(program) || !r.Tag.Usage.stores(r.Program)) {
+			t.Fatalf("%s: writable with the usage %q: %+v", where, x.Usage, r)
+		}
+		if _, ok := p.excluded[fold(where)]; ok {
+			t.Fatalf("%s: both there and left out", where)
 		}
 		if err == nil && r.Writable() && (x.Access != AccessReadWrite || r.Tag.Access != AccessReadWrite || r.Tag.Constant != No) {
 			t.Fatalf("%s: writable without the access: %+v", where, r)

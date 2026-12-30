@@ -82,7 +82,11 @@ section 2):
    34.01, 35.00, 36.00) is read and reported as **not tested**.
 4. **A controller export is a project. Any other export is a part.** The
    kind is taken from `TargetType` and `ContainsContext`, and each
-   element keeps whether it was the target or context. A part is never
+   element keeps whether it was the target or context. A file is a whole
+   project only when it **says so**: its target is a controller,
+   `ContainsContext` is `false`, and nothing in it is marked otherwise.
+   When one of these is absent or has no known meaning, the file is a part,
+   and that is reported. A part is never
    presented as a project: a type or a tag that it names and does not
    contain is listed as unresolved, with the place in the file. The list of
    target types is open, and nothing depends on it: a type of export that is
@@ -96,7 +100,8 @@ section 2):
    programs, Add-On Instructions and modules.
 6. **Not read, and counted in the result:** routines, rungs and any
    logic; forces, those written beside a decorated value included; safety
-   parts (`Class="Safety"`), which are listed as excluded; what a produced
+   parts (`Class="Safety"`) and parts of a class or kind with no known
+   meaning, which are listed as excluded; what a produced
    or consumed tag is connected with; encoded (source-protected) content;
    trends, tasks and the configuration of modules. Nothing is executed and
    nothing is guessed from logic.
@@ -111,7 +116,9 @@ section 2):
 8. **One model of declarations.** A project has data types and scopes
    (the controller and each program). A scope has tags. A name is kept as
    written; lookups ignore case, as a controller does. The same name in
-   the controller scope and in a program is two tags. The **usage** of a
+   the controller scope and in a program is two tags. The same name twice
+   in one scope is a contradiction, and the file is refused; **a tag or
+   program that is excluded keeps its name taken**. The **usage** of a
    program tag is kept, and a tag of a program is not taken for a parameter
    or the reverse. That a program tag is declared does not say that a client
    reaches it: 1756-PM020H says no (page 12), the references do.
@@ -132,7 +139,10 @@ section 2):
     written when a member is Read Only or None (1756-PM020H, page 33).
     An access that is absent or has no known meaning is **unknown**, never
     Read/Write, and unknown permits nothing. The same holds for the constant.
-    The access of an InOut parameter is unknown whatever the file says.
+    The access of an InOut parameter is unknown whatever the file says, and
+    so is that of a tag whose usage has no known meaning. This holds along
+    the whole way: for a member of it, for an alias of it, and for an alias
+    that has such a usage itself.
 11. **An alias is another name for a piece of storage.** `AliasFor` is
     resolved to a tag, a member, an element or a bit. An alias of an
     alias is followed up to the limit; a circle is an error. The access
@@ -161,18 +171,22 @@ section 2):
     - UTF-8, one declaration in a line that ends with LF, fields separated
       by a tab, every field that comes from the file quoted as a Go string.
       The first line is `otfabric-l5x-schema`, `1`, `complete` or `part`,
-      and `all` or `selection`.
+      and `all` or `selection`: a part never has the fingerprint of a whole
+      project.
     - Names are in lower case, because a controller ignores case. Two names
       that are then equal in one scope are refused by the reader, so none
       are lost.
-    - First the types, sorted by name; after each, its members **in the
+    - First the types, sorted by name, each with its family and class, since
+      a string type and a structure with the same members are not the same;
+      after each, its members **in the
       order of the file**, the hidden ones too, with type, dimension, access,
       hidden, host and bit. The order of the members is a part of a type; the
       order of types, programs and tags in the file is not.
     - Then the tags of the controller, then those of each program sorted by
       its name; in a scope sorted by name, with kind, usage, type,
-      dimensions, access and constant, and for an alias the full name of its
-      target.
+      dimensions, access and constant **as declared**, and for an alias the
+      full name of its target. The access that is left on the way through
+      aliases and members is not written: it follows from these.
     - What is not known is written as `unknown`, and an alias that is not
       resolved with its target as written and the word `unresolved`. A type
       that is named and not described has a line `undescribed`; an excluded
@@ -186,7 +200,11 @@ section 2):
       about the file.
 
     It tells whether two projects declare the same; it is **no identity of a
-    build** of a controller, and no document calls it one.
+    build** of a controller, and no document calls it one. What is unknown,
+    undescribed or excluded in two projects with the same fingerprint is
+    equally unknown in both, and **not shown to be the same**: the comparison
+    of point 14 still reports it as indeterminate or excluded. Fixed vectors
+    and a change of each kind of declaration are part of its tests.
 
 ### What uses the model
 
@@ -197,9 +215,13 @@ section 2):
     | Outcome | Meaning |
     |---|---|
     | compatible | what is declared and can be compared agrees |
-    | incompatible | a difference is certain: missing, another type, other dimensions, another member list, another bit host, a hidden tag that is listed |
-    | indeterminate | it cannot be verified: the target of an alias, the access of a single member, a constant, an access that is unknown on one side, a type that is not described |
+    | incompatible | a difference is certain: missing in a whole project or in a complete list, another type, other dimensions, another member list, another bit host, a hidden tag that is listed |
+    | indeterminate | it cannot be verified: the target of an alias, the access of a single member, a constant, an access that is unknown on one side, a type that is not described, a declaration that is missing where one side is a part |
     | excluded | outside what is compared: safety parts, tags of modules |
+
+    Declared and effective access are compared and reported apart: the first
+    is what stands beside a name, the second what is left through aliases
+    and members.
 
     One incompatible declaration makes the whole incompatible; without one,
     an indeterminate declaration makes it indeterminate. **Indeterminate is

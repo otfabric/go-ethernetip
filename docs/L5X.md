@@ -24,23 +24,27 @@ for _, t := range p.Tags {
 ## A file, or a part of a project
 
 `Project.Complete` says whether the file is the export of a whole controller.
-Any other is a part: what it does not have may exist in the controller. In a
+It needs the file to say so: the target is a controller, `ContainsContext` is
+`false`, and nothing is marked as context. Any other file, one that leaves
+this open included, is a part: what it does not have may exist in the
+controller. In a
 whole project a missing alias target is a warning, in a part a note.
 
 `Parse` refuses a file that is not XML in UTF-8, has a schema revision other
 than 1.0, or contradicts itself: a name twice in a scope (case does not
 count), a type that contains itself, a circle of aliases, a BIT without its
-host. Everything else that it cannot take over is reported:
+host. A tag or program that is left out keeps its name taken. Everything else that it cannot take over is reported:
 
 | List | Has |
 |---|---|
 | `Problems` | declarations that are taken over with something unknown |
-| `Excluded` | safety programs and tags, and tags of a kind with no known meaning. They are not in the project |
+| `Excluded` | safety programs and tags, and those of a class or kind with no known meaning. They are not in the project |
 | `Skipped` | how often an element that is not read occurs: routines, tasks, encoded content, forces |
 
 | Problem | Meaning |
 |---|---|
 | `untested-revision` | an export of a Studio 5000 other than 34.01, 35.00 and 36.00 |
+| `context-unknown` | the file does not say whether it contains context, or contradicts itself about it |
 | `access-unknown`, `constant-unknown`, `usage-unknown` | the attribute is absent or has no known meaning; an InOut parameter stands for a tag that is not read |
 | `type-not-described` | the file names a type and does not describe it |
 | `alias-unresolved` | the target of an alias is not in the file |
@@ -84,7 +88,8 @@ r.Writable() // Read/Write as a whole, and known not to be a constant
   permits nothing**. The same holds for the constant.
 - An alias never has more access than its target.
 - The access of an InOut parameter is unknown, whatever is written there: it
-  stands for a tag that the caller of the program chooses.
+  stands for a tag that the caller of the program chooses. The same holds for
+  a usage with no known meaning, and for every alias to or with such a usage.
 - `Writable` is what the project declares. It is no promise of a controller,
   which has to be asked (`logix.Bind`), and it says nothing about program
   tags being reachable.

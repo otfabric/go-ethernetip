@@ -315,15 +315,20 @@ func validName(s string) bool {
 }
 
 // use returns the role of an element: its own, or that of the element it is
-// in.
-func use(el xml.StartElement, outer Use) Use {
-	switch attr(el, "Use") {
-	case "Target":
+// in. A role other than that of a target is noted: a file with one is not the
+// whole of a project.
+func (d *reader) use(el xml.StartElement, outer Use) Use {
+	switch s, ok := lookupAttr(el, "Use"); {
+	case !ok:
+		return outer
+	case s == "Target":
 		return UseTarget
-	case "Context":
+	case s == "Context":
+		d.p.context = true
 		return UseContext
 	default:
-		return outer
+		d.p.context = true
+		return UseUnspecified
 	}
 }
 
@@ -351,7 +356,16 @@ func (d *reader) file() error {
 			return err
 		}
 	}
-	d.p.ContainsContext = attr(root, "ContainsContext") == "true"
+	switch s, ok := lookupAttr(root, "ContainsContext"); {
+	case s == "true":
+		d.p.ContainsContext = Yes
+	case s == "false":
+		d.p.ContainsContext = No
+	case ok:
+		d.problem(Warning, ProblemContext, "", "the attribute ContainsContext is %.64q", s)
+	default:
+		d.problem(Info, ProblemContext, "", "the file does not say whether it contains context")
+	}
 	if d.p.SchemaRevision != "1.0" {
 		return d.fail(ErrUnsupported, "", "%q, not 1.0", d.p.SchemaRevision)
 	}
@@ -374,6 +388,9 @@ func (d *reader) file() error {
 	}
 	if !found {
 		return d.fail(ErrInvalid, "", "no element Controller")
+	}
+	if d.p.context && d.p.ContainsContext == No {
+		d.problem(Warning, ProblemContext, "", "the file says that it contains no context, and has parts that are not marked as a target")
 	}
 	return d.trailer()
 }
@@ -422,7 +439,7 @@ func (d *reader) trailer() error {
 
 func (d *reader) controller(el xml.StartElement) error {
 	c := &d.p.Controller
-	c.Line, c.Use = d.line(), use(el, UseUnspecified)
+	c.Line, c.Use = d.line(), d.use(el, UseUnspecified)
 	var err error
 	if c.Name, err = d.kept(el, "Name", ""); err != nil {
 		return err
@@ -442,29 +459,29 @@ func (d *reader) controller(el xml.StartElement) error {
 		c.Revision = major + "." + minor
 	}
 	return d.children(nil, func(el xml.StartElement) error {
-		u := use(el, c.Use)
+		u := d.use(el, c.Use)
 		switch name(el) {
 		case "Description":
 			return d.description(&c.Description)
 		case "DataTypes":
-			return d.each("DataType", func(el xml.StartElement) error { return d.dataType(el, use(el, u)) })
+			return d.each("DataType", func(el xml.StartElement) error { return d.dataType(el, d.use(el, u)) })
 		case "Tags":
 			return d.each("Tag", func(el xml.StartElement) error {
-				return d.tag(el, "", use(el, u), &d.p.Tags)
+				return d.tag(el, "", d.use(el, u), &d.p.Tags)
 			})
 		case "Programs":
-			return d.each("Program", func(el xml.StartElement) error { return d.program(el, use(el, u)) })
+			return d.each("Program", func(el xml.StartElement) error { return d.program(el, d.use(el, u)) })
 		case "AddOnInstructionDefinitions":
 			return d.children(nil, func(el xml.StartElement) error {
 				encoded := name(el) == "EncodedData" && attr(el, "EncodedType") == "AddOnInstructionDefinition"
 				if name(el) != "AddOnInstructionDefinition" && !encoded {
 					return d.skip(el)
 				}
-				return d.component(el, use(el, u), encoded, &d.p.Instructions)
+				return d.component(el, d.use(el, u), encoded, &d.p.Instructions)
 			})
 		case "Modules":
 			return d.each("Module", func(el xml.StartElement) error {
-				return d.component(el, use(el, u), false, &d.p.Modules)
+				return d.component(el, d.use(el, u), false, &d.p.Modules)
 			})
 		default:
 			return d.skip(el)
@@ -532,12 +549,18 @@ func (d *reader) member(el xml.StartElement, t *DataType) error {
 	if err := d.count(&d.members, 1, d.lim.Members, "members of data types"); err != nil {
 		return err
 	}
-	m := Member{Line: d.line(), Hidden: attr(el, "Hidden") == "true"}
+	m := Member{Line: d.line(), Hidden: true}
 	var err error
 	if m.Name, err = d.required(el, t.Name); err != nil {
 		return err
 	}
 	where := t.Name + "." + m.Name
+	switch s, ok := lookupAttr(el, "Hidden"); {
+	case !ok || s == "false":
+		m.Hidden = false
+	case s != "true":
+		return d.fail(ErrInvalid, where, "the attribute Hidden is %.64q", s)
+	}
 	if m.Type, err = d.kept(el, "DataType", where); err != nil {
 		return err
 	}
@@ -603,8 +626,8 @@ func (d *reader) program(el xml.StartElement, u Use) error {
 	if pr.Name, err = d.required(el, ""); err != nil {
 		return err
 	}
-	if attr(el, "Class") == "Safety" {
-		return d.exclude(pr.Name, "", "a safety program")
+	if why := class(el, "program"); why != "" {
+		return d.exclude(pr.Name, "", why)
 	}
 	err = d.children(nil, func(el xml.StartElement) error {
 		switch name(el) {
@@ -612,7 +635,7 @@ func (d *reader) program(el xml.StartElement, u Use) error {
 			return d.description(&pr.Description)
 		case "Tags":
 			return d.each("Tag", func(el xml.StartElement) error {
-				return d.tag(el, pr.Name, use(el, u), &pr.Tags)
+				return d.tag(el, pr.Name, d.use(el, u), &pr.Tags)
 			})
 		case "Routines":
 			return d.children(nil, d.skip)
@@ -627,9 +650,26 @@ func (d *reader) program(el xml.StartElement, u Use) error {
 	return nil
 }
 
-// exclude lists a tag or program that is left out and reads past it.
+// class returns why a tag or program is left out because of its class, "" if
+// it is not. A project without safety does not write the attribute.
+func class(el xml.StartElement, what string) string {
+	switch s, ok := lookupAttr(el, "Class"); {
+	case !ok || s == "Standard":
+		return ""
+	case s == "Safety":
+		return "a safety " + what
+	default:
+		return fmt.Sprintf("the class %.64q has no known meaning", s)
+	}
+}
+
+// exclude lists a tag or program that is left out and reads past it. Its name
+// stays taken: link compares it with those that are kept.
 func (d *reader) exclude(program, tag, reason string) error {
 	full := scoped(program, tag)
+	if _, ok := d.p.excluded[fold(full)]; ok {
+		return d.fail(ErrInvalid, full, "the name is used twice in its scope")
+	}
 	d.p.Excluded = append(d.p.Excluded, Exclusion{Name: full, Reason: reason, Line: d.line()})
 	d.p.excluded[fold(full)] = reason
 	return d.discard()
@@ -645,8 +685,8 @@ func (d *reader) tag(el xml.StartElement, program string, u Use, to *[]Tag) erro
 		return err
 	}
 	where := scoped(program, t.Name)
-	if attr(el, "Class") == "Safety" {
-		return d.exclude(program, t.Name, "a safety tag")
+	if why := class(el, "tag"); why != "" {
+		return d.exclude(program, t.Name, why)
 	}
 	switch kind := attr(el, "TagType"); kind {
 	case "Base":
@@ -688,9 +728,11 @@ func (d *reader) tag(el xml.StartElement, program string, u Use, to *[]Tag) erro
 	if err != nil {
 		return err
 	}
-	switch t.Usage = Usage(usage); t.Usage {
-	case UsageNone, UsageLocal, UsageInput, UsageOutput, UsagePublic:
-	case UsageInOut:
+	switch t.Usage = Usage(usage); {
+	case t.Usage.stores(program):
+	case program == "":
+		d.problem(Warning, ProblemUsage, where, "the usage %.64q of a tag of the controller has no known meaning", usage)
+	case t.Usage == UsageInOut:
 		d.problem(Info, ProblemUsage, where, "an InOut parameter stands for a tag that is not read")
 	default:
 		d.problem(Warning, ProblemUsage, where, "the usage %.64q has no known meaning", usage)

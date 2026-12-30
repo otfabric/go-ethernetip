@@ -57,6 +57,22 @@ func lookupError(err error, where, format string, args ...any) error {
 	return &Error{Where: where, Msg: fmt.Sprintf(format, args...), Err: err}
 }
 
+// stores reports whether a tag with this usage in a program, or in the
+// controller scope when program is empty, is known to have an external access
+// of its own. An InOut parameter stands for another tag, and what a usage
+// without a known meaning does is not known: the access that the file writes
+// for such a tag establishes nothing.
+func (u Usage) stores(program string) bool {
+	switch u {
+	case UsageNone:
+		return true
+	case UsageLocal, UsageInput, UsageOutput, UsagePublic:
+		return program != ""
+	default:
+		return false
+	}
+}
+
 // lookup follows the aliases in chain to name.
 func (p *Project) lookup(program, name string, chain []*Tag) (Reference, error) {
 	full := scoped(program, name)
@@ -96,8 +112,8 @@ func (p *Project) lookup(program, name string, chain []*Tag) (Reference, error) 
 func (p *Project) follow(program string, t *Tag, path string, chain []*Tag) (Reference, error) {
 	where := scoped(program, t.Name)
 	r := Reference{Program: program, Tag: t, Type: t.Type, Dims: t.Dims, Access: t.Access, Constant: t.Constant}
-	if t.Usage == UsageInOut {
-		r.Access = least(t.Access, AccessUnknown) // it is that of another tag
+	if !t.Usage.stores(program) {
+		r.Access = least(t.Access, AccessUnknown)
 	}
 	if t.Kind == TagAlias {
 		if slices.Contains(chain, t) {
@@ -110,7 +126,7 @@ func (p *Project) follow(program string, t *Tag, path string, chain []*Tag) (Ref
 		if err != nil {
 			return r, err
 		}
-		target.Access = least(t.Access, target.Access)
+		target.Access = least(r.Access, target.Access)
 		if t.Constant == Yes {
 			target.Constant = Yes
 		}
@@ -197,18 +213,24 @@ func (p *Project) whole(typ string) Access {
 // link checks the parts of the project against each other, once the whole
 // file is read.
 func (p *Project) link() error {
-	for i := range p.Instructions {
-		p.instructions[fold(p.Instructions[i].Name)] = true
-	}
 	if err := p.linkTypes(); err != nil {
 		return err
+	}
+	for i := range p.Instructions {
+		c := &p.Instructions[i]
+		_, typ := p.types[fold(c.Name)]
+		if c.Name != "" && (typ || p.instructions[fold(c.Name)]) {
+			return &Error{Line: c.Line, Where: c.Name, Msg: "the name is used twice", Err: ErrInvalid}
+		}
+		p.instructions[fold(c.Name)] = true
 	}
 	if err := p.linkTags("", p.Tags, p.tags); err != nil {
 		return err
 	}
 	for i := range p.Programs {
 		pr := &p.Programs[i]
-		if _, ok := p.programs[fold(pr.Name)]; ok {
+		_, twice := p.programs[fold(pr.Name)]
+		if _, ok := p.excluded[fold(scoped(pr.Name, ""))]; ok || twice {
 			return &Error{Line: pr.Line, Where: scoped(pr.Name, ""), Msg: "the name is used twice", Err: ErrInvalid}
 		}
 		p.programs[fold(pr.Name)] = pr
@@ -330,7 +352,8 @@ func (p *Project) tooDeep(t *DataType) error {
 func (p *Project) linkTags(program string, tags []Tag, to map[string]*Tag) error {
 	for i := range tags {
 		t := &tags[i]
-		if _, ok := to[fold(t.Name)]; ok {
+		_, twice := to[fold(t.Name)]
+		if _, ok := p.excluded[fold(scoped(program, t.Name))]; ok || twice {
 			return &Error{Line: t.Line, Where: scoped(program, t.Name), Msg: "the name is used twice in its scope", Err: ErrInvalid}
 		}
 		to[fold(t.Name)] = t

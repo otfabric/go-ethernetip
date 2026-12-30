@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -41,6 +42,9 @@ func TestNotAnL5XFile(t *testing.T) {
 }
 
 func TestContradictions(t *testing.T) {
+	instructions := func(name string) string {
+		return `<AddOnInstructionDefinitions><AddOnInstructionDefinition Name="` + name + `"/></AddOnInstructionDefinitions>`
+	}
 	bit := func(target, n string) string {
 		return memberOf("B"+n+target, "BIT", `Target="`+target+`" BitNumber="`+n+`"`)
 	}
@@ -56,6 +60,9 @@ func TestContradictions(t *testing.T) {
 		{types(dataType("A", memberOf("M[1]", "DINT", ""))), "Member has no valid name"},
 		{types(dataType("A", memberOf("M", "DINT", `Dimension="-1"`))), "the dimension"},
 		{types(dataType("A", memberOf("M", "DINT", `Dimension="1,2"`))), "the dimension"},
+		{types(dataType("A", memberOf("M", "DINT", `Hidden="1"`))), `the attribute Hidden is "1"`},
+		{types(dataType("A", "")) + instructions("a"), "used twice"},
+		{instructions("A") + instructions("a"), "used twice"},
 		{types(dataType("A", memberOf("M", "A", ""))), "contains itself"},
 		{types(dataType("A", memberOf("M", "B", "")) + dataType("B", memberOf("M", "a", `Dimension="2"`))), "contains itself"},
 		{types(dataType("A", memberOf("M", "BIT", ""))), "a BIT without its host"},
@@ -329,7 +336,8 @@ func TestUnknownAttributes(t *testing.T) {
 		"info access-unknown A: the file does not give the external access",
 		`warning access-unknown B: the external access "read/write" has no known meaning`,
 		`warning constant-unknown B: the attribute Constant is "1"`,
-		`warning usage-unknown B: the usage "Shared" has no known meaning`,
+		`warning usage-unknown B: the usage "Shared" of a tag of the controller has no known meaning`,
+		`warning usage-unknown P: the usage "Public" of a tag of the controller has no known meaning`,
 		"info type-not-described C: the file does not describe the data type FOO",
 	}
 	if got := problems(p); !reflect.DeepEqual(got, want) {
@@ -347,28 +355,146 @@ func TestUnknownAttributes(t *testing.T) {
 		}
 	}
 	q, err := Parse(strings.NewReader(`<RSLogix5000Content SchemaRevision="1.0" SoftwareRevision="99.00"><Controller/></RSLogix5000Content>`))
-	if err != nil || q.Complete() || q.Controller.Use != UseUnspecified || q.Problems[0].Code != ProblemRevision {
+	if err != nil || q.Complete() || q.Controller.Use != UseUnspecified || q.Problems[0].Code != ProblemContext || q.Problems[1].Code != ProblemRevision {
 		t.Errorf("%+v, %v", q, err)
 	}
 }
 
-// An InOut parameter is passed by reference: the file does not say which
-// storage it stands for, so nothing is permitted, whatever its own access is.
-func TestInOutPermitsNothing(t *testing.T) {
-	p := project(t, `<Programs><Program Name="M">`+tags(baseTag("P", "DINT", `Usage="InOut"`, "")+
-		baseTag("Q", "DINT", `Usage="Input"`, "")+aliasTag("A", "P")+
-		`<Tag Name="N" TagType="Base" DataType="DINT" Usage="InOut" Constant="false" ExternalAccess="None"/>`)+`</Program></Programs>`)
-	if got := problems(p); len(got) != 2 || got[0] != "info usage-unknown Program:M.P: an InOut parameter stands for a tag that is not read" {
-		t.Errorf("problems %q", got)
+// An InOut parameter stands for a tag that the file does not name, and what a
+// usage without a known meaning does is not known. Whatever access the file
+// writes for such a tag, and wherever it is on the way, nothing is permitted.
+func TestUsagePermitsNothing(t *testing.T) {
+	alias := func(name, target, more string) string {
+		return `<Tag Name="` + name + `" TagType="Alias" AliasFor="` + target + `" ExternalAccess="Read/Write" ` + more + `/>`
 	}
-	for name, want := range map[string]Access{"P": AccessUnknown, "A": AccessUnknown, "N": AccessNone, "Q": AccessReadWrite} {
+	p := project(t, types(dataType("Pair", memberOf("X", "DINT", "")+memberOf("Y", "DINT", "")))+
+		tags(baseTag("G", "DINT", "", "")+baseTag("GU", "DINT", `Usage="Public"`, "")+alias("GA", "G", `Usage="InOut"`))+
+		`<Programs><Program Name="M">`+tags(
+		baseTag("Q", "DINT", `Usage="Input"`, "")+baseTag("L", "DINT", `Usage="Local"`, "")+
+			baseTag("P", "Pair", `Usage="InOut"`, "")+baseTag("S", "DINT", `Usage="Shared"`, "")+baseTag("C", "DINT", `Usage="inout"`, "")+
+			`<Tag Name="N" TagType="Base" DataType="DINT" Usage="InOut" Constant="false" ExternalAccess="None"/>`+
+			alias("AP", "P", "")+alias("AX", "P.X", "")+alias("AAX", "AP.X", "")+alias("AS", "S", "")+ // to such a tag
+			alias("IG", "G", `Usage="InOut"`)+alias("IQ", "Q", `Usage="InOut" Constant="false"`)+alias("SQ", "Q", `Usage="Shared"`)+ // itself one
+			alias("AIG", "IG", "")+alias("OQ", "Q", `Usage="Output"`))+`</Program></Programs>`)
+	for name, want := range map[string]Access{
+		"Q": AccessReadWrite, "Q.3": AccessReadWrite, "L": AccessReadWrite, "G": AccessReadWrite, "OQ": AccessReadWrite,
+		"P": AccessUnknown, "P.X": AccessUnknown, "P.X.3": AccessUnknown, "S": AccessUnknown, "C": AccessUnknown, "N": AccessNone,
+		"AP": AccessUnknown, "AP.Y": AccessUnknown, "AX": AccessUnknown, "AAX": AccessUnknown, "AS": AccessUnknown,
+		"IG": AccessUnknown, "IQ": AccessUnknown, "IQ.3": AccessUnknown, "SQ": AccessUnknown, "AIG": AccessUnknown,
+		"GU": AccessUnknown, "GA": AccessUnknown,
+	} {
 		r, err := p.Lookup("M", name)
-		if err != nil || r.Access != want || r.Writable() != (name == "Q") {
-			t.Errorf("%s: %+v, %v", name, r, err)
+		if err != nil || r.Access != want || r.Writable() != (want == AccessReadWrite) {
+			t.Errorf("%s: %v, writable %v, %v; want %v", name, r.Access, r.Writable(), err, want)
+		}
+		if x, ok := p.Tag("M", name); ok && x.Target != nil && x.Target.Access != want {
+			t.Errorf("%s: target %v", name, x.Target.Access)
 		}
 	}
-	if tag(t, p, "M", "P").Access != AccessReadWrite {
+	for name, want := range map[string]string{
+		"Program:M.P":  "info usage-unknown Program:M.P: an InOut parameter stands for a tag that is not read",
+		"Program:M.IG": "info usage-unknown Program:M.IG: an InOut parameter stands for a tag that is not read",
+		"Program:M.S":  `warning usage-unknown Program:M.S: the usage "Shared" has no known meaning`,
+		"GU":           `warning usage-unknown GU: the usage "Public" of a tag of the controller has no known meaning`,
+	} {
+		if !slices.Contains(problems(p), want) {
+			t.Errorf("%s: no problem in %q", name, problems(p))
+		}
+	}
+	if tag(t, p, "M", "P").Access != AccessReadWrite || tag(t, p, "M", "IG").Access != AccessReadWrite {
 		t.Error("the declaration has lost its own access")
+	}
+}
+
+// What is left out keeps its name: another declaration with it is a
+// contradiction, in either order, and also when both are left out.
+func TestExcludedNamesAreTaken(t *testing.T) {
+	inProgram := func(s string) string { return `<Programs><Program Name="M">` + tags(s) + `</Program></Programs>` }
+	kept := baseTag("Speed", "DINT", "", "")
+	program := `<Program Name="Main"/>`
+	for what, left := range map[string]string{
+		"safety":        baseTag("SPEED", "DINT", `Class="Safety"`, ""),
+		"unknown class": baseTag("speed", "DINT", `Class="Other"`, ""),
+		"unknown kind":  `<Tag Name="Speed" TagType="Ghost"/>`,
+		"alias":         `<Tag Name="Speed" TagType="Alias" AliasFor="X" Class="Safety"/>`,
+	} {
+		for order, both := range map[string]string{"after": kept + left, "before": left + kept, "twice": left + left} {
+			fails(t, fileStart+tags(both)+fileEnd, ErrInvalid, "used twice in its scope")
+			fails(t, fileStart+inProgram(both)+fileEnd, ErrInvalid, "used twice in its scope")
+			if t.Failed() {
+				t.Fatalf("%s, %s", what, order)
+			}
+		}
+		// The same name in another scope is another tag, as for any tag.
+		p := project(t, tags(kept)+inProgram(left))
+		if r, err := p.Lookup("", "Speed"); err != nil || !r.Writable() {
+			t.Errorf("%s: %+v, %v", what, r, err)
+		}
+		if _, err := p.Lookup("M", "Speed"); !errors.Is(err, ErrUnresolved) {
+			t.Errorf("%s: the tag that is left out in the program: %v", what, err)
+		}
+	}
+	for _, left := range []string{`<Program Name="MAIN" Class="Safety"/>`, `<Program Name="main" Class="Other"/>`} {
+		for _, both := range []string{program + left, left + program, left + left} {
+			fails(t, fileStart+"<Programs>"+both+"</Programs>"+fileEnd, ErrInvalid, "used twice")
+		}
+	}
+}
+
+// A class without a known meaning is not taken for the standard one.
+func TestUnknownClass(t *testing.T) {
+	p := project(t, tags(baseTag("A", "DINT", `Class="safety"`, "")+baseTag("B", "DINT", `Class=""`, "")+baseTag("C", "DINT", `Class="Standard"`, ""))+
+		`<Programs><Program Name="M" Class="Other"/></Programs>`)
+	want := []Exclusion{
+		{"A", `the class "safety" has no known meaning`, 1}, {"B", `the class "" has no known meaning`, 1},
+		{"Program:M", `the class "Other" has no known meaning`, 1},
+	}
+	if !reflect.DeepEqual(p.Excluded, want) || len(p.Tags) != 1 || len(p.Programs) != 0 {
+		t.Errorf("%+v", p.Excluded)
+	}
+}
+
+// Only a file that says so is the whole of a project.
+func TestComplete(t *testing.T) {
+	const missing = "info alias-unresolved A: the target X: no tag \"X\""
+	for _, tc := range []struct {
+		root, controller, content string
+		complete                  bool
+		contains                  Flag
+		problem                   string
+	}{
+		{`TargetType="Controller" ContainsContext="false"`, `Use="Target"`, "", true, No, ""},
+		{`TargetType="Controller" ContainsContext="true"`, `Use="Target"`, "", false, Yes, ""},
+		{`TargetType="Controller"`, `Use="Target"`, "", false, Unknown, "info context-unknown : the file does not say whether it contains context"},
+		{`TargetType="Controller" ContainsContext=""`, `Use="Target"`, "", false, Unknown, `warning context-unknown : the attribute ContainsContext is ""`},
+		{`TargetType="Controller" ContainsContext="False"`, `Use="Target"`, "", false, Unknown, `warning context-unknown : the attribute ContainsContext is "False"`},
+		{`TargetType="Controller" ContainsContext="0"`, `Use="Target"`, "", false, Unknown, `warning context-unknown : the attribute ContainsContext is "0"`},
+		{`ContainsContext="false"`, `Use="Target"`, "", false, No, ""},
+		{`TargetType="controller" ContainsContext="false"`, `Use="Target"`, "", false, No, ""},
+		{`TargetType="Program" ContainsContext="false"`, `Use="Target"`, "", false, No, ""},
+		{`TargetType="Controller" ContainsContext="false"`, "", "", false, No, ""},
+		{`TargetType="Controller" ContainsContext="false"`, `Use="Context"`, "", false, No, "not marked as a target"},
+		{`TargetType="Controller" ContainsContext="false"`, `Use="Other"`, "", false, No, "not marked as a target"},
+		{`TargetType="Controller" ContainsContext="false"`, `Use="Target"`, `<DataTypes Use="Context"/>`, false, No, "not marked as a target"},
+		{`TargetType="Controller" ContainsContext="false"`, `Use="Target"`, `<Modules><Module Name="L" Use="Context"/></Modules>`, false, No, "not marked as a target"},
+		{`TargetType="Controller" ContainsContext="false"`, `Use="Target"`, `<Modules><Module Name="L" Use="Target"/></Modules>`, true, No, ""},
+	} {
+		p, err := Parse(strings.NewReader(`<RSLogix5000Content SchemaRevision="1.0" SoftwareRevision="35.00" ` + tc.root + `><Controller ` + tc.controller + `>` +
+			tc.content + tags(aliasTag("A", "X")) + fileEnd))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.Complete() != tc.complete || p.ContainsContext != tc.contains {
+			t.Errorf("%s, %s, %s: complete %v, context %v", tc.root, tc.controller, tc.content, p.Complete(), p.ContainsContext)
+		}
+		all := strings.Join(problems(p), "\n")
+		if !strings.Contains(all, tc.problem) || strings.Contains(all, "context-unknown") != (tc.problem != "") {
+			t.Errorf("%s, %s: %s", tc.root, tc.controller, all)
+		}
+		// Without a whole project, a missing name is no contradiction.
+		if strings.Contains(all, missing) == tc.complete {
+			t.Errorf("%s, %s: %s", tc.root, tc.controller, all)
+		}
 	}
 }
 

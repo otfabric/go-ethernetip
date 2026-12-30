@@ -41,9 +41,10 @@ type Project struct {
 	// "Program", "DataType", ...).
 	TargetType string
 	TargetName string
-	// ContainsContext says that the file has components that are there only
-	// because the target refers to them ([UseContext]).
-	ContainsContext bool
+	// ContainsContext says whether the file has components that are there
+	// only because the target refers to them ([UseContext]). It is Unknown
+	// when the file does not say it as "true" or "false".
+	ContainsContext Flag
 
 	Controller Controller
 	Types      []DataType
@@ -69,6 +70,7 @@ type Project struct {
 	instructions map[string]bool
 	excluded     map[string]string
 	limits       Limits
+	context      bool // a part is there as context, or may be
 }
 
 // Source says which file a project was read from.
@@ -79,11 +81,16 @@ type Source struct {
 	Size int64
 }
 
-// Complete reports whether the file is the export of a whole controller. Any
-// other file is a part of a project: that it does not declare a name does not
-// mean that the project does not.
+// Complete reports whether the file says that it is the export of a whole
+// controller: its target is the controller, and nothing in it is there as
+// context. Any other file, one that does not say so included, is taken for a
+// part of a project: that it does not declare a name does not mean that the
+// project does not.
+//
+// A complete project can still have parts that were left out: they are in
+// Excluded and Skipped.
 func (p *Project) Complete() bool {
-	return p.TargetType == "Controller" && !p.ContainsContext
+	return p.TargetType == "Controller" && p.ContainsContext == No && p.Controller.Use == UseTarget && !p.context
 }
 
 // Use is the role of a component in an export.
@@ -379,6 +386,10 @@ const (
 	// ProblemRevision: no export of this software revision is among the
 	// tests of the package.
 	ProblemRevision = "untested-revision"
+	// ProblemContext: the file does not say whether it has components that
+	// are there as context only, or contradicts itself about it, so it is
+	// not taken for a whole project.
+	ProblemContext = "context-unknown"
 	// ProblemAccess: the external access is absent or has no known meaning.
 	ProblemAccess = "access-unknown"
 	// ProblemConstant: the attribute Constant is neither true nor false.
