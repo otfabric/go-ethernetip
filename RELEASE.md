@@ -46,6 +46,14 @@ controller. In work: the second milestone of
   a hidden member is marked and not writable (`Reference.Hidden`).
 - **logix**: `BindReadOnly` and `ReadBinding`, a binding that cannot write.
 
+### Fixed
+
+- **client**: `Client.ForwardClose` and `Conn.Close` take the reply of a
+  recorded Logix controller that repeats the triad and the path size of the
+  request and has no application reply. They returned `ErrProtocol`, although
+  the connection was closed. Any other reply that does not decode still is
+  `ErrProtocol`, and `cip.DecodeForwardCloseReply` is unchanged.
+
 ---
 
 ## v0.22.0

@@ -100,6 +100,44 @@ func TestDefinitionRoundTrip(t *testing.T) {
 	}
 }
 
+// Shapes that recorded controllers send and the emulation does not write
+// (testdata/captures/README.md, "Tag lists and templates"), with made-up
+// names: a suffix of one pair of letters per member; a module-defined type
+// that names a bit of a visible member; an array of BOOL as an array of
+// DWORD whose info counts DWORDs; the size padded to four octets.
+func TestRecordedDefinitionShapes(t *testing.T) {
+	def := cat(
+		le16(0), le16(0x00C3), le32(0),
+		le16(2), le16(0x00C1), le32(0),
+		le16(13), le16(0x20D3), le32(4),
+		[]byte("XX:Module:C:0;iCAAAFA\x00Config\x00Enable\x00Flags\x00"))
+	name, ms, err := parseDefinition(def, 3)
+	if err != nil || name != "XX:Module:C:0" {
+		t.Fatalf("%q %v", name, err)
+	}
+	want := []Member{
+		{Name: "Config", Type: NewAtomicType(cip.TypeINT, 0, 0)},
+		{Name: "Enable", Type: NewAtomicType(cip.TypeBOOL, 0, 0), Info: 2},
+		{Name: "Flags", Type: NewAtomicType(cip.TypeDWORD, 1, 0), Info: 13, Offset: 4},
+	}
+	if !reflect.DeepEqual(ms, want) {
+		t.Fatalf("%+v", ms)
+	}
+	tm := Template{ID: 0x123, Name: name, Size: 56, Members: ms}
+	v := make([]byte, 56)
+	v[0], v[4+4*12] = 1<<2, 0x80
+	fs, err := tm.Decode(v, nil)
+	if err != nil || len(fs) != 3 || fs[0].Name != "Config" || fs[1].Name != "Enable" || fs[2].Name != "Flags" {
+		t.Fatalf("%+v %v", fs, err)
+	}
+	if on, err := fs[1].Value.Bool(0); err != nil || !on {
+		t.Errorf("Enable %v %v", on, err)
+	}
+	if fs[2].Value.Count != 13 || len(fs[2].Value.Data) != 52 || fs[2].Value.Data[48] != 0x80 {
+		t.Errorf("Flags %+v", fs[2].Value)
+	}
+}
+
 func TestStringTemplateDecode(t *testing.T) {
 	v, _ := Strings("abc")
 	f, err := StringTemplate.Decode(v.Data, nil)

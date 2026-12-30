@@ -126,6 +126,40 @@ func TestCaptureListIdentity1756ENBT(t *testing.T) {
 	}
 }
 
+// The ListIdentity reply that identifies the MicroLogix 1400 of
+// unknown_micrologix-1400_pccc-execute: the committed file starts after it,
+// a longer copy of the same traffic (not committed, see
+// testdata/captures/README.md) holds it.
+func TestLocalCaptureListIdentityMicroLogix1400(t *testing.T) {
+	r, ok := capture.Get(recordings(t), "malcolm-enip")
+	if !ok {
+		t.Skipf("malcolm-enip is not committed: set %s to a directory that holds it", capture.LocalEnv)
+	}
+	_, m, ok := r.Frame(2470)
+	if !ok {
+		t.Fatal("no frame 2470")
+	}
+	p, err := encap.Decode(m.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, err := encap.DecodeCPF(p.Data)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("items %+v %v", items, err)
+	}
+	id, err := encap.DecodeIdentityItem(items[0].Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i := id.Identity; i.VendorID != 1 || i.DeviceType != cip.DeviceTypePLC || i.ProductCode != 90 || i.Revision != (cip.Revision{Major: 2, Minor: 15}) ||
+		i.SerialNumber == 0 || i.ProductName != "1766-L32BWAA B/15.00" {
+		t.Errorf("%+v", id)
+	}
+	if b, err := id.Encode(); err != nil || !bytes.Equal(b, items[0].Data) {
+		t.Errorf("identity encodes to % x, %v", b, err)
+	}
+}
+
 // ListServices, ListInterfaces and RegisterSession replies of the
 // ControlLogix's EtherNet/IP module and of the target in rockwell-originator_unknown_forward-open-class1.
 func TestCaptureSessionCommands(t *testing.T) {

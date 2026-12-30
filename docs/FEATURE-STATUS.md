@@ -46,7 +46,7 @@ Status words, as in INTEROPERABILITY.md:
 | Logix external access in the tag list (`WithExternalAccess`), and the check before a binding's write | Interop verified | read/write, read-only (cB-Sigma's enip) and a server that does not tell it (ab_server); no reference has a value of unknown meaning |
 | Logix polling (`Poll`) | Tested | |
 | Instance addressing (Symbol object) | Implemented | emulation only |
-| Logix I/O module tag names (`Local:1:I.Data[0]`) | Implemented | sent as one symbol, as pycomm3 and libplctag do; no controller recording or interop peer with module tags |
+| Logix I/O module tag names (`Local:1:I.Data[0]`) | Implemented | sent as one symbol, as pycomm3 and libplctag do; a recorded controller lists its module tags so, no recording or interop peer reads one by name |
 | Emulation access checks (`CheckRead`, `CheckWrite`) | Implemented | |
 | Per-connection multicast interface (`IOConfig.MulticastInterface`) | Tested | end-to-end on the loopback interface; one host interface per test runner |
 | EDS: parser, views, validation, formatting, code generation | Implemented | fuzzed; parses cpppo 5.8.0's generated EDS (interop suite); no conformance corpus to verify it against |

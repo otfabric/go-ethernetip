@@ -1,8 +1,11 @@
 {
   "schema": 1,
   "results": {
-    "pass": "the test requires it and it holds",
-    "differs": "a known, pinned difference (see difference)",
+    "pass": "the test requires it and it holds. In a replay: direct, the recorded request and reply unchanged but for the fields a peer chooses itself (README.md, Comparison rules)",
+    "adapted": "adapted replay: it holds with recorded values put into another order or another service than was recorded, because our side asks in another way",
+    "derived": "derived fixture: it holds with replies reconstructed from other recorded messages; no recorded peer gave them",
+    "differs": "a known difference, pinned to the exact answer (see difference)",
+    "skipped": "not performed: a step it depends on was refused (see difference)",
     "n/a": "not applicable: no such role, or the recording holds no reply",
     "unverified": "the recording holds too little to decide"
   },
@@ -267,9 +270,9 @@
       "message": "Template object: Get_Attributes_All and Read Template of COUNTER (0x0F82) and TIMER (0x0F83)",
       "requestEncoding": "pass",
       "responseDecoding": "pass",
-      "clientReplay": "pass",
+      "clientReplay": "adapted",
       "serverParity": "unverified",
-      "difference": "fixed in v0.6.0: the client asked Read Template for words×4 − 23 octets, 3 fewer than the definition the controller holds and RSLogix 5000 asks for (words×4 − 20); the controller's definition names the structure without the ';n…' suffix the emulation writes; Get_Attributes_All of a template is not implemented (its third attribute is not identified)",
+      "difference": "fixed in v0.6.0: the client asked Read Template for words×4 − 23 octets, 3 fewer than the definition the controller holds and RSLogix 5000 asks for (words×4 − 20); the controller's definition names the structure without the ';n…' suffix the emulation writes; Get_Attributes_All of a template is not implemented (its third attribute is not identified); the client's Get_Attribute_List is answered with the values of the recorded Get_Attributes_All, its Read Template as recorded",
       "tests": [
         "logix TestCaptureTemplatesOf1756L63"
       ]
@@ -420,7 +423,7 @@
       "frames": [
         475
       ],
-      "device": "MicroLogix 1400 (1766-LEC)",
+      "device": "MicroLogix 1400 1766-L32BWAA B/15.00",
       "class": "A",
       "message": "Forward_Open whose reserved octets are non-zero; PCCC Execute",
       "requestEncoding": "differs",
@@ -431,6 +434,240 @@
       "tests": [
         "cip TestCapturesDecode",
         "server TestCaptureReplayMatchesMicro850AndMicroLogix"
+      ]
+    },
+    {
+      "id": "logix-tag-list",
+      "file": "logix-discovery",
+      "local": true,
+      "frames": [
+        34,
+        36
+      ],
+      "device": "Logix controller with 1769 I/O, not identified",
+      "class": "C",
+      "message": "Get_Instance_Attribute_List (0x55) of the controller and of a program, attributes 2, 7, 8, 1",
+      "requestEncoding": "pass",
+      "responseDecoding": "pass",
+      "clientReplay": "adapted",
+      "serverParity": "differs",
+      "difference": "client: asks for attributes 1, 2 and 8, the recorded client for 2, 7, 8 and 1; server: without a tag it refuses with 0x05; the emulation, given the tags of atomic types, answers with their names, types and dimensions, but 0 for attribute 7 and no bit position of a BOOL",
+      "tests": [
+        "cip TestCapturesDecode",
+        "logix TestLocalCaptureDiscovery",
+        "logix TestLocalCaptureTagServerLists",
+        "server TestLocalCaptureReplayLogixDiscovery"
+      ]
+    },
+    {
+      "id": "logix-module-templates",
+      "file": "logix-discovery",
+      "local": true,
+      "frames": [
+        38,
+        40,
+        42,
+        44,
+        46,
+        48,
+        50,
+        52
+      ],
+      "device": "Logix controller with 1769 I/O, not identified",
+      "class": "C",
+      "message": "four module-defined templates: Get_Attributes_All, Read Template",
+      "requestEncoding": "pass",
+      "responseDecoding": "pass",
+      "clientReplay": "adapted",
+      "serverParity": "differs",
+      "difference": "client: Read Template as recorded, its Get_Attribute_List answered with the values of the recorded Get_Attributes_All; server: refuses with 0x05; the emulation has no Get_Attributes_All of a template and writes \";n\" after a name (regression)",
+      "tests": [
+        "cip TestCapturesDecode",
+        "logix TestLocalCaptureDiscovery",
+        "server TestLocalCaptureReplayLogixDiscovery"
+      ],
+      "regression": [
+        "logix TestTagServerServiceNotSupported",
+        "logix TestRecordedDefinitionShapes",
+        "logix TestDefinitionRoundTrip"
+      ]
+    },
+    {
+      "id": "logix-class3-connection-point",
+      "file": "logix-discovery",
+      "local": true,
+      "frames": [
+        32,
+        56
+      ],
+      "device": "Logix controller with 1769 I/O, not identified",
+      "class": "C",
+      "message": "Class 3 Forward_Open to the Message Router with a connection point",
+      "requestEncoding": "pass",
+      "responseDecoding": "pass",
+      "clientReplay": "pass",
+      "serverParity": "differs",
+      "difference": "the server refuses the connection point: 0x01 / 0x0315, and with it the connection",
+      "tests": [
+        "cip TestCapturesDecode",
+        "server TestLocalCaptureReplayLogixDiscovery",
+        "client TestLocalCaptureReplayClientForwardClose"
+      ]
+    },
+    {
+      "id": "logix-connected-discovery",
+      "file": "logix-discovery",
+      "local": true,
+      "frames": [
+        58,
+        60,
+        64,
+        72,
+        89
+      ],
+      "device": "Logix controller with 1769 I/O, not identified",
+      "class": "C",
+      "message": "on the Class 3 connection: Symbol attributes 3 and 6, class 0x68, polling by address (class 0x72)",
+      "requestEncoding": "pass",
+      "responseDecoding": "pass",
+      "clientReplay": "n/a",
+      "serverParity": "skipped",
+      "difference": "server: the connection was never opened (logix-class3-connection-point)",
+      "tests": [
+        "cip TestCapturesDecode",
+        "server TestLocalCaptureReplayLogixDiscovery"
+      ]
+    },
+    {
+      "id": "logix-forward-close-size",
+      "file": "logix-discovery",
+      "local": true,
+      "frames": [
+        54
+      ],
+      "device": "Logix controller with 1769 I/O, not identified",
+      "class": "C",
+      "message": "Forward_Close whose reply gives the size of the request's path as that of an application reply, and has none",
+      "requestEncoding": "pass",
+      "responseDecoding": "differs",
+      "clientReplay": "pass",
+      "serverParity": "skipped",
+      "difference": "cip.DecodeForwardCloseReply refuses the reply as truncated; client.ForwardClose takes it when it repeats the triad and the path size of the request (since v0.23.0); server: the connection was never opened (logix-class3-connection-point), so it answers 0x01 / 0x0107, which says nothing about its reply to a close",
+      "tests": [
+        "cip TestCapturesDecode",
+        "client TestLocalCaptureReplayClientForwardClose",
+        "server TestLocalCaptureReplayLogixDiscovery"
+      ],
+      "regression": [
+        "cip TestForwardClose",
+        "client TestForwardOpenReplyChecks"
+      ]
+    },
+    {
+      "id": "logix-write-fragmented-member",
+      "file": "logix-discovery-write",
+      "local": true,
+      "frames": [
+        239
+      ],
+      "device": "Logix controller with 1769 I/O, not identified",
+      "class": "C",
+      "message": "Write Tag Fragmented (0x53) by Symbol instance and member number",
+      "requestEncoding": "pass",
+      "responseDecoding": "pass",
+      "clientReplay": "n/a",
+      "serverParity": "skipped",
+      "difference": "server: its connection was never opened; the client writes members by name, and the emulation refuses a member number with 0x04 (regression)",
+      "tests": [
+        "cip TestCapturesDecode",
+        "server TestLocalCaptureReplayLogixDiscovery"
+      ],
+      "regression": [
+        "logix TestTagServerMemberNumber"
+      ]
+    },
+    {
+      "id": "identity-1756-l61",
+      "file": "malcolm-enip",
+      "local": true,
+      "frames": [
+        13546,
+        171545
+      ],
+      "device": "1756-L61/B 16.20; 1756-ENBT/A 4.3",
+      "class": "A",
+      "message": "Identity Get_Attributes_All",
+      "requestEncoding": "pass",
+      "responseDecoding": "pass",
+      "clientReplay": "n/a",
+      "serverParity": "n/a",
+      "tests": [
+        "cip TestCapturesDecode",
+        "cip TestLocalCaptureIdentity1756L61"
+      ]
+    },
+    {
+      "id": "listidentity-micrologix-1400",
+      "file": "malcolm-enip",
+      "local": true,
+      "frames": [
+        2470
+      ],
+      "device": "MicroLogix 1400 1766-L32BWAA B/15.00",
+      "class": "A",
+      "message": "ListIdentity",
+      "requestEncoding": "pass",
+      "responseDecoding": "pass",
+      "clientReplay": "n/a",
+      "serverParity": "n/a",
+      "tests": [
+        "encap TestLocalCaptureListIdentityMicroLogix1400"
+      ]
+    },
+    {
+      "id": "logix-download-templates",
+      "file": "malcolm-enip",
+      "local": true,
+      "frames": [
+        398283,
+        398285,
+        398287,
+        398289,
+        398291
+      ],
+      "device": "1756-L61/B 16.20",
+      "class": "A",
+      "message": "ten templates written in one project download (Create, Set_Attribute_List, Write Template 0x4D)",
+      "requestEncoding": "pass",
+      "responseDecoding": "pass",
+      "clientReplay": "derived",
+      "serverParity": "n/a",
+      "difference": "client: the written definitions served as the answers to Read Template; the controller was not asked for them. Includes a template member that is an array of BOOL, not a tag of that type",
+      "tests": [
+        "cip TestCapturesDecode",
+        "logix TestLocalCaptureDownloadedTemplates"
+      ],
+      "regression": [
+        "logix TestRecordedDefinitionShapes",
+        "logix TestCaptureDownloadScope"
+      ]
+    },
+    {
+      "id": "large-forward-open",
+      "file": "large-forward-open",
+      "local": true,
+      "frames": [
+        1
+      ],
+      "device": "not identified",
+      "class": "C",
+      "message": "Large_Forward_Open request, Class 1, 1060 octets T->O",
+      "requestEncoding": "pass",
+      "responseDecoding": "n/a",
+      "clientReplay": "n/a",
+      "serverParity": "n/a",
+      "tests": [
+        "cip TestLocalCaptureLargeForwardOpen"
       ]
     }
   ]

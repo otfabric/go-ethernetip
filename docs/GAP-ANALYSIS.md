@@ -93,6 +93,7 @@ known, 971 not applicable. No run of our stack on v0.10.6 is recorded.
 | `TypeEncode_CIPRW.pdf` (named on page 34 of 1756-PM020H) | Not read, same reason | How the structure handle is calculated |
 | Three L5X exports, see [testdata/l5x](../testdata/l5x/README.md) | In the repository | What Studio 5000 34, 35 and 36 write |
 | Recordings | In the repository | TIMER and COUNTER templates of a 1756-L63 (class A); class 0xAC answered by Logix-like targets (class C) |
+| Recordings that may not be committed | [Examined](../testdata/captures/README.md#examined-and-not-committed), read by tests when they are at hand | Tag lists and module-defined templates of an unidentified Logix controller (class C); templates RSLogix 5000 writes to a 1756-L61 of firmware 16.20 (class A) |
 
 What 1756-PM020H says and the library does not use yet:
 
@@ -296,3 +297,38 @@ No work until a source or a need appears.
 Change detection and aliases have no independent implementation on the
 other side. They are verified against the manual and by our own ends, and
 the documents will say so.
+
+## 7. What Wireshark dissects and the library does not
+
+A comparison on 2026-12-30 of the dissectors for EtherNet/IP, CIP, CIP
+Motion, CIP Safety and PCCC of Wireshark (revision `f5ed489a`) with the
+library. Wireshark is a decoder written by others, not a specification: a
+row is a lead, and work on it needs a source of its own that
+[AGENTS.md](../AGENTS.md) accepts. It is also GPL: nothing of it is copied
+here. No row widens a milestone of the roadmap.
+
+| Priority | Area | Wireshark has, the library has not |
+|---|---|---|
+| P0 | Logix objects and services | nothing found. The Symbol, Template and Program Name objects, 0x55 replies and template definitions are decoded by the library and not by Wireshark. General status codes: none missing |
+| P1 | Connection Manager | Concurrent Forward_Open and Forward_Close (0x5C, 0x5E); the contents of Get_Connection_Data, Search_Connection_Data and Get_Connection_Owner (0x56, 0x57, 0x5A), which are names in the catalog only |
+| P1 | Extended status of the Connection Manager | names for 0x031F, 0x0801 to 0x080F (safety) and 0x0916 to 0x091B (ingress and egress). The number is always reported; only its name is missing |
+| P1 | Path segments | the key of format 5 (with a serial number), 32-bit class and attribute, extended logical segments, the symbolic forms of segment 0x60, data type segments in a path, the contents of the safety network segment. The decoder refuses the forms it does not know (`cip.ErrMalformed`) or keeps their octets |
+| P1 | Encapsulation | command 0xC8 (start of DTLS) and status 0x6A; items 0x0086, 0x0087, 0x0088 and 0x8003. An unknown item is kept as octets |
+| P1 | PCCC | commands, functions, file types and status codes of the PCCC object (0x67). The library carries PCCC as octets (parked, P7) |
+| P1 | Class 1 I/O | no difference for Class 0/1 data; Wireshark names the fields of CIP Motion and Safety data, see P3 |
+| P2 | DLR | the DLR object's attributes and the ring's own Ethernet frames, which do not reach a TCP or UDP library |
+| P2 | QoS, File, Parameter, Time Sync, LLDP | attributes and services decoded by name; the library reads them as octets by number (parked, P6) |
+| P2 | TCP/IP Interface, Ethernet Link | attributes added in later editions (ports, address conflicts, quick connect, interface counters) by name |
+| P2 | Other objects | names of the classes 0x45, 0x49 to 0x5C, 0x67, 0xF9, 0xFA, 0x100 to 0x108 and 0x10B to 0x113; services of Connection Configuration (0xF3) and Modbus (0x44); device types 0x30 and 0x33 to 0x3E; energy and redundancy (PRP, HSR) objects |
+| P3 | CIP Motion | the Motion Axis object and its cyclic data. For recognition only |
+| P3 | CIP Safety | Safety Supervisor and Validator, the safety forms of Forward_Open and of I/O data. For recognition only: a safety function needs a certified stack |
+
+What the examined recordings show and neither the library nor its
+emulation does, next to section 5:
+
+| Gap | Source | Milestone |
+|---|---|---|
+| The server refuses a Class 3 Forward_Open to `@2/1` with a connection point, which a Logix controller accepts | rec (class C, not committed) | — |
+| The emulation answers 0 for Symbol attribute 7; a controller answers the octets of an element | rec (class A and C, not committed) | with L11 |
+| The emulation gives a BOOL tag no bit position, writes no letters after a type's name, and takes no member number | rec (class C, not committed) | with L11, if a client needs it |
+| No recording has the external access of a tag, an alias, an Add-On-Defined type or a tag list in several replies | — | [a project with its recording](../testdata/captures/README.md#a-project-with-its-recording) |

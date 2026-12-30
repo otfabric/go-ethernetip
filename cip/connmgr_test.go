@@ -400,6 +400,13 @@ func TestForwardClose(t *testing.T) {
 	if _, err := cip.DecodeForwardCloseReply(b[:11]); !errors.Is(err, cip.ErrTruncated) {
 		t.Errorf("truncated reply: %v", err)
 	}
+	// A size without the application reply it names is truncated, also when
+	// it is the one a recorded controller sends: only client.ForwardClose,
+	// which knows the request, takes that.
+	b = unhex(t, "0100 3713 21436587 03 00")
+	if got, err := cip.DecodeForwardCloseReply(b); !errors.Is(err, cip.ErrTruncated) || got.Triad != fc.Triad {
+		t.Errorf("size without application reply = %+v, %v", got, err)
+	}
 }
 
 func TestUnconnectedSend(t *testing.T) {

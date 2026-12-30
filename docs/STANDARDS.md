@@ -29,6 +29,15 @@ The implementation is built from:
   and Connection Manager extended status names, no code used), and
   `make generate` refuses an entry without one.
 
+Wireshark serves as a second, independent decoder: the counts and fields of
+the recordings are compared with what `tshark` prints
+([testdata/captures](../testdata/captures/README.md)). It is not a
+specification. It is under the GPL, so no code, table or text of it is
+copied, its capture files are not committed, and a code that only its
+dissectors name is listed as a gap
+([GAP-ANALYSIS.md](GAP-ANALYSIS.md#7-what-wireshark-dissects-and-the-library-does-not))
+and not added to the catalog.
+
 Where public information is missing, the library follows what the
 references accept and says so (the notes of
 [INTEROPERABILITY.md](../INTEROPERABILITY.md) and

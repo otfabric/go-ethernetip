@@ -159,6 +159,14 @@ laboratory without its identity (class B).
 | Micro850: ListServices, Identity, Class 3 Forward_Open/Forward_Close | ✅ | ✅ | ✅ | ✅ (ListServices capabilities, Identity Get_Attributes_All and the SendRRData timeout differ: device-specific) |
 | MicroLogix 1400: Class 3 Forward_Open (reserved octets non-zero), Forward_Close; PCCC Execute | ✅ | ✅ | — | ✅ Forward_Open/Close; PCCC not implemented |
 
+Four more recordings may not be committed and are read by the same tests
+where they are at hand, not by continuous integration
+([which, and what they show](testdata/captures/README.md#examined-and-not-committed)):
+the tag lists and module-defined templates of an unidentified Logix
+controller (class C), ten templates that RSLogix 5000 writes to a 1756-L61/B
+of firmware 16.20 (class A), and one Large_Forward_Open request (class C).
+No recording shows the external access of a tag.
+
 Rockwell-private objects (0x68 to 0x8E, 0xB2, 0x72) of the
 recordings decode at the CIP level only; their services are not public.
 
