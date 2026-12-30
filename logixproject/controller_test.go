@@ -518,8 +518,8 @@ func TestCompareControllerOddities(t *testing.T) {
 }
 
 // A template that the comparison needs and cannot read is an error and no
-// result. One that would only name what differs is not needed: the difference
-// is reported, with the number of the template.
+// result. One that would only name what differs is not read at all: the
+// difference is reported, with the number of the template.
 func TestCompareControllerTemplateFails(t *testing.T) {
 	tm := demoTemplates()
 	// With the STRING first, the tag list needs no other type in Motor.
@@ -562,7 +562,7 @@ func TestCompareControllerTemplateFails(t *testing.T) {
 		if name == "tags" {
 			want = 2
 		}
-		if r.Outcome != Incompatible || differences != want || reads != 1 {
+		if r.Outcome != Incompatible || differences != want || reads != 0 {
 			t.Errorf("%s: %s, %d differences with a number, %d reads", name, r.Outcome, differences, reads)
 		}
 	}

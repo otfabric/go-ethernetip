@@ -12,6 +12,7 @@ import (
 	ethernetip "github.com/otfabric/go-ethernetip"
 	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/client"
+	"github.com/otfabric/go-ethernetip/internal/held"
 )
 
 // Client reads and writes the tags of a Logix controller over a
@@ -461,6 +462,9 @@ func (c *Client) Template(ctx context.Context, id uint16) (*Template, error) {
 	c.mu.Unlock()
 	if t != nil {
 		return t, nil
+	}
+	if held.IsOnly(ctx) {
+		return nil, held.ErrNotHeld
 	}
 	path := cip.ObjectPath(cip.ClassTemplate, uint32(id))
 	resp, err := c.d.Do(ctx, cip.Request{Service: cip.ServiceGetAttributeList, Path: path, Data: []byte{4, 0, 4, 0, 5, 0, 2, 0, 1, 0}})

@@ -132,8 +132,9 @@ A `Reason` can be used without its text: `Code`, the `Member` it is about,
 what each side has (`Required`, `Actual`: a type, dimensions, an access and so
 on), and for something excluded the code of the exclusion (`Exclusion`).
 `ReasonCodes`, `l5x.ProblemCodes` and `l5x.ExclusionCodes` list all codes. A
-structure of the controller whose name cannot be read is given by the number
-of its template (`structure 0x0F83`): the difference is certain without it.
+structure of the controller that differs has its name when the comparison read
+its template anyway, and else the number of the template (`structure 0x0F83`):
+nothing is read only to describe a difference.
 
 Between two projects, a declaration that a **whole** project does not have is
 missing for certain. One that a part does not have is `Indeterminate`, and so

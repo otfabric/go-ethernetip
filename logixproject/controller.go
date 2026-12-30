@@ -10,6 +10,7 @@ import (
 
 	ethernetip "github.com/otfabric/go-ethernetip"
 	"github.com/otfabric/go-ethernetip/cip"
+	"github.com/otfabric/go-ethernetip/internal/held"
 	"github.com/otfabric/go-ethernetip/l5x"
 	"github.com/otfabric/go-ethernetip/logix"
 )
@@ -70,8 +71,6 @@ type controller struct {
 	listed map[string]*logix.BrowsedTag
 	types  map[string]*Declaration
 	seen   map[seenType]bool
-	// unnamed is set once the name of a structure could not be read.
-	unnamed bool
 }
 
 // seenType is a data type of the project beside a template of the controller.
@@ -365,19 +364,15 @@ func (c *controller) compareType(ctx context.Context, typ string, array bool, go
 }
 
 // typeName returns the name of a type of the controller, to describe a
-// difference that is established without it. The template of a structure is
-// therefore not required: when it cannot be read, the name is the template's
-// number, which the tag list gave, and no other is read for a name.
+// difference that is established without it. It therefore sends no request: a
+// structure whose template the comparison did not read has the template's
+// number, which the tag list gave, for a name.
 func (c *controller) typeName(ctx context.Context, got logix.SymbolType) string {
 	if !got.IsStruct() {
 		return got.Atomic().String()
 	}
-	if !c.unnamed {
-		tmpl, err := c.lc.Template(ctx, got.Template())
-		if err == nil {
-			return templateName(tmpl)
-		}
-		c.unnamed = true
+	if tmpl, err := c.lc.Template(held.Only(ctx), got.Template()); err == nil {
+		return templateName(tmpl)
 	}
 	return fmt.Sprintf("structure 0x%04X", got.Template())
 }
