@@ -2,8 +2,8 @@
 
 - **Status:** Accepted on 2026-12-30, with the maintainer's amendments, which
   are part of the text below. Points 1 to 12 are implemented by package `l5x`
-  but for the simulated layout, 13 and 14 by package `logixproject`; 15 and
-  16 are not implemented.
+  but for the simulated layout, 13 and 14 by package `logixproject`, and 15 by
+  its `GenerateGo`; 16 is not implemented.
 - **Date:** 2026-12-30
 - **Deciders:** the maintainer
 - **Supersedes:** nothing.
@@ -267,6 +267,30 @@ section 2):
     constant. **An alias gets no write** until it can be established that it
     is safe. A tag of a program gets a binding only where the access to it is
     established; else its declaration alone is generated.
+    What this means in the code:
+
+    - A binding without a write is a type of its own (`logix.ReadBinding`),
+      so that a write does not compile.
+    - A name with a part that has no access, or an unknown one, has its
+      constant and no binding.
+    - A structure with a type in it that is not user-defined, STRING
+      included, has no binding: `logix.Bind` refuses it as a whole
+      (1756-PM020H, page 43), and its alternative `ByMember` does not demand
+      every member. The generator does not choose that for its user.
+    - Access is taken as established for a tag of a program with no usage or
+      the usage Local, by the independent implementations of the interop
+      suites and against page 12 of the manual, and not for a parameter.
+      `Bind` still has to find the tag in the controller's list.
+    - A hidden member has no binding, by its own name or by an alias, and
+      neither has anything in a type whose class or family has no known
+      meaning. For the latter package `l5x` already gives the access as
+      unknown.
+    - A selection is checked against the declarations and then forgotten:
+      only names of the project are written. A part that the project does
+      not describe is an error, also for the fingerprint of a selection.
+    - Text of a file or a caller is written into comments by one function,
+      which escapes all that is not printable ASCII.
+
 16. **The simulated controller** takes the model, a simulated layout and
     the values that are given. A tag whose type has no layout, an alias
     without storage and a value that was not understood are left out and

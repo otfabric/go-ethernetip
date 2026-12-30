@@ -4,6 +4,8 @@ package logixproject
 
 import (
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/otfabric/go-ethernetip/l5x"
 )
@@ -98,7 +100,8 @@ type Reason struct {
 // Declaration is the result for one declaration that is required.
 type Declaration struct {
 	Kind DeclarationKind
-	// Name is the full name as the required project writes it.
+	// Name is the full name as the required project writes it. The name of a
+	// type that is not described can hold any character.
 	Name string
 	// Outcome is the worst of Reasons and of the declarations in Needs.
 	Outcome Outcome
@@ -108,8 +111,24 @@ type Declaration struct {
 	Needs []*Declaration
 }
 
+// graphic escapes what is not graphic in a text for people, such as a line
+// feed or the start of a terminal's control sequence: a file or a controller
+// can hold anything.
+func graphic(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if strconv.IsGraphic(r) {
+			b.WriteRune(r)
+			continue
+		}
+		q := strconv.QuoteRune(r)
+		b.WriteString(q[1 : len(q)-1])
+	}
+	return b.String()
+}
+
 func (d *Declaration) add(o Outcome, code, msg string) {
-	d.Reasons = append(d.Reasons, Reason{Outcome: o, Code: code, Msg: msg})
+	d.Reasons = append(d.Reasons, Reason{Outcome: o, Code: code, Msg: graphic(msg)})
 }
 
 func (d *Declaration) need(t *Declaration) {

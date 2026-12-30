@@ -99,7 +99,7 @@ func (c *controller) compare(ctx context.Context) (*Report, error) {
 	for i := range tags {
 		key := lower(tags[i].Name)
 		if c.listed[key] != nil {
-			return nil, fmt.Errorf("%w: the controller lists %s twice", ethernetip.ErrProtocol, tags[i].Name)
+			return nil, fmt.Errorf("%w: the controller lists %q twice", ethernetip.ErrProtocol, tags[i].Name)
 		}
 		c.listed[key] = &tags[i]
 	}
@@ -198,6 +198,9 @@ func (c *controller) typ(name string) *Declaration {
 	d.add(Indeterminate, CodeMemberAccess, "a controller does not tell the external access of a member")
 	if t.IsString() {
 		d.add(Indeterminate, CodeFamily, "a controller does not tell that a type is a string type")
+	}
+	if !t.Recognized() {
+		d.add(Indeterminate, CodeFamily, fmt.Sprintf("the class %s with the family %s has no known meaning", orNone(t.Class), orNone(t.Family)))
 	}
 	d.needMembers(t, c.typ)
 	return d
@@ -338,7 +341,7 @@ func (c *controller) compareType(ctx context.Context, typ string, array bool, go
 	}
 	tmpl, err := c.lc.Template(ctx, got.Template())
 	if err != nil {
-		return "", Indeterminate, fmt.Errorf("template of the type %s: %w", typ, err)
+		return "", Indeterminate, fmt.Errorf("template of the type %q: %w", typ, err)
 	}
 	name := tmpl.Name
 	if name == logix.StringTemplate.Name {

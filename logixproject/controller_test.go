@@ -112,6 +112,23 @@ func compareWith(t testing.TB, d client.Doer, p *l5x.Project) *Report {
 	return r
 }
 
+// What a type of an unknown class is cannot be accepted with the rest that a
+// controller does not tell.
+func TestControllerUnknownClass(t *testing.T) {
+	p := parse(t, strings.ReplaceAll(readDemo(t), `<DataType Name="Limits" Family="NoFamily" Class="User">`, `<DataType Name="Limits" Family="NoFamily" Class="X&#10;Y">`))
+	_, d := serve(t, demoTemplates(), demoTags())
+	r := compareWith(t, d, p)
+	limits, ok := r.Declaration(DeclaredType, "Limits")
+	if !ok || !slices.ContainsFunc(limits.Reasons, func(x Reason) bool {
+		return x.Outcome == Indeterminate && x.Code == CodeFamily && x.Msg == `the class "X\nY" with the family "NoFamily" has no known meaning`
+	}) {
+		t.Errorf("%+v", limits)
+	}
+	if got := r.OutcomeAccepting(append([]string{CodeMissing}, untold...)...); got != Indeterminate {
+		t.Errorf("accepted: %s", got)
+	}
+}
+
 // untold are the codes of what no controller tells.
 var untold = []string{CodeConstant, CodeMemberAccess, CodeAlias, CodeKind, CodeUsage}
 

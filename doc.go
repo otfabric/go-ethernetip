@@ -45,3 +45,4 @@ package ethernetip
 // and CATALOG.md; the sample EDS generates eds/internal/sampledevice.
 //go:generate go run ./internal/cmd/gencatalog
 //go:generate go run ./internal/cmd/gensample
+//go:generate go run ./internal/cmd/genproject

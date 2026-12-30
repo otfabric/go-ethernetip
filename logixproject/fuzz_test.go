@@ -3,6 +3,7 @@
 package logixproject
 
 import (
+	"bytes"
 	"slices"
 	"strings"
 	"testing"
@@ -12,7 +13,7 @@ import (
 
 // Whatever a project declares, it does not differ from itself, what it leaves
 // open is not compatible, and its text can be written for all and for each
-// tag.
+// tag. The Go code of it is Go.
 func FuzzCompare(f *testing.F) {
 	f.Add(readDemo(f))
 	for _, s := range []string{
@@ -39,13 +40,29 @@ func FuzzCompare(f *testing.F) {
 		if err != nil || Fingerprint(again) != Fingerprint(p) {
 			t.Fatalf("two fingerprints of one file, %v", err)
 		}
+		src, err := GenerateGo(p, GenerateOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if other, err := GenerateGo(again, GenerateOptions{}); err != nil || !bytes.Equal(src, other) {
+			t.Fatalf("other code for the same file, %v", err)
+		}
 		check := func(program string, tags []l5x.Tag) {
 			for i := range tags {
 				name := fullName(program, tags[i].Name)
 				if _, err := FingerprintSelection(p, []string{name}); err != nil {
 					t.Fatalf("%s: %v", name, err)
 				}
+				// Nothing but the declared name comes back, and what gets a
+				// write is what the file says may be written.
+				code, err := GenerateGo(p, GenerateOptions{Tags: []string{strings.ToUpper(name)}})
+				if one, err1 := GenerateGo(p, GenerateOptions{Tags: []string{name, name}}); err != nil || err1 != nil || !bytes.Equal(code, one) {
+					t.Fatalf("%s: other code in upper case, %v, %v", name, err, err1)
+				}
 				ref, err := p.Lookup(program, tags[i].Name)
+				if bytes.Contains(code, []byte("logix.Bind[")) && (err != nil || !ref.Writable() || tags[i].Kind == l5x.TagAlias) {
+					t.Fatalf("%s gets a write", name)
+				}
 				if d, ok := r.Declaration(DeclaredTag, name); !ok || d.Outcome == Compatible && (err != nil || ref.Access == l5x.AccessUnknown) {
 					t.Fatalf("%s: %+v, %v", name, d, err)
 				}

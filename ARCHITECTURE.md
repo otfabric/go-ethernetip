@@ -31,7 +31,7 @@
 | `logix` | Logix tag services (client over a `client.Doer`), templates, UDT decoding; `TagServer` emulation plugged into `server` | `client`, `server`, `cip` |
 | `eds` | EDS parser, typed views, validation, formatter, builder, Go generator | `cip` |
 | `l5x` | Reader of Logix projects in L5X files: declarations, values as exported, aliases and access ([ADR 0002](docs/adr/0002-l5x-project-model.md)) | — |
-| `logixproject` | Comparison of a Logix project with another one or with a controller, fingerprint of its declarations | `l5x`, `logix`, `cip`, root |
+| `logixproject` | Comparison of a Logix project with another one or with a controller, fingerprint of its declarations, Go code for its tags | `l5x`, `logix`, `cip`, root |
 | root `ethernetip` | Sentinel and typed errors, `Logger` family, `Metrics` family, `State` | `cip`, `encap` |
 
 Vendor extensions stay in `logix` and `l5x`, which do not import each

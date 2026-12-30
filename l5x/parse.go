@@ -121,7 +121,7 @@ func (d *reader) line() int {
 }
 
 func (d *reader) fail(err error, where, format string, args ...any) error {
-	return &Error{Line: d.line(), Where: where, Msg: fmt.Sprintf(format, args...), Err: err}
+	return &Error{Line: d.line(), Where: where, Msg: message(format, args...), Err: err}
 }
 
 // count adds n to a counter with a limit.
@@ -334,7 +334,7 @@ func (d *reader) use(el xml.StartElement, outer Use) Use {
 
 func (d *reader) problem(sev Severity, code, where, format string, args ...any) {
 	d.p.Problems = append(d.p.Problems, Problem{
-		Severity: sev, Code: code, Where: where, Msg: fmt.Sprintf(format, args...), Line: d.line(),
+		Severity: sev, Code: code, Where: where, Msg: message(format, args...), Line: d.line(),
 	})
 }
 
@@ -527,6 +527,13 @@ func (d *reader) dataType(el xml.StartElement, u Use) error {
 	}
 	if t.Class, err = d.kept(el, "Class", t.Name); err != nil {
 		return err
+	}
+	switch {
+	case t.Recognized():
+	case t.Class == "" || t.Family == "":
+		d.problem(Info, ProblemClass, t.Name, "the file does not give the class and the family of the type")
+	default:
+		d.problem(Warning, ProblemClass, t.Name, "the class %.64q with the family %.64q has no known meaning", t.Class, t.Family)
 	}
 	err = d.children(nil, func(el xml.StartElement) error {
 		switch name(el) {

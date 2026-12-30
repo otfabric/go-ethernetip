@@ -29,19 +29,24 @@ type Reference struct {
 	// Whole is the least of Access and of all members in the value. Only
 	// with it may a structure be read or written as a whole
 	// (1756-PM020H, page 33). It is unknown for a structure of a type that
-	// the file does not describe.
+	// the file does not describe or that is not [DataType.Recognized].
 	Whole Access
 	// Constant is that of the tag. A constant is not to be written.
 	Constant Flag
+	// Hidden says that a member on the way is hidden ([Member.Hidden]): it is
+	// storage for BIT members, and no value for a client.
+	Hidden bool
 }
 
 // Name returns the full name, "Program:Main.Pump.Speed", without aliases.
 func (r *Reference) Name() string { return scoped(r.Program, r.Tag.Name) + r.Path }
 
 // Writable reports whether the file says that a client may write the value
-// as a whole: Whole is Read/Write and the tag is no constant. What the file
-// leaves open is not writable.
-func (r *Reference) Writable() bool { return r.Whole == AccessReadWrite && r.Constant == No }
+// as a whole: Whole is Read/Write, the tag is no constant and the value is not
+// hidden. What the file leaves open is not writable.
+func (r *Reference) Writable() bool {
+	return r.Whole == AccessReadWrite && r.Constant == No && !r.Hidden
+}
 
 // Lookup returns what name stands for in a program, or in the controller
 // scope when program is empty. As in the logic of a program, a name that the
@@ -54,7 +59,7 @@ func (p *Project) Lookup(program, name string) (Reference, error) {
 }
 
 func lookupError(err error, where, format string, args ...any) error {
-	return &Error{Where: where, Msg: fmt.Sprintf(format, args...), Err: err}
+	return &Error{Where: where, Msg: message(format, args...), Err: err}
 }
 
 // stores reports whether a tag with this usage in a program, or in the
@@ -184,6 +189,10 @@ func (p *Project) step(r *Reference, path string) (string, error) {
 			return "", lookupError(ErrNotFound, r.Name()+path, "the type %s has no member %q", t.Name, member)
 		}
 		r.Path, r.Type, r.Dims, r.Access = r.Path+"."+m.Name, m.Type, m.dims(), least(r.Access, m.Access)
+		if !t.Recognized() {
+			r.Access = least(r.Access, AccessUnknown)
+		}
+		r.Hidden = r.Hidden || m.Hidden
 		if m.Host != "" {
 			r.Type = "BOOL"
 		}
@@ -328,6 +337,9 @@ func (p *Project) measure(t *DataType, depth int) error {
 	}
 	t.height = measuring
 	height, access := 0, AccessReadWrite
+	if !t.Recognized() {
+		access = AccessUnknown
+	}
 	for i := range t.Members {
 		m := &t.Members[i]
 		if inner, ok := p.Type(m.Type); ok {
@@ -374,7 +386,7 @@ func (p *Project) nameType(named map[string]bool, typ, where string, line int) {
 	named[fold(typ)] = true
 	p.Problems = append(p.Problems, Problem{
 		Severity: Info, Code: ProblemType, Where: where, Line: line,
-		Msg: fmt.Sprintf("the file does not describe the data type %s", typ),
+		Msg: message("the file does not describe the data type %s", typ),
 	})
 }
 
@@ -433,6 +445,6 @@ func (p *Project) aliasProblem(t *Tag, where string, err error) {
 	}
 	p.Problems = append(p.Problems, Problem{
 		Severity: sev, Code: ProblemAlias, Where: where, Line: t.Line,
-		Msg: fmt.Sprintf("the target %s: %s", t.AliasFor, msg),
+		Msg: message("the target %s: %s", t.AliasFor, msg),
 	})
 }

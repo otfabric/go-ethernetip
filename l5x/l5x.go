@@ -159,6 +159,15 @@ type DataType struct {
 // IsString reports whether the type is a string type of the user.
 func (t *DataType) IsString() bool { return t.Family == "StringFamily" }
 
+// Recognized reports whether the class and the family are known: a type of the
+// user that is a structure or a string type. What another class or family
+// means for a client is not known, and neither is it when the file does not
+// give them. The external access of all that is in such a type is therefore
+// unknown ([Project.Lookup]).
+func (t *DataType) Recognized() bool {
+	return t.Class == "User" && (t.Family == "NoFamily" || t.Family == "StringFamily")
+}
+
 // Member returns the member called name, without regard to case.
 func (t *DataType) Member(name string) (*Member, bool) {
 	i, ok := t.members[fold(name)]
@@ -397,6 +406,9 @@ const (
 	// ProblemUsage: the usage of a tag has no known meaning, or the tag is
 	// an InOut parameter, which stands for a tag that is not read.
 	ProblemUsage = "usage-unknown"
+	// ProblemClass: the class or the family of a data type is absent or has
+	// no known meaning ([DataType.Recognized]).
+	ProblemClass = "class-unknown"
 	// ProblemType: a data type is named and not described. That is so for
 	// predefined, Add-On-Defined and module-defined types, and in a part of
 	// a project.

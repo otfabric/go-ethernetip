@@ -17,3 +17,4 @@ ignore:
   - "interop/**"
   - "internal/cmd/**"
   - "eds/internal/sampledevice/**"
+  - "logixproject/internal/sampleproject/**"

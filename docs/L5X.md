@@ -45,6 +45,7 @@ host. A tag or program that is left out keeps its name taken. Everything else th
 |---|---|
 | `untested-revision` | an export of a Studio 5000 other than 34.01, 35.00 and 36.00 |
 | `context-unknown` | the file does not say whether it contains context, or contradicts itself about it |
+| `class-unknown` | the class or the family of a data type is absent or has no known meaning. The external access of all that is in such a type is unknown |
 | `access-unknown`, `constant-unknown`, `usage-unknown` | the attribute is absent or has no known meaning; an InOut parameter stands for a tag that is not read |
 | `type-not-described` | the file names a type and does not describe it |
 | `alias-unresolved` | the target of an alias is not in the file |
@@ -142,7 +143,7 @@ A controller does not tell everything a project declares. Always
 | `member-access` | the external access of a member |
 | `alias-target` | that a tag is an alias, and of what. How it lists an alias is not documented, so whatever it lists, or not, is no certain difference |
 | `usage`, `kind` | that a program tag is a parameter, for which the same holds; that a tag is produced or consumed |
-| `family` | that a type is a string type |
+| `family` | that a type is a string type; and, whatever the controller tells, what a class or family without a known meaning is |
 | `missing` | whether a tag that has no external access in the project exists: it is not in the list |
 | `type-not-described` | the project names a type and does not describe it |
 | `type-not-seen` | a type that no tag shows |
@@ -190,6 +191,63 @@ Two equal fingerprints say that two files **declare** the same. What is
 unknown, not described or excluded in both is **not shown to be the same**:
 `Compare` reports it. And a fingerprint is no identity of what runs in a
 controller, which has none that a source describes.
+
+## Go code
+
+`GenerateGo` writes a Go package for a project, or for the tags selected:
+
+```go
+src, err := logixproject.GenerateGo(p, logixproject.GenerateOptions{
+	Package: "plant", Source: "plant.L5X", Tags: []string{"Recipes", "Program:Main.Step"},
+})
+```
+
+A name selects a tag or a part of one that the project describes. Its case, the
+zeros before an index, its place in the list and a repetition change neither
+the code nor the fingerprint of the selection: both have the names as the
+project declares them. A part that the project does not describe, such as a
+member of a TIMER, cannot be checked and is an error; the tag can be selected.
+
+It has the fingerprint, a struct per data type, a constant with the name of
+each tag, and a function that binds it:
+
+```go
+b, err := plant.BindRecipes(ctx, lc) // *logix.Binding[[2]plant.Recipe]
+v, err := b.Read(ctx)
+```
+
+The bindings are those of `logix.Bind` with all its default checks: the types
+are compared with the controller's templates, a change of the controller ends
+the binding, and a tag is written only when the controller lists it as
+Read/Write. The code has no offsets, no values and no option to do without a
+check. **The access in the project comes on top, and the stricter one counts:**
+
+| In the project | Generated |
+|---|---|
+| Read/Write for the tag and all members in it, not a constant | `logix.Binding`: reads and writes |
+| Read Only for the tag or a member in it; a constant, or not known not to be one; a consumed tag | `logix.ReadBinding`, which has no method to write |
+| an alias | `logix.ReadBinding`: nothing establishes at run time what an alias stands for |
+| None or not known, for the tag or a member in it | the name only |
+| a parameter of a program (Input, Output, InOut, Public), or an alias of one | the name only: how a controller shows it is not documented |
+| a structure with a STRING, a TIMER or another type in it that is not user-defined | the name only: 1756-PM020H does not allow it to be accessed as a whole. Its atomic members can be selected (`Batch1.Number`), and the struct can be used with `logix.Bind` and `ByMember` in your own code |
+| a hidden member, which holds the bits of others, and what is in one, also by an alias; a name that starts with `__` or `ZZZZZZZZZZ` | the name only: a write would change all bits |
+| a type whose class or family is absent or has no known meaning (`Class="User"` with `NoFamily` or `StringFamily` are known), and every part of it | the name only |
+| a type the file does not describe, a date or time, an array of more than one dimension, a bit of a number | the name only |
+
+A comment says why a tag has no binding, or none that writes. Doing without a
+check is up to the caller, in the caller's code: `logix.Bind[plant.Recipe](ctx,
+lc, plant.TagRecipes, ...)`.
+
+A local tag of a program gets a binding like a tag of the controller.
+1756-PM020H says that such a tag cannot be accessed directly (page 12), and
+the independent implementations do it
+([INTEROPERABILITY.md](../INTEROPERABILITY.md)); the binding fails when the
+controller does not list the tag.
+
+The same declarations give the same source, whatever the order in the file. A
+name keeps its form, with its first letter in upper case (`pump_1` is
+`TagPump_1`), so that the code can be searched for the names of the project;
+two names that would be one get a number.
 
 ## Limits
 

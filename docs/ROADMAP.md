@@ -115,7 +115,7 @@ Deferred out of M1, open and not covered by any figure:
 | | Why | Where |
 |---|---|---|
 | Aliases | A controller lists an alias as a tag; which tag it stands for is only in the project. No reference server has them | Points 7 and 11 |
-| Arrays of more than one dimension in a Go type | `Bind` refuses them; the harness's fixtures have none | Before generated bindings use them (point 9) |
+| Arrays of more than one dimension in a Go type | `Bind` refuses them; the harness's fixtures have none | Generated code has no binding for them |
 | Change detection against an independent server | No reference has a usable class 0xAC: cB-Sigma's enip, gologix and libplctag's ab_server have none, cpppo 6.1.0 answers without the number of attributes that 1756-PM020H (page 52) puts first, and `Bind` refuses that answer. Verified with recorded answers of a 1756-L63 and the emulation | When a reference has it |
 | The status of a refused write on a controller | Not in 1756-PM020H: tests ask for a refusal, not for a code | A source |
 | The access of a single member | A controller reports the access of a tag, not of a member: a write that only the member forbids is refused by the controller, not by `Bind` | — |
@@ -134,7 +134,7 @@ Deferred out of M1, open and not covered by any figure:
    checks of the type, of changes and of the external access. Doing without
    one of them is a choice of the caller, visible in the caller's code, and
    never generated. The access in the project comes on top, and an alias
-   gets no write.
+   gets no write. Done with its pull request; [L5X.md](L5X.md#go-code).
 10. ethernetipctl: `project` commands, `generate go` (C1, C2).
 
 **M3**

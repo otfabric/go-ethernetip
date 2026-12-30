@@ -90,6 +90,24 @@ func FingerprintSelection(p *l5x.Project, tags []string) (string, error)
 
 FingerprintSelection returns the fingerprint of the tags named and of what they need ([WriteSelection](#func-writeselection)). It is never that of a whole project.
 
+### func GenerateGo
+
+```go
+func GenerateGo(p *l5x.Project, opts GenerateOptions) ([]byte, error)
+```
+
+GenerateGo generates Go source for the data types and tags of a project:
+
+  - the fingerprint of the declarations it was made from;
+  - a struct per data type, with its visible members;
+  - per tag a constant with its name and, when the project permits an access, a function that binds it with [logix.Bind](https://pkg.go.dev/github.com/otfabric/go-ethernetip/logix#Bind) or [logix.BindReadOnly](https://pkg.go.dev/github.com/otfabric/go-ethernetip/logix#BindReadOnly).
+
+The access in the project comes on top of what the controller is asked at run time, and the stricter one counts. A tag gets a binding that can write only when the project says Read/Write for it and for every member in it, and that it is no constant. An alias is only read, because nothing establishes at run time what it stands for. A tag with a part that is hidden, or whose access the file does not tell, has a constant and no binding, and so has a parameter of a program, a structure with a STRING or another predefined type in it, which is not accessed as a whole, and a tag whose type has no Go type; a comment says why.
+
+The generated functions have the defaults of Bind, which compares the types, notices changes and checks the external access. They have no option to do without one of these, no offsets and no values.
+
+The output is formatted and deterministic: the same declarations give the same source, in whatever order the file has them.
+
 ### func WriteSchema
 
 ```go
@@ -104,9 +122,9 @@ WriteSchema writes the canonical text of the declarations of a project: data typ
 func WriteSelection(w io.Writer, p *l5x.Project, tags []string) error
 ```
 
-WriteSelection writes the canonical text of the tags named, with all aliases on the way to their storage, that storage, and every data type they need. A target that the project excludes is written as excluded. A name is that of a tag ("Speed", "Program:Main.Speed") or of a part of one ("Pump.Speed"), of which the whole tag is taken.
+WriteSelection writes the canonical text of the tags named, with all aliases on the way to their storage, that storage, and every data type they need. A target that the project excludes is written as excluded. A name is that of a tag ("Speed", "Program:Main.Speed") or of a part of one ("Pump.Speed"), of which the whole tag is taken. The case of a name, the zeros before an index and a name given twice make no difference.
 
-It fails with ErrNoSelection without a name, and with [l5x.ErrNotFound](https://pkg.go.dev/github.com/otfabric/go-ethernetip/l5x#ErrNotFound) or [l5x.ErrUnresolved](https://pkg.go.dev/github.com/otfabric/go-ethernetip/l5x#ErrUnresolved) when the project does not declare one.
+It fails with ErrNoSelection without a name, with [l5x.ErrNotFound](https://pkg.go.dev/github.com/otfabric/go-ethernetip/l5x#ErrNotFound) when the project does not declare one, and with [l5x.ErrUnresolved](https://pkg.go.dev/github.com/otfabric/go-ethernetip/l5x#ErrUnresolved) for a part of what it does not describe, such as a member of a TIMER: select the tag.
 
 ## Types
 
@@ -115,7 +133,8 @@ It fails with ErrNoSelection without a name, and with [l5x.ErrNotFound](https://
 ```go
 type Declaration struct {
 	Kind DeclarationKind
-	// Name is the full name as the required project writes it.
+	// Name is the full name as the required project writes it. The name of a
+	// type that is not described can hold any character.
 	Name string
 	// Outcome is the worst of Reasons and of the declarations in Needs.
 	Outcome Outcome
@@ -146,6 +165,26 @@ const (
 ```
 
 Kinds of declarations. DeclaredController stands for the comparison with a controller as a whole: that its tags did not change meanwhile. It can make a report Indeterminate and never Compatible.
+
+### type GenerateOptions
+
+```go
+type GenerateOptions struct {
+	// Package is the package name of the generated file; default "project".
+	Package string
+	// Source names the L5X file in the header comment.
+	Source string
+	// License, when set, is written as an SPDX-License-Identifier line
+	// ("MIT"); the generated code is otherwise unlabelled, as its licence is
+	// its owner's choice.
+	License string
+	// Tags are the names of the tags to generate, or of parts of them, as for
+	// [FingerprintSelection]; all tags of the project when empty.
+	Tags []string
+}
+```
+
+GenerateOptions configures [GenerateGo](#func-generatego).
 
 ### type Outcome
 

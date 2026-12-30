@@ -606,6 +606,40 @@ func (o Outcome) String() string
 
 String returns a short name of the outcome.
 
+### type ReadBinding
+
+```go
+type ReadBinding[T any] struct {
+	// contains filtered or unexported fields
+}
+```
+
+ReadBinding is a [Binding](#type-binding) that cannot write, whatever the controller allows: for a tag that must not be written by a program for a reason the controller does not know, such as a constant or an alias of a project. It is safe for concurrent use, and ends as a Binding does.
+
+#### func BindReadOnly
+
+```go
+func BindReadOnly[T any](ctx context.Context, c *Client, tag string, opts ...BindOption) (*ReadBinding[T], error)
+```
+
+BindReadOnly is [Bind](#func-bind), with the same checks and options, for a tag that is only read.
+
+#### func (ReadBinding[T]) Read
+
+```go
+func (r *ReadBinding[T]) Read(ctx context.Context) (T, error)
+```
+
+Read reads the value as [Binding.Read](#func-binding-read) does.
+
+#### func (ReadBinding[T]) Tag
+
+```go
+func (r *ReadBinding[T]) Tag() string
+```
+
+Tag returns the name the binding was made with.
+
 ### type Result
 
 ```go

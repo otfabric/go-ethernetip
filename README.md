@@ -198,7 +198,7 @@ Requires Go 1.26 or later.
 | [`logix`](https://pkg.go.dev/github.com/otfabric/go-ethernetip/logix) | Rockwell Logix tag services, client and emulation (vendor specific) |
 | [`eds`](https://pkg.go.dev/github.com/otfabric/go-ethernetip/eds) | Electronic Data Sheets: parse, validate, format, build, generate Go |
 | [`l5x`](https://pkg.go.dev/github.com/otfabric/go-ethernetip/l5x) | Logix projects from L5X files: declarations, values as exported, aliases, access (vendor specific) |
-| [`logixproject`](https://pkg.go.dev/github.com/otfabric/go-ethernetip/logixproject) | A Logix project compared with another one or with a controller; fingerprint of its declarations (vendor specific) |
+| [`logixproject`](https://pkg.go.dev/github.com/otfabric/go-ethernetip/logixproject) | A Logix project compared with another one or with a controller, fingerprint of its declarations, Go code for its tags (vendor specific) |
 | [`cip`](https://pkg.go.dev/github.com/otfabric/go-ethernetip/cip) | CIP codec: data types, EPATHs, messages, Connection Manager services, generated catalog of codes |
 | [`encap`](https://pkg.go.dev/github.com/otfabric/go-ethernetip/encap) | Encapsulation codec: header, commands, common packet format |
 | [`implicit`](https://pkg.go.dev/github.com/otfabric/go-ethernetip/implicit) | I/O datagram codec, UDP endpoint, connection runtime |
@@ -324,10 +324,13 @@ lc := logix.NewClient(c, logix.WithExternalAccess())
 report, err := logixproject.CompareController(ctx, lc, p)
 fmt.Println(report.Outcome) // compatible, incompatible or indeterminate
 fmt.Println(logixproject.Fingerprint(p))
+src, err := logixproject.GenerateGo(p, logixproject.GenerateOptions{Package: "plant"})
 ```
 
 A controller does not tell everything a project declares; what cannot be
-verified is reported as indeterminate, not as compatible. See
+verified is reported as indeterminate, not as compatible. The generated code
+binds tags with all checks of `logix.Bind`, and cannot write what the project
+does not permit. See
 [docs/L5X.md](docs/L5X.md).
 
 ## Error semantics

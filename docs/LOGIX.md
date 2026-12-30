@@ -26,6 +26,7 @@ Logix programming tools do).
 | `ReadChangeMark(ctx)`, `CheckChanges(ctx)` | Get Attribute List on class 0xAC |
 | `Browse(ctx)` | `ListTags` of the controller and of every program, each tag with its kind |
 | `Bind[T](ctx, c, tag)` | none of its own: the tag list, the templates and class 0xAC |
+| `BindReadOnly[T](ctx, c, tag)` | the same; the binding has no method to write |
 
 Tag names: `Tag`, `Program:Main.Tag`, `Tag[3]`, `Tag[1,2]`,
 `Tag.Member[2].Sub`, `Tag.5` for bit 5 (`WriteBit`), and the tags of I/O

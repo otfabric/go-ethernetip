@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -266,5 +267,26 @@ func TestOutcomeText(t *testing.T) {
 	}
 	if _, ok := (&Report{}).Declaration(DeclaredTag, "X"); ok {
 		t.Error("a declaration of an empty report")
+	}
+}
+
+// A message is one line, whatever the files hold.
+func TestReasonsAreGraphic(t *testing.T) {
+	const bad = "X&#10;Y&#9;\u202eZ\u009b31m"
+	content := func(more string) string {
+		return `<DataTypes><DataType Name="T" Family="` + bad + more + `" Class="` + bad + `"><Members>` + memberOf("M", bad+more, "") + `</Members></DataType></DataTypes><Tags>` +
+			tagOf("A", bad+more, `Usage="`+bad+more+`"`) + tagOf("T1", "T", "") + aliasOf("B", bad+more, "Read/Write") + `</Tags>`
+	}
+	n := 0
+	for _, d := range Compare(project(t, content("")), project(t, content("2"))).Declarations {
+		for _, x := range d.Reasons {
+			n++
+			if strings.ContainsFunc(x.Msg, func(r rune) bool { return !strconv.IsGraphic(r) }) {
+				t.Errorf("%s: %q", d.Name, x.Msg)
+			}
+		}
+	}
+	if n < 6 {
+		t.Errorf("only %d reasons", n)
 	}
 }

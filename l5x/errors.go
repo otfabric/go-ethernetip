@@ -4,7 +4,9 @@ package l5x
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
+	"strings"
 )
 
 var (
@@ -42,6 +44,22 @@ type Error struct {
 	Where string
 	Msg   string
 	Err   error
+}
+
+// message formats text for people. What it quotes from a file or a caller can
+// hold anything: characters that are not graphic, such as a line feed or the
+// start of a terminal's control sequence, are escaped.
+func message(format string, args ...any) string {
+	var b strings.Builder
+	for _, r := range fmt.Sprintf(format, args...) {
+		if strconv.IsGraphic(r) {
+			b.WriteRune(r)
+			continue
+		}
+		q := strconv.QuoteRune(r)
+		b.WriteString(q[1 : len(q)-1])
+	}
+	return b.String()
 }
 
 // Error returns for example l5x: invalid project: line 12: "Motor.Speed": no data type.

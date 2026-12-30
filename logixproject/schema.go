@@ -79,34 +79,99 @@ func WriteSchema(w io.Writer, p *l5x.Project) error {
 
 // WriteSelection writes the canonical text of the tags named, with all
 // aliases on the way to their storage, that storage, and every data type they
-// need. A target that the project excludes is written as excluded. A name is that of a tag ("Speed", "Program:Main.Speed") or of a part
-// of one ("Pump.Speed"), of which the whole tag is taken.
+// need. A target that the project excludes is written as excluded. A name is
+// that of a tag ("Speed", "Program:Main.Speed") or of a part of one
+// ("Pump.Speed"), of which the whole tag is taken. The case of a name, the
+// zeros before an index and a name given twice make no difference.
 //
-// It fails with [ErrNoSelection] without a name, and with [l5x.ErrNotFound]
-// or [l5x.ErrUnresolved] when the project does not declare one.
+// It fails with [ErrNoSelection] without a name, with [l5x.ErrNotFound] when
+// the project does not declare one, and with [l5x.ErrUnresolved] for a part of
+// what it does not describe, such as a member of a TIMER: select the tag.
 func WriteSelection(w io.Writer, p *l5x.Project, tags []string) error {
-	if len(tags) == 0 {
-		return ErrNoSelection
+	names, err := selection(p, tags)
+	if err != nil {
+		return err
 	}
+	return writeSelected(w, p, names)
+}
+
+func writeSelected(w io.Writer, p *l5x.Project, names []namedTag) error {
 	s := newSchema(p)
-	selected := make([]string, len(tags))
-	for i, name := range tags {
-		program, tag := splitProgram(name)
-		_, err := p.Lookup(program, tag)
-		t, ok := p.Tag(program, baseOf(tag))
-		switch {
-		case !ok && err == nil: // Lookup went on to the controller scope
-			return fmt.Errorf("logixproject: %q: %w", name, l5x.ErrNotFound)
-		case ok && (errors.Is(err, l5x.ErrUnresolved) || t.Kind == l5x.TagAlias && t.Target == nil):
-			// The tag is declared, and what it leads to is not described.
-		case err != nil:
-			return fmt.Errorf("logixproject: %q: %w", name, err)
-		}
-		selected[i] = lower(name)
-		s.follow(program, tag)
+	selected := make([]string, len(names))
+	for i, n := range names {
+		selected[i] = lower(fullName(n.program, n.name))
+		s.follow(n.program, n.tag.Name)
 	}
 	slices.Sort(selected)
-	return s.write(w, slices.Compact(selected))
+	return s.write(w, selected)
+}
+
+// namedTag is a tag, or a part of one, by its name: name is that of the tag
+// and the path to the part.
+type namedTag struct {
+	program, name string
+	tag           *l5x.Tag
+}
+
+func (t namedTag) key() string { return lower(fullName(t.program, t.name)) }
+
+// selection returns what names select, once each and in an order that does
+// not depend on theirs. The names are written as the project declares them:
+// nothing of a name as it was given is kept.
+func selection(p *l5x.Project, names []string) ([]namedTag, error) {
+	if len(names) == 0 {
+		return nil, ErrNoSelection
+	}
+	out := make([]namedTag, len(names))
+	for i, name := range names {
+		var err error
+		if out[i], err = selected(p, name); err != nil {
+			return nil, fmt.Errorf("logixproject: %q: %w", name, err)
+		}
+	}
+	return sortedNames(out), nil
+}
+
+func selected(p *l5x.Project, name string) (namedTag, error) {
+	program, tag := splitProgram(name)
+	if program == "" && tag != name {
+		return namedTag{}, l5x.ErrNotFound // "Program:.Speed"
+	}
+	base := baseOf(tag)
+	ref, err := p.Lookup(program, tag)
+	t, ok := p.Tag(program, base)
+	switch {
+	case !ok && err == nil: // Lookup went on to the controller scope
+		return namedTag{}, l5x.ErrNotFound
+	case !ok:
+		return namedTag{}, err
+	}
+	if program != "" {
+		pr, _ := p.Program(program)
+		program = pr.Name
+	}
+	if tag == base {
+		// The tag is declared, whether or not what it leads to is described.
+		return namedTag{program, t.Name, t}, nil
+	}
+	if err != nil {
+		return namedTag{}, err
+	}
+	// The path to a part, in the words of the declarations, is what the name
+	// adds to the path of the tag itself.
+	path := ref.Path
+	if t.Target != nil {
+		path = path[len(t.Target.Path):]
+	}
+	return namedTag{program, t.Name + path, t}, nil
+}
+
+// sortedNames sorts by program and name, and removes what is there twice.
+func sortedNames(tags []namedTag) []namedTag {
+	slices.SortFunc(tags, func(a, b namedTag) int {
+		return cmp.Or(cmp.Compare(lower(a.program), lower(b.program)), cmp.Compare(a.key(), b.key()))
+	})
+	return slices.CompactFunc(tags, func(a, b namedTag) bool { return a.key() == b.key() })
 }
 
 // schema collects the declarations to write.
