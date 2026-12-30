@@ -44,7 +44,7 @@ exact commit, the independent evidence, what differs and what is left.
 | | Milestone | Gaps | Result |
 |---|---|---|---|
 | M0 (done) | Baseline | — | [go-ethernetip#88](https://github.com/otfabric/go-ethernetip/pull/88) |
-| M1 (in progress: points 1 to 5 done, see [acceptance](#acceptance-of-m1)) | Checked access to tags | L1 to L8, C3, H1 to H7 | A Go type is compared with the controller before the first value, a change is noticed before a write, several tags have one outcome each |
+| M1 (done on 2026-12-30, see [acceptance](#acceptance-of-m1)) | Checked access to tags | L1 to L8, C3, H1 to H7 | A Go type is compared with the controller before the first value, a change is noticed before a write, several tags have one outcome each |
 | M2 | Project from L5X, Go code | L9, L10, C1, C2 | `inspect`, `validate`, `diff` and generated Go code from a project |
 | M3 | Simulated controller, image | L11, L12, C4 to C7, H8 | A controller from a project and a scenario; the same simulated controller read by independent clients and by generated code |
 | M4 | Snapshots, guides | L13, C8 | Data of chosen tags saved, compared and checked against a project; three guides |
@@ -74,8 +74,8 @@ repository is go-ethernetip unless another is named.
 
 #### Acceptance of M1
 
-M1 is closed when all of this holds, for the code that is released and not
-for the release before it:
+M1 was closed on 2026-12-30 with all of this, for the code that is released
+and not for the release before it:
 
 - Independent clients against this library's server, and this library's
   client against independent servers, with the `logix-engineering` fixture
@@ -89,6 +89,27 @@ for the release before it:
 - Point 6 is released, and the harness's own image is rebuilt from the
   released library and tested.
 
+| What | Version | Commit |
+|---|---|---|
+| ethernetip-interop (references, fixture, cases) | v0.11.0 | d6e268e |
+| go-ethernetip | v0.22.0 | 85829b6 |
+| ethernetipctl | v0.14.0 | 484ae5f |
+| Own image, `ghcr.io/otfabric/ethernetip-interop-otfabric` | v0.22.0, `sha256:db11f618489202d2430be11bb2c31d08c7868b8d3a1e69ed24b15616b3021d98` | 478aa1b of ethernetip-interop |
+
+The released library against the thirteen references of harness v0.11.0, on
+amd64 and arm64: 773 cases passed, 0 failed, 70 known differences, 1420 not
+applicable. This library's interop suite against the own image of
+that digest (linux/amd64): 76 passed, 0 failed. That run is of commit
+3bb4a9b, v0.22.0 with one more guard in a test. The first run (of the
+v0.22.0 tag, on an earlier build of the image) failed twice, neither time in
+the library: the harness's own adapter read an element of a BOOL array as a
+DWORD (fixed in ethernetip-interop#91), and a test wrote a tag that the
+fixture `logix-engineering` does not have.
+
+The archives of ethernetipctl match their checksums; the
+binaries for macOS arm64 and Linux amd64, arm64 and armv7 were run, those
+for macOS amd64 and Windows were not.
+
 Deferred out of M1, open and not covered by any figure:
 
 | | Why | Where |
@@ -97,6 +118,8 @@ Deferred out of M1, open and not covered by any figure:
 | Arrays of more than one dimension in a Go type | `Bind` refuses them; the harness's fixtures have none | Before generated bindings use them (point 9) |
 | Change detection against an independent server | No reference has a usable class 0xAC: cB-Sigma's enip, gologix and libplctag's ab_server have none, cpppo 6.1.0 answers without the number of attributes that 1756-PM020H (page 52) puts first, and `Bind` refuses that answer. Verified with recorded answers of a 1756-L63 and the emulation | When a reference has it |
 | The status of a refused write on a controller | Not in 1756-PM020H: tests ask for a refusal, not for a code | A source |
+| The access of a single member | A controller reports the access of a tag, not of a member: a write that only the member forbids is refused by the controller, not by `Bind` | — |
+| The harness commit in the own image | The image names the library's version and commit; the harness's commit is only in the record of the workflow run | — |
 | A physical controller | Not a condition of this roadmap | — |
 
 **M2**
