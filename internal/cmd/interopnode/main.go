@@ -103,6 +103,8 @@ type FixtureTag struct {
 	// structure tag.
 	Strings []string         `json:"strings"`
 	Fields  []map[string]any `json:"fields"`
+	// Access is the external access: read-write (or empty) or read-only.
+	Access string `json:"access"`
 }
 
 // Value returns element i of the tag's initial value.
@@ -226,7 +228,17 @@ func serve(args []string, stdout, stderr io.Writer) int {
 			if _, ok := cip.ParseDataType(t.Type); !ok || strings.EqualFold(t.Type, "STRING") {
 				add = func(ts *logix.TagServer, t FixtureTag) error { return addStructTag(ts, byName, t) }
 			}
-			if err := add(ts, t); err != nil {
+			err := add(ts, t)
+			switch t.Access {
+			case "", "read-write":
+			case "read-only":
+				if err == nil {
+					err = ts.SetAccess(t.Name, logix.AccessReadOnly)
+				}
+			default:
+				err = fmt.Errorf("tag %s: access %q", t.Name, t.Access)
+			}
+			if err != nil {
 				_, _ = fmt.Fprintln(stderr, err)
 				return 4
 			}
@@ -329,7 +341,7 @@ func capabilities() map[string]any {
 		"schemaVersion": schemaVersion,
 		"adapter":       "go-ethernetip",
 		"roles":         map[string]bool{"server": true, "client": true},
-		"fixtures":      []string{"adapter", "logix", "logix-structures"},
+		"fixtures":      []string{"adapter", "logix", "logix-structures", "logix-engineering"},
 		"clientOperations": []string{"list-identity", "list-services", "get-attribute", "set-attribute",
 			"get-attributes-all", "multiple-get", "io", "read-tag", "write-tag", "write-bit", "tag-list"},
 	}

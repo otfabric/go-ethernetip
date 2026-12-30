@@ -21,6 +21,11 @@ Logix programming tools do).
 | `ListTags(ctx, program)` | Get Instance Attribute List 0x55 on the Symbol object, with continuation |
 | `Template(ctx, id)`, `DecodeStruct(ctx, id, value)` | Template object attributes and Read Template (attribute 4 × 4 − 20 octets, as RSLogix 5000 reads a 1756-L63's templates); UDT decoding |
 | `ProgramName(ctx)` | Program Name object 0x64 |
+| `ReadTags(ctx, tags)`, `WriteTags(ctx, tags)` | Read Tag and Write Tag of several tags in Multiple Service Packets, one outcome each |
+| `Poll(ctx, interval, tags, f)` | `ReadTags` at an interval |
+| `ReadChangeMark(ctx)`, `CheckChanges(ctx)` | Get Attribute List on class 0xAC |
+| `Browse(ctx)` | `ListTags` of the controller and of every program, each tag with its kind |
+| `Bind[T](ctx, c, tag)` | none of its own: the tag list, the templates and class 0xAC |
 
 Tag names: `Tag`, `Program:Main.Tag`, `Tag[3]`, `Tag[1,2]`,
 `Tag.Member[2].Sub`, `Tag.5` for bit 5 (`WriteBit`), and the tags of I/O
@@ -39,6 +44,127 @@ them, and `Template` beyond 65536 Read Template replies for one
 definition, as a fragmented read does: `WithMaxTagListReplies`,
 `WithMaxTagListData` and `WithMaxTemplateReplies` raise or lower these
 bounds (a value below 1 keeps the default).
+
+### Go types for tags
+
+`Bind` compares a Go type with the type the controller gives a tag, before
+the first value is read, and returns a `Binding` that reads and writes it:
+
+```go
+type Motor struct {
+	Enabled bool
+	Speed   int32
+	Current float32 `logix:"MotorCurrent"`
+}
+
+b, err := logix.Bind[Motor](ctx, c, "Program:Main.Pump")
+if err != nil {
+	return err // every member that differs, by name
+}
+m, err := b.Read(ctx)
+```
+
+- The offsets come from the controller's template, never from the order of
+  the Go fields. A template whose octets are not one member each (members
+  that overlap, a BOOL without a hidden host, an unknown hidden member) is
+  refused, not guessed.
+- Each type has one Go type: a DINT is an `int32` and not an `int`, a UDINT
+  not a DINT, a STRING a `string`. A structure needs a field for every
+  member. Arrays of more than one dimension are refused.
+- 1756-PM020H (pages 33 and 37) does not allow a predefined,
+  Add-On-Defined or module structure to be accessed as a whole, nor a
+  user-defined one that contains such a type; a STRING member counts.
+  `Bind` refuses them with `ErrAccess`. **`ByMember()`** binds them all
+  the same: each atomic member is read by its name, the type may leave
+  members out, and `WriteMembers` writes the members named and no others.
+  `logix.Timer`, `logix.Counter` and `logix.Control` are the types for the
+  three common ones. The values read by member are not of one moment.
+- `Write` reads a structure first, so that unused bits and padding go back
+  as they were, and writes it once. It is no transaction: what the program
+  changes between the two is overwritten in those bits.
+- `Bind` always asks for the external access of the tag, and `Write` and
+  `WriteMembers` go out only when the controller answered **Read/Write**. A
+  tag that is read-only, whose access has a value of unknown meaning, or
+  whose access the controller does not tell can be read; its writes fail
+  with `ErrAccess` before anything is sent. `WithoutAccessCheck()` leaves the
+  last two to the controller, for a target without the attribute (firmware
+  before revision 18, simulators); it does not open a tag known to be
+  read-only. The external access of a member is not in the tag list or the
+  template: nothing can check it before the controller does.
+
+The methods of the client (`Write`, `WriteBit`, `WriteTags`) are the protocol
+and ask nothing first: the controller alone enforces the access.
+
+### Changes of the controller
+
+A Logix controller tells through class 0xAC, instance 1, whether its tags
+and structures changed (1756-PM020H, pages 51 to 53): five attributes that
+a download or an online edit changes. `CheckChanges` compares them with the
+last ones and drops the held templates and tag lists when they differ; the
+end of the session drops them as well. A `Binding` reads them before and
+after a write and after a read, and answers `ErrChanged` rather than use
+what it knew. The attributes have no names and no meaning beyond "not the
+same as before": equal marks do not identify a project or a version.
+
+A device without the object, and a controller during a download, answer
+`ErrNoChangeMark`. `WithoutChangeCheck()` binds without the check, for a
+device that never has it.
+
+What this rests on:
+
+| Evidence | |
+|---|---|
+| Specification | 1756-PM020H, pages 51 to 53: the request, the reply with its number of attributes, status 0x05 and 0x10, when to refresh |
+| Recorded controller | A 1756-L63 (firmware 15.4) answering class 0xAC. No recording has the manual's five attributes in one reply, or a change between two reads |
+| Simulated | The emulation and unit tests: changes, a download, a locked controller, malformed replies |
+| Live, independent implementation | **Not verified.** cpppo 6.1.0 has the object with the manual's example values, and leaves the number of attributes out of its reply, which is refused; the other servers of the interop suite do not have it |
+
+### Several tags, and writes without an answer
+
+`ReadTags` and `WriteTags` pack as many tags in a message as fit and give
+one result for each: an unknown tag does not hold back the others. The
+message is **not atomic**: the controller may run its program between two
+of the tags.
+
+Each write ends as one of four outcomes:
+
+| `Outcome` | |
+|---|---|
+| `OutcomeWritten` | the controller confirmed it |
+| `OutcomeRefused` | the controller answered with a status that refuses it |
+| `OutcomeNotSent` | nothing left the client |
+| `OutcomeUnknown` | it was sent, and nothing says what became of it (`ErrOutcomeUnknown`) |
+
+The library never repeats a write whose outcome is unknown, and `WriteTags`
+sends nothing after one: read the tags and decide. `OutcomeOf(err)`
+classifies the error of `Write` in the same way.
+
+`Poll` reads the tags at an interval and calls a function for each round;
+when a round takes longer than the interval, the next ones are skipped and
+counted in `Round.Missed`, not made up for. It is polling with explicit
+messages, not cyclic I/O: a value that comes and goes between two rounds is
+not seen, and no data is exchanged with a guaranteed interval.
+
+### What a binding guarantees
+
+Code that is generated from a project builds on these; a change to one of
+them is a breaking change.
+
+| | Guaranteed | Not claimed |
+|---|---|---|
+| **Schema** | The Go type agrees with the type the controller described when the tag was bound; every difference is in the `MismatchError` | That it is the project the type was written for: another project can have the same tags and types |
+| **Metadata held** | Templates, tag lists and bindings end together: with a change of class 0xAC that `CheckChanges` or a binding sees, with `Refresh`, and with the session. A binding does not come back; the tag is bound again | That a held description is current between two checks, or at all with `WithoutChangeCheck` for as long as the session lasts |
+| **Change detection** | Three things are told apart: other values of class 0xAC (`ErrChanged`), a session that ended (`ErrChanged` for a binding of the old one), and no object to ask (`ErrNoChangeMark`) | What changed, that a download or an online edit was the cause, or that equal values are the same project |
+| **Uncertain metadata** | A layout that is ambiguous, a type that is not known and a form that is not supported are errors (`ErrMismatch`, `ErrAccess`). Nothing falls back to an address, to raw octets or, unless `ByMember` asks for it, to access by member | That the controller would refuse it too |
+| **Access** | A binding writes only a tag that the controller listed as Read/Write, unless `WithoutAccessCheck` is given | The access of a member of the tag: the controller tells it nowhere and refuses the write itself. A change of the access after `Bind` that class 0xAC does not show. `Write` and `WriteTags` of the client ask nothing |
+| **Several tags** | One outcome for each tag | That they are read or written at one moment, or all or none |
+| **Unknown outcome** | `ErrOutcomeUnknown`; the library does not send the write again | What the tag holds: read it |
+
+Not there yet, and reported as errors or absent rather than approximated:
+aliases (an alias is a tag of its own in the tag list; which tag it stands for
+is only in the project), arrays of more than one dimension in a Go type, and
+the constant attribute of a tag. See [LIMITATIONS.md](LIMITATIONS.md) and
+[ROADMAP.md](ROADMAP.md).
 
 ## Emulation
 
@@ -66,5 +192,13 @@ Read-Modify-Write modifies the current value, so concurrent writes are not
 lost. A refused write leaves the tag as it was and calls no `OnWrite`. Each
 fragment of a fragmented write is asked about on its own.
 
-It is a test tool: no programs, tasks, modes or alarms; who may read or
+`SetAccess` gives a tag an external access: a read-only tag refuses writes
+with 0x0F, and a tag with `AccessNone` is not in the tag list and answers
+0x05. The tag list has it as attribute 10 of the Symbol object. Class 0xAC
+is served: every tag, template and access that is added or changed gives it
+other values (`ChangeMark`), so a client's change detection can be tested.
+What a controller answers for a refused access is not in 1756-PM020H: 0x0F
+is what cB-Sigma's enip answers.
+
+It is a test tool: no programs, tasks, modes or alarms; who else may read or
 write a tag is the application's, through `CheckRead` and `CheckWrite`.

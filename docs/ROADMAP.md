@@ -1,7 +1,9 @@
 # Roadmap: engineering workflows for Rockwell Logix
 
-Proposed on 2026-12-30, for review. **No milestone after M0 starts before
-the maintainer accepts the scope.** The baseline behind it is
+Proposed on 2026-12-30; the maintainer started M1 the same day. ADR 0002 is
+reviewed before M2; the [decisions](#decisions-for-the-maintainer) below are
+open unless marked.
+The baseline behind it is
 [GAP-ANALYSIS.md](GAP-ANALYSIS.md); the first design is
 [ADR 0002](adr/0002-l5x-project-model.md).
 
@@ -41,8 +43,8 @@ exact commit, the independent evidence, what differs and what is left.
 
 | | Milestone | Gaps | Result |
 |---|---|---|---|
-| M0 | Baseline | — | This pull request |
-| M1 | Checked access to tags | L1 to L8, C3, H1 to H7 | A Go type is compared with the controller before the first value, a change is noticed before a write, several tags have one outcome each |
+| M0 (done) | Baseline | — | [go-ethernetip#88](https://github.com/otfabric/go-ethernetip/pull/88) |
+| M1 (in progress: points 1 to 5 done, see [acceptance](#acceptance-of-m1)) | Checked access to tags | L1 to L8, C3, H1 to H7 | A Go type is compared with the controller before the first value, a change is noticed before a write, several tags have one outcome each |
 | M2 | Project from L5X, Go code | L9, L10, C1, C2 | `inspect`, `validate`, `diff` and generated Go code from a project |
 | M3 | Simulated controller, image | L11, L12, C4 to C7, H8 | A controller from a project and a scenario; the same simulated controller read by independent clients and by generated code |
 | M4 | Snapshots, guides | L13, C8 | Data of chosen tags saved, compared and checked against a project; three guides |
@@ -56,7 +58,7 @@ repository is go-ethernetip unless another is named.
 
 **M1**
 
-1. Interop pins on harness v0.10.6 (H1). Class 0xAC: the client reads
+1. Interop pins on the current harness (H1): v0.10.6, then v0.11.0. Class 0xAC: the client reads
    and compares it, the emulation serves it (L1).
 2. Tag list: access, rules for user tags, all programs; hidden tags in
    the emulation (L2). Templates and lists end with the connection or a
@@ -70,13 +72,43 @@ repository is go-ethernetip unless another is named.
    are not repeated (L5). Polling of chosen tags (L8).
 6. ethernetipctl: several tags in one command (C3).
 
+#### Acceptance of M1
+
+M1 is closed when all of this holds, for the code that is released and not
+for the release before it:
+
+- Independent clients against this library's server, and this library's
+  client against independent servers, with the `logix-engineering` fixture
+  of ethernetip-interop v0.11.0: members of nested structures, structures as
+  a whole, program tags, a refused write. The interop suite of this
+  repository runs both with the code of the commit.
+- The whole matrix of the harness with a build of the candidate.
+- The generic CIP and Class 1 I/O cases unchanged.
+- What a binding guarantees is written down
+  ([LOGIX.md](LOGIX.md#what-a-binding-guarantees)).
+- Point 6 is released, and the harness's own image is rebuilt from the
+  released library and tested.
+
+Deferred out of M1, open and not covered by any figure:
+
+| | Why | Where |
+|---|---|---|
+| Aliases | A controller lists an alias as a tag; which tag it stands for is only in the project. No reference server has them | Points 7 and 11 |
+| Arrays of more than one dimension in a Go type | `Bind` refuses them; the harness's fixtures have none | Before generated bindings use them (point 9) |
+| Change detection against an independent server | No reference has a usable class 0xAC: cB-Sigma's enip, gologix and libplctag's ab_server have none, cpppo 6.1.0 answers without the number of attributes that 1756-PM020H (page 52) puts first, and `Bind` refuses that answer. Verified with recorded answers of a 1756-L63 and the emulation | When a reference has it |
+| The status of a refused write on a controller | Not in 1756-PM020H: tests ask for a refusal, not for a code | A source |
+| A physical controller | Not a condition of this roadmap | — |
+
 **M2**
 
 7. `l5x`: reader, limits, the three states of a value, aliases, access
    (L9).
 8. Comparison of two projects and of a project with a controller;
    schema fingerprint (L9).
-9. Go code from a project (L10).
+9. Go code from a project (L10). It binds with the defaults of `Bind`: the
+   checks of the type, of changes and of the external access. Doing without
+   one of them is a choice of the caller, visible in the caller's code, and
+   never generated.
 10. ethernetipctl: `project` commands, `generate go` (C1, C2).
 
 **M3**
@@ -100,7 +132,10 @@ an explicit decision.
 ### What depends on what
 
 - Point 4 needs point 1 (a binding is only as good as the check before
-  a write) and point 3 (independent targets with nested types).
+  a write) and point 3 (independent targets with nested types). Done
+  before point 3: by member it runs against cB-Sigma's enip; a structure
+  as a whole waits for the richer fixture of point 3 (H3), because the
+  one there has a STRING member.
 - M2 needs nothing of M1 to read a file. Its comparison with a
   controller (point 8) and its generated code (point 9) need points 2
   and 4.
@@ -148,4 +183,6 @@ an explicit decision.
    accessed directly; the references access them. Keep it, named "as
    the references do", or leave it out of generated code?
 7. **Upstream reports** from the harness work are drafted after a real
-   run and sent only with an explicit agreement.
+   run and sent only with an explicit agreement. Given for the wrong
+   element of enip v0.2.1: cB-Sigma/enip#11, tracked as
+   ethernetip-interop#89.

@@ -1,5 +1,77 @@
 # go-ethernetip Releases
 
+## v0.22.0
+
+**Date:** 2026-12-30
+**Previous release:** v0.21.0
+
+## Summary
+
+Checked access to the tags of a Logix controller: a Go type is compared
+with the controller's own description of a tag before the first value, a
+change of the controller is noticed before a write, and several tags have
+one outcome each. The first milestone of
+[docs/ROADMAP.md](docs/ROADMAP.md). Additions only.
+
+## Changes
+
+### Added
+
+- **logix**: `Bind[T]` compares a Go type with a tag, or an element or
+  member of one, and returns a `Binding` that reads and writes it. The
+  layout comes from the controller's template; an ambiguous one is refused,
+  and so are the structures 1756-PM020H does not allow to be accessed as a
+  whole, unless they are bound `ByMember`. `WriteMembers` writes the
+  members named. A binding writes only a tag whose external access the
+  controller gives as Read/Write; any other, unknown included, is refused
+  before anything is sent (`WithoutAccessCheck` for a target that does not
+  tell it). The low-level writes are unchanged: the controller enforces the
+  access. `Timer`, `Counter` and `Control` for the predefined
+  structures. New errors: `ErrMismatch` (`MismatchError`), `ErrAccess`,
+  `ErrChanged`.
+- **logix**: change detection with class 0xAC (`ReadChangeMark`,
+  `CheckChanges`, `ErrNoChangeMark`). The templates the client holds are
+  dropped with a change, with `Refresh` and with the end of the session;
+  before, they were kept as long as the client.
+- **logix**: `ReadTags` and `WriteTags` for several tags with one result
+  each; `Outcome` and `OutcomeOf` tell a refused write from one that was not
+  sent and one whose fate is unknown (`ErrOutcomeUnknown`), which is never
+  repeated; `Poll`.
+- **logix**: `Browse` lists the tags of the controller and all programs with
+  their kind; `WithExternalAccess` adds the external access to it and to
+  `ListTags`.
+- **logix**: the emulation serves class 0xAC (`ChangeMark`) and an external
+  access per tag (`SetAccess`).
+
+### Fixed
+
+- **logix**: `Template.Decode` gave the wrong bit for a BOOL member above
+  bit 7 of its host (1756-PM020H, page 47: up to bit 31), as in the control
+  word of a predefined structure.
+- **logix**: `Write` of a value in several fragments that fails after the
+  first one matches `ErrOutcomeUnknown`: a part may have been written. The
+  error still matches what it matched before.
+
+### Tests
+
+- Interop on ethernetip-interop v0.11.0, both ways: every reference client
+  against the emulation, and this client against cB-Sigma's enip, with
+  members of nested structures, structures as a whole, program tags and a
+  read-only tag; Go types and several tags against the four Logix servers;
+  a write that gologix leaves without an answer is reported as unknown, and
+  one to ab_server, which does not tell the access of a tag, is not sent.
+- Change detection rests on the manual, the recorded answers of a 1756-L63
+  and the emulation. No live run against an independent implementation: cpppo
+  6.1.0 has class 0xAC but leaves the number of attributes (1756-PM020H,
+  page 52) out of its answer, which is refused; the others have no such
+  object.
+- enip v0.2.1 answers a member of an array element from another element, with
+  success ([cB-Sigma/enip#11](https://github.com/cB-Sigma/enip/issues/11)).
+  The test holds that wrong answer apart from the passes and fails
+  when enip answers differently.
+
+---
+
 ## v0.21.0
 
 **Date:** 2026-12-24

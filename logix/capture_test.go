@@ -432,3 +432,86 @@ func TestCaptureTagServerAnswersMicro850(t *testing.T) {
 		t.Errorf("%d reads after a write", readBacks)
 	}
 }
+
+// Class 0xAC of the 1756-L63 (class A) and of the Logix-like target of the
+// icsnpp recording: the answers to Get_Attribute_List of the attributes 1,
+// 2, 3, 5, 7, 9 and 10, and to Get_Attributes_All, have the widths the
+// client decodes the five attributes of 1756-PM020H with. No recorded client
+// asks for exactly those five, so the reply the client reads here is put
+// together from the recorded values.
+func TestCaptureChangeMark(t *testing.T) {
+	list := []byte{0x03, 0x02, 0x20, 0xAC, 0x24, 0x01, 7, 0, 1, 0, 2, 0, 3, 0, 5, 0, 7, 0, 9, 0, 10, 0}
+	width := map[uint16]int{1: 2, 2: 2, 3: 4, 5: 2, 7: 4, 9: 4, 10: 4}
+	found := map[string]map[uint16][]byte{}
+	var all []byte // Get_Attributes_All after the download of the L63
+	for _, r := range recordings(t) {
+		for _, c := range r.Conversations {
+			if c.Transport != capture.TCP {
+				continue
+			}
+			ex, _ := capture.Exchanges(c)
+			for _, e := range ex {
+				if e.Reply == nil {
+					continue
+				}
+				q, _ := capture.ParseExplicit(e.Request.Data)
+				a, _ := capture.ParseExplicit(e.Reply.Data)
+				if r.File.ID == "controllogix-download" && bytes.Equal(q.CIP, []byte{1, 2, 0x20, 0xAC, 0x24, 1}) {
+					resp, _ := cip.DecodeResponse(a.CIP)
+					all = resp.Data
+				}
+				req, err1 := cip.DecodeRequest(q.CIP)
+				resp, err2 := cip.DecodeResponse(a.CIP)
+				if err1 != nil || err2 != nil || req.Service != cip.ServiceMultipleServicePacket {
+					continue
+				}
+				qs, _ := cip.SplitMultiple(req.Data)
+				as, _ := cip.SplitMultiple(resp.Data)
+				for i := range qs {
+					if !bytes.Equal(qs[i], list) || i >= len(as) {
+						continue
+					}
+					one, err := cip.DecodeResponse(as[i])
+					if err != nil || !one.OK() {
+						t.Fatalf("%s frame %d: %v", r.File.ID, e.Request.Frame, err)
+					}
+					vals := map[uint16][]byte{}
+					rd := cip.NewReader(one.Data)
+					for range rd.Uint16() {
+						id, st := rd.Uint16(), rd.Uint16()
+						if st != 0 {
+							t.Fatalf("attribute %d status %d", id, st)
+						}
+						vals[id] = append([]byte(nil), rd.Bytes(width[id])...)
+					}
+					if rd.Err() != nil || rd.Len() != 0 || len(vals) != 7 {
+						t.Fatalf("%s frame %d: % x", r.File.ID, e.Request.Frame, one.Data)
+					}
+					found[r.File.ID] = vals
+				}
+			}
+		}
+	}
+	l63 := found["controllogix-download"]
+	if l63 == nil || found["icsnpp-enip-cip-example"] == nil || len(all) != 32 {
+		t.Fatalf("recorded answers: %v, Get_Attributes_All % x", found, all)
+	}
+	// Get_Attributes_All has the attributes in order: 1, 2 and 3 as in the
+	// list, then 32 bits that are attribute 4, and attribute 10 at the end.
+	if !bytes.Equal(all[:8], append(append(append([]byte(nil), l63[1]...), l63[2]...), l63[3]...)) || !bytes.Equal(all[28:], l63[10]) {
+		t.Fatalf("Get_Attributes_All % x, list %x", all, l63)
+	}
+	l63[4] = all[8:12]
+	reply := []byte{5, 0}
+	for _, id := range []uint16{1, 2, 3, 4, 10} {
+		reply = append(cip.AppendUint16(cip.AppendUint16(reply, id), 0), l63[id]...)
+	}
+	b, _ := cip.Response{Service: cip.ServiceGetAttributeList, Data: reply}.Encode()
+	rp := &replay{t: t, answers: map[string][]byte{}}
+	rp.add([]byte{0x03, 0x02, 0x20, 0xAC, 0x24, 0x01, 5, 0, 1, 0, 2, 0, 3, 0, 4, 0, 10, 0}, b)
+	m, err := logix.NewClient(rp).ReadChangeMark(context.Background())
+	want := logix.ChangeMark{Attr1: 7, Attr2: 1, Attr3: 0x19974353, Attr4: 0x1996B8AE, Attr10: 0x34971D4C}
+	if err != nil || m != want {
+		t.Fatalf("%+v %v, want %+v", m, err, want)
+	}
+}

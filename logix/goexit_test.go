@@ -22,7 +22,7 @@ func liveTagServer(t *testing.T) (*TagServer, *server.Server, *Client, *client.C
 	t.Helper()
 	ts := NewTagServer()
 	must(t, ts.AddTag("Count", cip.TypeDINT))
-	srv, err := server.New()
+	srv, err := server.New(server.WithIOAddress("127.0.0.1:0"))
 	must(t, err)
 	ts.Attach(srv)
 	must(t, srv.Listen("127.0.0.1:0"))

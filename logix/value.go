@@ -73,11 +73,14 @@ func (v Value) ElemSize() int {
 
 // String describes the value, for example "DINT[2] 0100000002000000".
 func (v Value) String() string {
-	t := v.Type.String()
+	return fmt.Sprintf("%s[%d] %x", v.typeName(), v.Count, v.Data)
+}
+
+func (v Value) typeName() string {
 	if v.IsStruct() {
-		t = fmt.Sprintf("struct 0x%04X", v.Handle)
+		return fmt.Sprintf("struct 0x%04X", v.Handle)
 	}
-	return fmt.Sprintf("%s[%d] %x", t, v.Count, v.Data)
+	return v.Type.String()
 }
 
 // typeCode returns the type field of Read Tag replies and Write Tag

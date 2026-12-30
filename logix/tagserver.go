@@ -42,6 +42,7 @@ type TagServer struct {
 	progNames map[uint32]string
 	templates map[uint16]*Template
 	nextInst  uint32
+	mark      ChangeMark
 	onWrite   func(name string)
 	checkRd   func(name string) cip.GeneralStatus
 	checkWr   func(ctx context.Context, name string, v Value) cip.GeneralStatus
@@ -55,6 +56,7 @@ type tagEntry struct {
 	tmpl    *Template
 	dims    [3]uint32
 	data    []byte
+	access  ExternalAccess
 }
 
 func (t *tagEntry) elemSize() int {
@@ -130,11 +132,63 @@ func NewTagServer(opts ...TagServerOption) *TagServer {
 		progNames:   map[uint32]string{},
 		templates:   map[uint16]*Template{StringTemplate.ID: new(StringTemplate)},
 		nextInst:    1,
+		mark:        ChangeMark{Attr1: 1, Attr2: 1, Attr3: fnvOffset, Attr4: fnvOffset, Attr10: 1},
 	}
 	for _, o := range opts {
 		o(ts)
 	}
 	return ts
+}
+
+// The constants of the 32-bit FNV-1a hash.
+const (
+	fnvOffset = 2166136261
+	fnvPrime  = 16777619
+)
+
+// changed gives the database another change mark after its tags or templates
+// changed in what the arguments say. Which of its values a controller
+// changes, and how, is not documented: here the attributes 3 and 4 follow
+// from all changes so far, so that another database has another mark, and
+// attribute 10 counts them. ts.mu is held.
+func (ts *TagServer) changed(what ...any) {
+	h := ts.mark.Attr3
+	for _, b := range fmt.Appendf(nil, "%v", what) {
+		h = (h ^ uint32(b)) * fnvPrime
+	}
+	ts.mark.Attr3, ts.mark.Attr4 = h, h
+	ts.mark.Attr10++
+}
+
+// ChangeMark returns the values the emulation answers for class 0xAC. They
+// change with every tag, template and external access; a tag's value does
+// not change them. They are the emulation's own: no controller has them.
+func (ts *TagServer) ChangeMark() ChangeMark {
+	ts.mu.RLock()
+	defer ts.mu.RUnlock()
+	return ts.mark
+}
+
+// SetAccess sets the external access of a tag; read/write until then. A tag
+// with AccessNone is not in the tag list and is answered as one that does
+// not exist (0x05). A write to a tag with AccessReadOnly is refused with
+// general status 0x0F, before CheckWrite, as cB-Sigma's enip refuses it:
+// what a controller answers in the two cases is not in 1756-PM020H.
+func (ts *TagServer) SetAccess(name string, a ExternalAccess) error {
+	if a < AccessReadWrite || a > AccessNone {
+		return fmt.Errorf("%w: external access %d", ethernetip.ErrInvalidOption, a)
+	}
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	e := ts.tags[strings.ToLower(name)]
+	if e == nil {
+		return fmt.Errorf("%w: no tag %q", ethernetip.ErrInvalidOption, name)
+	}
+	if e.access != a {
+		e.access = a
+		ts.changed("access", strings.ToLower(name), a)
+	}
+	return nil
 }
 
 // OnWrite sets a function called with the full name of a tag after an
@@ -223,6 +277,7 @@ func (ts *TagServer) AddTemplate(t Template) error {
 	}
 	t.Members = append([]Member(nil), t.Members...)
 	ts.templates[t.ID] = &t
+	ts.changed("template", t.ID, t.Name, t.Handle, t.Size, t.Members)
 	return nil
 }
 
@@ -306,7 +361,7 @@ func (ts *TagServer) add(name string, typ SymbolType, tmpl *Template, dims []int
 	if err != nil || !validSymbol(tag) && (program != "" || !validModuleTag(tag)) {
 		return fmt.Errorf("%w: tag name %q", ethernetip.ErrInvalidOption, name)
 	}
-	e := &tagEntry{name: tag, program: program, typ: typ, tmpl: tmpl}
+	e := &tagEntry{name: tag, program: program, typ: typ, tmpl: tmpl, access: AccessReadWrite}
 	for i, d := range dims {
 		if d < 1 || d > 1<<20 {
 			return fmt.Errorf("%w: dimension %d", ethernetip.ErrInvalidOption, d)
@@ -338,6 +393,7 @@ func (ts *TagServer) add(name string, typ SymbolType, tmpl *Template, dims []int
 	}
 	ts.tags[key] = e
 	ts.byInst[e.inst] = e
+	ts.changed("tag", key, uint16(e.typ), e.dims)
 	return nil
 }
 
@@ -381,12 +437,14 @@ func (ts *TagServer) Set(name string, v Value) error {
 }
 
 // Attach registers the emulation on a server: the symbol handler, the
-// Symbol (0x6B), Template (0x6C) and Program Name (0x64) objects.
+// Symbol (0x6B), Template (0x6C) and Program Name (0x64) objects, and class
+// 0xAC, which tells a client that the tags changed (see ChangeMark).
 func (ts *TagServer) Attach(s *server.Server) {
 	s.HandleSymbols(ts)
 	s.RegisterObject(&symbolObject{ts})
 	s.RegisterObject(&templateObject{ts})
 	s.RegisterObject(&programNameObject{ts})
+	s.RegisterObject(&changeObject{ts})
 }
 
 // target is the part of a tag a path addresses.
@@ -406,6 +464,7 @@ var (
 	errBadPath = cip.Response{Status: cip.StatusPathSegmentError}
 	errBeyond  = cip.Response{Status: cip.StatusGeneralError, Extended: []uint16{ExtAccessBeyondEnd}}
 	errType    = cip.Response{Status: cip.StatusGeneralError, Extended: []uint16{ExtTypeMismatch}}
+	errAccess  = cip.Response{Status: cip.StatusPrivilegeViolation}
 )
 
 // resolve finds what path addresses, starting at entry e (instance
@@ -439,6 +498,9 @@ func (ts *TagServer) resolve(e *tagEntry, path cip.Path) (target, *cip.Response)
 		if e = ts.tags[strings.ToLower(name)]; e == nil {
 			return target{}, &errNoTag
 		}
+	}
+	if e.access == AccessNone {
+		return target{}, &errNoTag
 	}
 	t := target{e: e, elemSize: e.elemSize(), avail: e.elements(), bit: -1, full: e.name}
 	if e.program != "" {
@@ -585,9 +647,12 @@ func (ts *TagServer) serveTag(ctx context.Context, e *tagEntry, r *server.Reques
 		}
 		// The data is read as it is now, after the check. t stays valid
 		// without the lock: tags and templates are only ever added, and a
-		// tag's data is never reallocated.
+		// tag's data is never reallocated. Only its access may have changed.
 		ts.mu.RLock()
 		defer ts.mu.RUnlock()
+		if t.e.access == AccessNone {
+			return errNoTag
+		}
 		return ts.read(t, r)
 	case cip.ServiceWriteTag, cip.ServiceWriteTagFragmented, cip.ServiceReadModifyWriteTag:
 		ts.mu.Lock()
@@ -597,6 +662,9 @@ func (ts *TagServer) serveTag(ctx context.Context, e *tagEntry, r *server.Reques
 		switch {
 		case fail != nil:
 			resp = *fail
+			ts.mu.Unlock()
+		case t.e.access == AccessReadOnly:
+			resp = errAccess
 			ts.mu.Unlock()
 		case check != nil:
 			resp = ts.checkedWrite(ctx, t, r, check)
@@ -649,7 +717,14 @@ func (ts *TagServer) checkedWrite(ctx context.Context, t target, r *server.Reque
 	}
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
-	return ts.apply(t, r)
+	switch t.e.access {
+	case AccessNone:
+		return errNoTag
+	case AccessReadOnly:
+		return errAccess
+	default:
+		return ts.apply(t, r)
+	}
 }
 
 func appendTypeCode(b []byte, t target) []byte {
@@ -787,7 +862,7 @@ func (ts *TagServer) readModifyWrite(t target, data []byte) cip.Response {
 }
 
 // symbol attributes of the tag list.
-func (ts *TagServer) appendSymbol(b []byte, inst uint32, name string, typ SymbolType, dims [3]uint32, attrs []uint16) []byte {
+func (ts *TagServer) appendSymbol(b []byte, inst uint32, name string, typ SymbolType, dims [3]uint32, access ExternalAccess, attrs []uint16) []byte {
 	b = cip.AppendUint32(b, inst)
 	for _, a := range attrs {
 		switch a {
@@ -804,7 +879,7 @@ func (ts *TagServer) appendSymbol(b []byte, inst uint32, name string, typ Symbol
 				b = cip.AppendUint32(b, d)
 			}
 		case 10:
-			b = append(b, 0)
+			b = append(b, access.wire())
 		}
 	}
 	return b
@@ -850,28 +925,29 @@ func (ts *TagServer) listTags(r *server.Request) cip.Response {
 	ts.mu.RLock()
 	defer ts.mu.RUnlock()
 	type sym struct {
-		inst uint32
-		name string
-		typ  SymbolType
-		dims [3]uint32
+		inst   uint32
+		name   string
+		typ    SymbolType
+		dims   [3]uint32
+		access ExternalAccess
 	}
 	var syms []sym
 	if program == "" {
 		for inst, p := range ts.progNames {
-			syms = append(syms, sym{inst, p, 0x1068, [3]uint32{}})
+			syms = append(syms, sym{inst, p, 0x1068, [3]uint32{}, AccessReadWrite})
 		}
 	} else if _, ok := ts.programs[strings.ToLower(program)]; !ok {
 		return errNoTag
 	}
 	for _, e := range ts.tags {
-		if strings.EqualFold(e.program, program) {
+		if strings.EqualFold(e.program, program) && e.access != AccessNone {
 			typ := e.typ
 			if e.tmpl == nil && typ.Atomic() == cip.TypeBOOL && typ.Dims() > 0 {
 				// Logix lists a BOOL array as a DWORD array, its
 				// dimension in bits.
 				typ = NewAtomicType(cip.TypeDWORD, typ.Dims(), 0)
 			}
-			syms = append(syms, sym{e.inst, e.name, typ, e.dims})
+			syms = append(syms, sym{e.inst, e.name, typ, e.dims, e.access})
 		}
 	}
 	sort.Slice(syms, func(i, j int) bool { return syms[i].inst < syms[j].inst })
@@ -881,7 +957,7 @@ func (ts *TagServer) listTags(r *server.Request) cip.Response {
 		if s.inst < start {
 			continue
 		}
-		next := ts.appendSymbol(nil, s.inst, s.name, s.typ, s.dims, attrs)
+		next := ts.appendSymbol(nil, s.inst, s.name, s.typ, s.dims, s.access, attrs)
 		if len(out)+len(next) > limit {
 			if len(out) == 0 {
 				return cip.Response{Status: cip.StatusReplyDataTooLarge}
@@ -1004,4 +1080,52 @@ func (o *programNameObject) ServeCIP(_ context.Context, r *server.Request) cip.R
 	}
 	b, _ := cip.AppendString(nil, o.ts.programName)
 	return cip.Response{Data: b}
+}
+
+// changeObject is class 0xAC, whose instance 1 tells a client that the tags
+// changed.
+type changeObject struct{ ts *TagServer }
+
+func (o *changeObject) Class() cip.Class { return classChange }
+
+func (o *changeObject) ServeCIP(_ context.Context, r *server.Request) cip.Response {
+	if r.Instance != 1 {
+		return errNoTag
+	}
+	if r.Service != cip.ServiceGetAttributeList {
+		return cip.Response{Status: cip.StatusServiceNotSupported}
+	}
+	rd := cip.NewReader(r.Data)
+	n := rd.Uint16()
+	if rd.Err() != nil || n == 0 || int(n) > rd.Len()/2 {
+		return cip.Response{Status: cip.StatusNotEnoughData}
+	}
+	m := o.ts.ChangeMark()
+	out := cip.AppendUint16(nil, n)
+	st := cip.StatusSuccess
+	for range n {
+		id := rd.Uint16()
+		out = cip.AppendUint16(out, id)
+		switch id {
+		case 1:
+			out = cip.AppendUint16(cip.AppendUint16(out, 0), m.Attr1)
+		case 2:
+			out = cip.AppendUint16(cip.AppendUint16(out, 0), m.Attr2)
+		case 3:
+			out = cip.AppendUint32(cip.AppendUint16(out, 0), m.Attr3)
+		case 4:
+			out = cip.AppendUint32(cip.AppendUint16(out, 0), m.Attr4)
+		case 10:
+			out = cip.AppendUint32(cip.AppendUint16(out, 0), m.Attr10)
+		default:
+			// Controllers have more (5, 7 and 9 in the recordings), whose
+			// meaning no source gives.
+			out = cip.AppendUint16(out, uint16(cip.StatusAttributeNotSupported))
+			st = cip.StatusAttributeListError
+		}
+		if len(out) > o.ts.limit(r) {
+			return cip.Response{Status: cip.StatusReplyDataTooLarge}
+		}
+	}
+	return cip.Response{Status: st, Data: out}
 }
