@@ -18,14 +18,12 @@ import (
 	"github.com/otfabric/go-ethernetip/server"
 )
 
-// The tests of this file read recordings that no terms allow to be
-// committed (testdata/captures/README.md, "Not committed"): they run when
-// ETHERNETIP_LOCAL_CAPTURES names a directory with them.
-func localRecording(t *testing.T, id string) capture.Recording {
+// recording returns the recording with manifest ID id.
+func recording(t *testing.T, id string) capture.Recording {
 	t.Helper()
 	r, ok := capture.Get(recordings(t), id)
 	if !ok {
-		t.Skipf("%s is not committed: set %s to a directory that holds it", id, capture.LocalEnv)
+		t.Fatalf("no recording %s", id)
 	}
 	return r
 }
@@ -294,11 +292,11 @@ func checkTemplate(t *testing.T, tm *logix.Template, nested func(uint16) uint32)
 // ListTags, Browse and Template against the tag lists and templates a
 // controller gave another client. What the client returns is compared with
 // an independent reading of the recorded octets.
-func TestLocalCaptureDiscovery(t *testing.T) {
+func TestCaptureDiscovery(t *testing.T) {
 	ctx := context.Background()
 	for _, id := range []string{"logix-discovery", "logix-discovery-write"} {
 		t.Run(id, func(t *testing.T) {
-			c := discovery(t, localRecording(t, id))
+			c := discovery(t, recording(t, id))
 			if len(c.lists[""]) != 14 || len(c.lists["Program:MainProgram"]) != 8 || len(c.templates) != 4 {
 				t.Fatalf("%d and %d tags, %d templates", len(c.lists[""]), len(c.lists["Program:MainProgram"]), len(c.templates))
 			}
@@ -419,8 +417,8 @@ func downloads(t *testing.T, ms []message) map[download]*controller {
 // nested types, arrays and an array of BOOL, and types of 1756-MODULE. The
 // answers are derived from the requests that write them: no recorded
 // controller was asked for these templates.
-func TestLocalCaptureDownloadedTemplates(t *testing.T) {
-	ms := messages(localRecording(t, "malcolm-enip"))
+func TestCaptureDownloadedTemplates(t *testing.T) {
+	ms := messages(recording(t, "malcolm-enip"))
 	ds := downloads(t, ms)
 	if len(ds) != 1 {
 		t.Fatalf("%d downloads with templates", len(ds))
@@ -523,8 +521,8 @@ func TestCaptureDownloadScope(t *testing.T) {
 // types and dimensions as the controller for the tags it can hold. Attribute
 // 7, the octets of an element, is 0 in the emulation, and a BOOL has no bit
 // position there (docs/LIMITATIONS.md).
-func TestLocalCaptureTagServerLists(t *testing.T) {
-	r := localRecording(t, "logix-discovery")
+func TestCaptureTagServerLists(t *testing.T) {
+	r := recording(t, "logix-discovery")
 	c := discovery(t, r)
 	ts := logix.NewTagServer()
 	held := 0

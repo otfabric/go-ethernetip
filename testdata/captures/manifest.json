@@ -46,7 +46,7 @@
       "url": "https://github.com/automayt/ICS-pcap/tree/master/ETHERNET_IP",
       "revision": "13b7ae335529146b40535c2d7aa756886040d8ad",
       "licence": "none stated (no licence file; the README credits third parties for the files)",
-      "redistribution": "not committed: no terms allow it, and the two files examined hold unrelated traffic of the network they were recorded in, with names of a person and an organisation"
+      "redistribution": "two files committed as excerpts with the permission the maintainer has (stated on 2026-12-30): only the EtherNet/IP conversation; the rest is unrelated traffic of the network they were recorded in, with names of a person and an organisation, and stays out"
     },
     {
       "id": "wireshark",
@@ -62,7 +62,7 @@
       "url": "https://gitlab.com/wireshark/wireshark/-/issues/7819",
       "revision": "",
       "licence": "none stated for the attachment",
-      "redistribution": "not committed: no terms allow it"
+      "redistribution": "committed byte-identical with the permission the maintainer has (stated on 2026-12-30)"
     },
     {
       "id": "malcolm-test-artifacts",
@@ -70,7 +70,7 @@
       "url": "https://github.com/idaholab/Malcolm-Test-Artifacts/tree/main/pcap/protocols",
       "revision": "9f6e6e3b8e3b3c0243c1faf229c0b064714c8bfe",
       "licence": "Apache-2.0 for the repository; its README disclaims ownership of the captures, which come from others",
-      "redistribution": "not committed: the licence is not given by the owners of the captures; 45 MB, mostly files that are here already"
+      "redistribution": "one excerpt committed with the permission the maintainer has (stated on 2026-12-30); the firmware transfer in the source is the software of a vendor and stays out"
     }
   ],
   "files": [
@@ -518,7 +518,7 @@
       "class": "A",
       "local": "ics-pcaps/unknown_micrologix-1400_pccc-execute.pcap",
       "devices": [
-        "MicroLogix 1400 at 192.168.0.30: its PCCC diagnostic status names the processor 1766-LEC; the same session in malcolm-enip holds its ListIdentity reply (frame 2470): vendor 1, product code 90, revision 2.15, name \"1766-L32BWAA B/15.00\""
+        "MicroLogix 1400 at 192.168.0.30: its PCCC diagnostic status names the processor 1766-LEC; its ListIdentity reply of the same session is in malcolm-enip (frame 85): vendor 1, product code 90, revision 2.15, name \"1766-L32BWAA B/15.00\""
       ],
       "peers": [
         "a Rockwell Software originator (vendor 0x004D) at 192.168.0.65"
@@ -528,6 +528,120 @@
         "Forward_Open and Forward_Close (Class 3, route to the Message Router)"
       ],
       "limitations": "PCCC is not implemented by go-ethernetip: decoded to the CIP level only."
+    },
+    {
+      "id": "logix-discovery-write",
+      "source": "ics-pcap",
+      "name": "unknown_logix-1769_discovery-write.pcap",
+      "original_name": "talabor1_1.pcap",
+      "path": "ETHERNET_IP/talabor1_1/talabor1_1.pcap",
+      "url": "https://media.githubusercontent.com/media/automayt/ICS-pcap/13b7ae335529146b40535c2d7aa756886040d8ad/ETHERNET_IP/talabor1_1/talabor1_1.pcap",
+      "sha256": "8a90db20ce9349eba51646ea343c80dcecff902794782c057d090ad64f4e41eb",
+      "size": 32039,
+      "recorded": "2009-10-29",
+      "class": "C",
+      "storage": "excerpt",
+      "excerpt": "the TCP conversation of the originator with the controller (240 of 319 frames); every other frame is an empty one of 14 octets (EtherType 0x88B5) with its time stamp, so that frame numbers are the source's; Ethernet padding is zero",
+      "source_sha256": "afab219e4df5db70c48af4551de21d9bd122dfe30e75d110db76baf11f2869aa",
+      "source_size": 39457,
+      "local": "ics-pcap/unknown_logix-1769_discovery-write.pcap",
+      "devices": [
+        "a Logix controller, not identified: no Identity object is read. Its own answers name 1769 I/O modules (AB:1769_DI16, AB:1769_DO16) and an embedded EtherNet/IP port (Map:LocalENB); model and firmware are not in the traffic"
+      ],
+      "peers": [
+        "an originator of vendor ID 0x544C, whose serial number is its IP address; product not in the traffic"
+      ],
+      "operations": [
+        "the discovery of logix-discovery",
+        "polling of values by address (class 0x72, service 0x4C) in Multiple Service Packets with class 0xAC",
+        "Write Tag Fragmented (0x53) of an INT member of a module's output tag, by Symbol instance and member number (frame 239)"
+      ],
+      "limitations": "The device is not identified; the first 28 exchanges are those of logix-discovery, recorded in another session."
+    },
+    {
+      "id": "logix-discovery",
+      "source": "ics-pcap",
+      "name": "unknown_logix-1769_discovery.pcap",
+      "original_name": "talabor1_2_2.pcap",
+      "path": "ETHERNET_IP/talabor1_2_2/talabor1_2_2.pcap",
+      "url": "https://media.githubusercontent.com/media/automayt/ICS-pcap/13b7ae335529146b40535c2d7aa756886040d8ad/ETHERNET_IP/talabor1_2_2/talabor1_2_2.pcap",
+      "sha256": "9ea3af936940679e76cc5a5ca376a40a7b2456e3a58e1c66a8f6964bc371cf0d",
+      "size": 10751,
+      "recorded": "2009-10-29",
+      "class": "C",
+      "storage": "excerpt",
+      "excerpt": "the TCP conversation of the originator with the controller (69 of 106 frames); every other frame is an empty one of 14 octets (EtherType 0x88B5) with its time stamp, so that frame numbers are the source's; Ethernet padding is zero",
+      "source_sha256": "7ae7afa4283624aa2a32a09cc8369be6dfbe6cef7f567936a4f972a1906f3e73",
+      "source_size": 14205,
+      "local": "ics-pcap/unknown_logix-1769_discovery.pcap",
+      "devices": [
+        "a Logix controller, not identified: no Identity object is read. Its own answers name 1769 I/O modules (AB:1769_DI16, AB:1769_DO16) and an embedded EtherNet/IP port (Map:LocalENB); model and firmware are not in the traffic"
+      ],
+      "peers": [
+        "an originator of vendor ID 0x544C, whose serial number is its IP address; product not in the traffic"
+      ],
+      "operations": [
+        "tag list of the controller and of a program (Get_Instance_Attribute_List 0x55, attributes 2, 7, 8 and 1; frames 34 and 36)",
+        "four module-defined templates (Get_Attributes_All and Read Template; frames 38 to 53)",
+        "Get_Attribute_List of Symbol attributes 3 and 6 on a Class 3 connection"
+      ],
+      "limitations": "The device is not identified. No template of a user-defined type, no external access (Symbol attribute 10 is not asked for)."
+    },
+    {
+      "id": "malcolm-enip",
+      "source": "malcolm-test-artifacts",
+      "name": "rslogix5000_1756-l61_project-downloads.pcap",
+      "original_name": "ENIP.pcap",
+      "path": "pcap/protocols/ENIP.pcap",
+      "url": "https://raw.githubusercontent.com/idaholab/Malcolm-Test-Artifacts/9f6e6e3b8e3b3c0243c1faf229c0b064714c8bfe/pcap/protocols/ENIP.pcap",
+      "sha256": "f769618280a66004bf5dcb9ea14d27e6be4634449e354f1f1ac2557356ba6549",
+      "size": 1276824,
+      "recorded": "",
+      "class": "A",
+      "storage": "excerpt",
+      "excerpt": "7,338 of 400,688 frames, numbered anew: the TCP conversations of 192.168.10.105 from ports 1054, 1072, 1102, 2927, 3033 and 4309, and frames 2469 and 2470 (ListIdentity); Ethernet padding is zero. Left out: a transfer of module firmware, traffic that other files here hold, Class 1 datagrams, other protocols",
+      "source_sha256": "26ade81fc42b2d0c83cc307f5f8658e8cbce21b67294cea50336460ba18592c2",
+      "source_size": 45542207,
+      "local": "malcolm-test-artifacts/rslogix5000_1756-l61_project-downloads.pcap",
+      "devices": [
+        "1756-L61/B LOGIX5561: vendor 1, product code 54, revision 16.20 (Identity through Unconnected_Send, frame 459)",
+        "1756-ENBT/A, its EtherNet/IP module: revision 4.3 (frame 3476)",
+        "MicroLogix 1400 1766-L32BWAA B/15.00: product code 90, revision 2.15 (ListIdentity, frame 85)",
+        "an unidentified Logix-like target at 192.168.10.121"
+      ],
+      "peers": [
+        "RSLinx and RSLogix 5000 (vendor 0x004D)",
+        "a browser of ListIdentity at 192.168.0.65"
+      ],
+      "operations": [
+        "two project downloads of RSLogix 5000 to the 1756-L61: Symbol objects created in both (frames 1863 and 5285), ten templates written in the second (Create, Set_Attribute_List, Write Template 0x4D; frames 5231 to 5239)",
+        "Get_Attribute_List of Symbol attributes 1, 2, 3, 5, 6, 7 and 8",
+        "one ListIdentity request and the reply of the MicroLogix 1400"
+      ],
+      "limitations": "The source is merged from files of others with new time stamps: class A holds for the devices named, C for the rest. No tag list by 0x55 from the 1756-L61, no external access."
+    },
+    {
+      "id": "large-forward-open",
+      "source": "wireshark-issue-7819",
+      "name": "unknown_unknown_large-forward-open.pcap",
+      "original_name": "LargeFWD_Open_WS_1_6_8.pcap",
+      "path": "LargeFWD_Open_WS_1_6_8.pcap",
+      "url": "https://gitlab.com/wireshark/wireshark/uploads/9abd72cb951c0c614312eb4c7b92522d/LargeFWD_Open_WS_1_6_8.pcap",
+      "sha256": "11f6cdba81a601a295f24abe4b14d3b9e18ec5c703c992712ba84e63588e933d",
+      "size": 198,
+      "recorded": "2012-10-09",
+      "class": "C",
+      "local": "wireshark-issue-7819/unknown_unknown_large-forward-open.pcap",
+      "devices": [
+        "not in the traffic"
+      ],
+      "peers": [
+        "an originator of vendor ID 0x4E04"
+      ],
+      "operations": [
+        "one Large_Forward_Open request: Class 1, cyclic, multicast in both directions, 9 and 1060 octets, RPI 250 ms and 1 s"
+      ],
+      "limitations": "One request without its reply."
     }
   ],
   "examined": [
@@ -554,101 +668,6 @@
       "path": "Mergecap/kokteyl.pcap, Ultimate/TheUltimate.pcap, LocalPCAP/hmı.pcap, plc.pcap, plc1.pcap, similator.pcap",
       "sha256": "",
       "why": "no EtherNet/IP message"
-    },
-    {
-      "source": "ics-pcap",
-      "path": "ETHERNET_IP/talabor1_1/talabor1_1.pcap",
-      "sha256": "afab219e4df5db70c48af4551de21d9bd122dfe30e75d110db76baf11f2869aa",
-      "why": "no licence in the source; the file also holds unrelated traffic (SMB, NetBIOS, DHCP, SNMP) with names of a person and an organisation",
-      "id": "logix-discovery-write",
-      "url": "https://media.githubusercontent.com/media/automayt/ICS-pcap/13b7ae335529146b40535c2d7aa756886040d8ad/ETHERNET_IP/talabor1_1/talabor1_1.pcap",
-      "size": 39457,
-      "recorded": "2009-10-29",
-      "class": "C",
-      "devices": [
-        "a Logix controller, not identified: no Identity object is read. Its own answers name 1769 I/O modules (AB:1769_DI16, AB:1769_DO16) and an embedded EtherNet/IP port (Map:LocalENB); model and firmware are not in the traffic"
-      ],
-      "peers": [
-        "an originator of vendor ID 0x544C, whose serial number is its IP address; product not in the traffic"
-      ],
-      "operations": [
-        "the discovery of logix-discovery",
-        "polling of values by address (class 0x72, service 0x4C) in Multiple Service Packets with class 0xAC",
-        "Write Tag Fragmented (0x53) of an INT member of a module's output tag, by Symbol instance and member number (frame 239)"
-      ],
-      "limitations": "The device is not identified; the first 28 exchanges are those of logix-discovery, recorded in another session."
-    },
-    {
-      "source": "ics-pcap",
-      "path": "ETHERNET_IP/talabor1_2_2/talabor1_2_2.pcap",
-      "sha256": "7ae7afa4283624aa2a32a09cc8369be6dfbe6cef7f567936a4f972a1906f3e73",
-      "why": "no licence in the source; the file also holds unrelated traffic (SMB, NetBIOS, DHCP, SNMP) with names of a person and an organisation",
-      "id": "logix-discovery",
-      "url": "https://media.githubusercontent.com/media/automayt/ICS-pcap/13b7ae335529146b40535c2d7aa756886040d8ad/ETHERNET_IP/talabor1_2_2/talabor1_2_2.pcap",
-      "size": 14205,
-      "recorded": "2009-10-29",
-      "class": "C",
-      "devices": [
-        "a Logix controller, not identified: no Identity object is read. Its own answers name 1769 I/O modules (AB:1769_DI16, AB:1769_DO16) and an embedded EtherNet/IP port (Map:LocalENB); model and firmware are not in the traffic"
-      ],
-      "peers": [
-        "an originator of vendor ID 0x544C, whose serial number is its IP address; product not in the traffic"
-      ],
-      "operations": [
-        "tag list of the controller and of a program (Get_Instance_Attribute_List 0x55, attributes 2, 7, 8 and 1; frames 34 and 36)",
-        "four module-defined templates (Get_Attributes_All and Read Template; frames 38 to 53)",
-        "Get_Attribute_List of Symbol attributes 3 and 6 on a Class 3 connection"
-      ],
-      "limitations": "The device is not identified. No template of a user-defined type, no external access (Symbol attribute 10 is not asked for)."
-    },
-    {
-      "source": "malcolm-test-artifacts",
-      "path": "pcap/protocols/ENIP.pcap",
-      "sha256": "26ade81fc42b2d0c83cc307f5f8658e8cbce21b67294cea50336460ba18592c2",
-      "why": "the repository disclaims ownership of the captures its Apache-2.0 licence would cover; 45 MB",
-      "id": "malcolm-enip",
-      "url": "https://raw.githubusercontent.com/idaholab/Malcolm-Test-Artifacts/9f6e6e3b8e3b3c0243c1faf229c0b064714c8bfe/pcap/protocols/ENIP.pcap",
-      "size": 45542207,
-      "class": "A",
-      "devices": [
-        "1756-L61/B LOGIX5561: vendor 1, product code 54, revision 16.20 (Identity through Unconnected_Send, frame 13546)",
-        "1756-ENBT/A, its EtherNet/IP module: revision 4.3 (frame 171545)",
-        "1756-ENBT/A of unknown_mixed_list-identity-browse-io",
-        "MicroLogix 1400 1766-L32BWAA B/15.00: product code 90, revision 2.15 (ListIdentity, frame 2470)",
-        "unidentified targets of the merged files"
-      ],
-      "peers": [
-        "RSLinx and RSLogix 5000 (vendor 0x004D)",
-        "the peers of the merged files"
-      ],
-      "operations": [
-        "every message of ethernetip-cip-cloudshark, icsnpp-enip-cip-example, icsnpp-msp, iti-enip-test, the single-message iti files and micrologix-pccc",
-        "two project downloads of RSLogix 5000 to the 1756-L61: Symbol objects created in both (frames 28749 and 398337), ten templates written in the second (Create, Set_Attribute_List, Write Template 0x4D; frames 398283 to 398291)",
-        "Get_Attribute_List of Symbol attributes 1, 2, 3, 5, 6, 7 and 8",
-        "299,667 Class 1 datagrams"
-      ],
-      "limitations": "Merged from files of others with new time stamps: class A holds for the devices named, C for the rest. No tag list by 0x55 from the 1756-L61, no external access."
-    },
-    {
-      "source": "wireshark-issue-7819",
-      "path": "LargeFWD_Open_WS_1_6_8.pcap",
-      "sha256": "11f6cdba81a601a295f24abe4b14d3b9e18ec5c703c992712ba84e63588e933d",
-      "why": "no licence stated for the attachment",
-      "id": "large-forward-open",
-      "url": "https://gitlab.com/wireshark/wireshark/uploads/9abd72cb951c0c614312eb4c7b92522d/LargeFWD_Open_WS_1_6_8.pcap",
-      "size": 198,
-      "recorded": "2012-10-09",
-      "class": "C",
-      "devices": [
-        "not in the traffic"
-      ],
-      "peers": [
-        "an originator of vendor ID 0x4E04"
-      ],
-      "operations": [
-        "one Large_Forward_Open request: Class 1, cyclic, multicast in both directions, 9 and 1060 octets, RPI 250 ms and 1 s"
-      ],
-      "limitations": "One request without its reply."
     },
     {
       "source": "wireshark",

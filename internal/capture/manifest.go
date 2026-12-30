@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"sync"
 )
@@ -28,9 +27,8 @@ type Manifest struct {
 }
 
 // Examined is a file of a source that is not in the corpus. One with an ID
-// was read by the tests of the library before it was left out: what it
-// holds is recorded as for a committed file, and who has the file can
-// repeat the tests (LocalEnv).
+// was read by hand before it was left out: what it holds is recorded as for
+// a committed file.
 type Examined struct {
 	Source string `json:"source"`
 	Path   string `json:"path"`
@@ -48,9 +46,9 @@ type Examined struct {
 	Limitations string   `json:"limitations,omitempty"`
 }
 
-// LocalEnv names a directory that holds examined files under their original
-// names. With it, Cached adds the recordings among them (LoadLocal) to the
-// corpus, so that every capture test reads them too.
+// LocalEnv names a directory that holds the source files of the excerpts
+// under their original names, for the test that compares an excerpt with its
+// source (ReadOriginal). The corpus does not need it.
 const LocalEnv = "ETHERNETIP_LOCAL_CAPTURES"
 
 // Source is one origin of captures.
@@ -78,15 +76,19 @@ type File struct {
 	Recorded     string `json:"recorded"`
 	// Class is the evidence class (A to D, see Manifest.Classes).
 	Class string `json:"class"`
-	// Storage is "raw" (committed byte-identical at Local) or "excerpt"
-	// (Local is the excerpt; the raw file is fetched into the cache).
-	Storage     string   `json:"storage"`
-	Local       string   `json:"local"`
-	MaxPerKind  int      `json:"maxPerKind,omitempty"`
-	Devices     []string `json:"devices"`
-	Peers       []string `json:"peers"`
-	Operations  []string `json:"operations"`
-	Limitations string   `json:"limitations"`
+	// Local is the file here. It is byte-identical to the source, unless
+	// Storage is "excerpt": Excerpt then says what of the source it holds
+	// and what was changed, and SourceSHA256 and SourceSize are those of the
+	// source, SHA256 and Size those of the excerpt.
+	Local        string   `json:"local"`
+	Storage      string   `json:"storage,omitempty"`
+	Excerpt      string   `json:"excerpt,omitempty"`
+	SourceSHA256 string   `json:"source_sha256,omitempty"`
+	SourceSize   int64    `json:"source_size,omitempty"`
+	Devices      []string `json:"devices"`
+	Peers        []string `json:"peers"`
+	Operations   []string `json:"operations"`
+	Limitations  string   `json:"limitations"`
 }
 
 // ReadManifest reads manifest.json from the captures directory dir.
@@ -132,47 +134,26 @@ func Load(dir string) ([]Recording, error) {
 	return out, nil
 }
 
-// LoadLocal reads the examined recordings (an ID, class A to C) of the
-// manifest in the captures directory dir from the directory local. All must
-// be there, with the checksums of the manifest: a run that was asked to
-// read them does not pass without them. Generated files (class D) are not
-// read.
-func LoadLocal(dir, local string) ([]Recording, error) {
-	m, err := ReadManifest(dir)
-	if err != nil {
-		return nil, err
-	}
+// ReadOriginal reads the source file of the excerpt f from the directory
+// local, where it has its original name and the checksum of the manifest.
+func ReadOriginal(local string, f File) ([]Conversation, error) {
 	root, err := os.OpenRoot(local)
 	if err != nil {
 		return nil, fmt.Errorf("capture: %s: %w", LocalEnv, err)
 	}
 	defer func() { _ = root.Close() }()
-	var out []Recording
-	for _, x := range m.Examined {
-		if x.ID == "" || x.Class == "D" {
-			continue
-		}
-		b, err := root.ReadFile(path.Base(x.Path))
-		if err != nil {
-			return nil, fmt.Errorf("capture: %s: %w", x.ID, err)
-		}
-		if sum := sha256.Sum256(b); hex.EncodeToString(sum[:]) != x.SHA256 {
-			return nil, fmt.Errorf("capture: %s: not the file of the manifest", x.ID)
-		}
-		convs, err := Read(b)
-		if err != nil {
-			return nil, fmt.Errorf("capture: %s: %w", x.ID, err)
-		}
-		out = append(out, Recording{
-			File: File{
-				ID: x.ID, Source: x.Source, OriginalName: path.Base(x.Path), Path: x.Path, URL: x.URL,
-				SHA256: x.SHA256, Size: x.Size, Recorded: x.Recorded, Class: x.Class,
-				Devices: x.Devices, Peers: x.Peers, Operations: x.Operations, Limitations: x.Limitations,
-			},
-			Conversations: convs,
-		})
+	b, err := root.ReadFile(f.OriginalName)
+	if err != nil {
+		return nil, fmt.Errorf("capture: %s: %w", f.ID, err)
 	}
-	return out, nil
+	if sum := sha256.Sum256(b); hex.EncodeToString(sum[:]) != f.SourceSHA256 {
+		return nil, fmt.Errorf("capture: %s: not the source file of the manifest", f.ID)
+	}
+	convs, err := Read(b)
+	if err != nil {
+		return nil, fmt.Errorf("capture: %s: %w", f.ID, err)
+	}
+	return convs, nil
 }
 
 // Get returns the recording of the file with manifest ID id.
@@ -220,8 +201,7 @@ var (
 
 // Cached is Load, read once per directory and process: the tests of a
 // package share the corpus instead of reading its 30 MB for each test. The
-// recordings of LocalEnv follow when it is set. The recordings must not be
-// modified.
+// recordings must not be modified.
 func Cached(dir string) ([]Recording, error) {
 	cacheMu.Lock()
 	defer cacheMu.Unlock()
@@ -229,11 +209,6 @@ func Cached(dir string) ([]Recording, error) {
 		return r, nil
 	}
 	r, err := Load(dir)
-	if local := os.Getenv(LocalEnv); err == nil && local != "" {
-		var l []Recording
-		l, err = LoadLocal(dir, local)
-		r = append(r, l...)
-	}
 	if err != nil {
 		return nil, err
 	}

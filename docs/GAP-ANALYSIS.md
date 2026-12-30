@@ -93,7 +93,7 @@ known, 971 not applicable. No run of our stack on v0.10.6 is recorded.
 | `TypeEncode_CIPRW.pdf` (named on page 34 of 1756-PM020H) | Not read, same reason | How the structure handle is calculated |
 | Three L5X exports, see [testdata/l5x](../testdata/l5x/README.md) | In the repository | What Studio 5000 34, 35 and 36 write |
 | Recordings | In the repository | TIMER and COUNTER templates of a 1756-L63 (class A); class 0xAC answered by Logix-like targets (class C) |
-| Recordings that may not be committed | [Examined](../testdata/captures/README.md#examined-and-not-committed), read by tests when they are at hand | Tag lists and module-defined templates of an unidentified Logix controller (class C); templates RSLogix 5000 writes to a 1756-L61 of firmware 16.20 (class A) |
+| More recordings | [Committed](../testdata/captures/README.md), three of them as excerpts | Tag lists and module-defined templates of an unidentified Logix controller (class C); templates RSLogix 5000 writes to a 1756-L61 of firmware 16.20 (class A) |
 
 What 1756-PM020H says and the library does not use yet:
 
@@ -328,7 +328,7 @@ emulation does, next to section 5:
 
 | Gap | Source | Milestone |
 |---|---|---|
-| The server refuses a Class 3 Forward_Open to `@2/1` with a connection point, which a Logix controller accepts | rec (class C, not committed) | — |
-| The emulation answers 0 for Symbol attribute 7; a controller answers the octets of an element | rec (class A and C, not committed) | with L11 |
-| The emulation gives a BOOL tag no bit position, writes no letters after a type's name, and takes no member number | rec (class C, not committed) | with L11, if a client needs it |
+| The server refuses a Class 3 Forward_Open to `@2/1` with a connection point, which a Logix controller accepts | rec (class C) | — |
+| The emulation answers 0 for Symbol attribute 7; a controller answers the octets of an element | rec (class A and C) | with L11 |
+| The emulation gives a BOOL tag no bit position, writes no letters after a type's name, and takes no member number | rec (class C) | with L11, if a client needs it |
 | No recording has the external access of a tag, an alias, an Add-On-Defined type or a tag list in several replies | — | [a project with its recording](../testdata/captures/README.md#a-project-with-its-recording) |
