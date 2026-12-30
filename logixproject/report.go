@@ -42,7 +42,8 @@ func (o Outcome) String() string {
 type DeclarationKind string
 
 // Kinds of declarations. DeclaredController stands for the comparison with a
-// controller as a whole.
+// controller as a whole: that its tags did not change meanwhile. It can make a
+// report Indeterminate and never Compatible.
 const (
 	DeclaredController DeclarationKind = "controller"
 	DeclaredType       DeclarationKind = "type"
@@ -156,13 +157,26 @@ func (r *Report) Declaration(kind DeclarationKind, name string) (*Declaration, b
 // OutcomeAccepting returns what the outcome of the report would be if the
 // caller answered for what could not be verified for the codes given: for
 // example [CodeConstant] and [CodeMemberAccess], which no controller tells. A
-// difference that is certain cannot be accepted. The report itself does not
-// change.
+// difference that is certain cannot be accepted.
+//
+// What is accepted is an assumption of the caller and no verified fact. The
+// report does not change and keeps every reason. The result permits nothing:
+// it is no ground for a write, and does not replace the checks of
+// [logix.Bind].
 func (r *Report) OutcomeAccepting(codes ...string) Outcome {
-	done := map[*Declaration]Outcome{}
-	all := make([]Outcome, len(r.Declarations))
-	for i, d := range r.Declarations {
-		all[i] = d.outcome(codes, done)
+	return r.outcome(codes, map[*Declaration]Outcome{})
+}
+
+// outcome returns the outcome of the report and leaves that of each
+// declaration in done.
+func (r *Report) outcome(accept []string, done map[*Declaration]Outcome) Outcome {
+	all := make([]Outcome, 0, len(r.Declarations))
+	for _, d := range r.Declarations {
+		o := d.outcome(accept, done)
+		if d.Kind == DeclaredController && o == Compatible {
+			continue // nothing that is declared was compared by that
+		}
+		all = append(all, o)
 	}
 	return total(all)
 }
@@ -170,12 +184,10 @@ func (r *Report) OutcomeAccepting(codes ...string) Outcome {
 // finish sets the outcomes, once all reasons are there.
 func (r *Report) finish() *Report {
 	done := map[*Declaration]Outcome{}
-	all := make([]Outcome, len(r.Declarations))
-	for i, d := range r.Declarations {
-		d.Outcome = d.outcome(nil, done)
-		all[i] = d.Outcome
+	r.Outcome = r.outcome(nil, done)
+	for _, d := range r.Declarations {
+		d.Outcome = done[d]
 	}
-	r.Outcome = total(all)
 	return r
 }
 

@@ -128,7 +128,8 @@ tag also has the outcome of the types it is made of (`Needs`). What only the
 other side has is in `Additional` and changes nothing.
 
 Between two projects, a declaration that a **whole** project does not have is
-missing for certain. One that a part does not have is `Indeterminate`. The
+missing for certain. One that a part does not have is `Indeterminate`, and so
+is everything in a program that the other project excludes. The
 access as declared (`access`) and what is left of it through aliases and
 members (`effective-access`) are two reasons.
 
@@ -139,8 +140,8 @@ A controller does not tell everything a project declares. Always
 |---|---|
 | `constant` | whether a tag is a constant |
 | `member-access` | the external access of a member |
-| `alias-target` | that a tag is an alias, and of what |
-| `usage`, `kind` | that a program tag is a parameter; that a tag is produced or consumed |
+| `alias-target` | that a tag is an alias, and of what. How it lists an alias is not documented, so whatever it lists, or not, is no certain difference |
+| `usage`, `kind` | that a program tag is a parameter, for which the same holds; that a tag is produced or consumed |
 | `family` | that a type is a string type |
 | `missing` | whether a tag that has no external access in the project exists: it is not in the list |
 | `type-not-described` | the project names a type and does not describe it |
@@ -155,6 +156,12 @@ o := r.OutcomeAccepting(logixproject.CodeConstant, logixproject.CodeMemberAccess
 ```
 
 A certain difference cannot be accepted, and the report keeps every reason.
+**What is accepted is an assumption, not a verified fact.** It permits no
+write and replaces neither the access in the project nor the checks of
+`logix.Bind`.
+
+A report in which nothing was compared, of an empty project for example, is
+`Indeterminate`, and one of excluded declarations alone `Excluded`.
 A compatible project is not the project that runs in the controller; no
 source describes how a controller would tell that. A comparison does not
 replace the checks of `logix.Bind` before a value is used.
@@ -163,7 +170,8 @@ replace the checks of `logix.Bind` before a value is used.
 
 `Fingerprint` is SHA-256 over a canonical text of the declarations, written
 `l5x1:` and 64 hexadecimal digits. `FingerprintSelection` covers the tags that
-a program uses, with the targets of aliases and the types they need.
+a program uses, with the targets of aliases, the excluded ones too, and the
+types they need.
 `WriteSchema` and `WriteSelection` write the text itself, for a diff. It
 starts with `otfabric-l5x-schema`, the version, `complete` or `part`, and
 `all` or `selection`, so that neither a part nor a selection has the

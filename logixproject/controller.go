@@ -78,6 +78,19 @@ type seenType struct {
 	template uint16
 }
 
+type todoTag struct {
+	d       *Declaration
+	program string
+	tag     *l5x.Tag
+}
+
+// listingDocumented reports whether it is known what a controller lists for a
+// tag. For an alias and for a parameter it is not: whatever is listed, or
+// not, no difference is certain.
+func listingDocumented(t *l5x.Tag) bool {
+	return t.Kind != l5x.TagAlias && (t.Usage == l5x.UsageNone || t.Usage == l5x.UsageLocal)
+}
+
 func (c *controller) compare(ctx context.Context) (*Report, error) {
 	tags, err := c.lc.Browse(ctx)
 	if err != nil {
@@ -94,19 +107,15 @@ func (c *controller) compare(ctx context.Context) (*Report, error) {
 	for i := range c.p.Excluded {
 		rest = append(rest, excluded(&c.p.Excluded[i]))
 	}
-	scope := func(program string, tags []l5x.Tag) error {
+	var todo []todoTag
+	scope := func(program string, tags []l5x.Tag) {
 		for i := range tags {
-			d, err := c.tag(ctx, program, &tags[i])
-			if err != nil {
-				return err
-			}
+			d := &Declaration{Kind: DeclaredTag, Name: fullName(program, tags[i].Name)}
 			rest = append(rest, d)
+			todo = append(todo, todoTag{d, program, &tags[i]})
 		}
-		return nil
 	}
-	if err := scope("", c.p.Tags); err != nil {
-		return nil, err
-	}
+	scope("", c.p.Tags)
 	for i := range c.p.Programs {
 		pr := &c.p.Programs[i]
 		d := &Declaration{Kind: DeclaredProgram, Name: fullName(pr.Name, "")}
@@ -114,8 +123,18 @@ func (c *controller) compare(ctx context.Context) (*Report, error) {
 			d.add(Incompatible, CodeMissing, "the controller does not list the program")
 		}
 		rest = append(rest, d)
-		if err := scope(pr.Name, pr.Tags); err != nil {
-			return nil, err
+		scope(pr.Name, pr.Tags)
+	}
+	// First the tags whose listing is documented: what they show of a type is
+	// certain, and what only the others show is not.
+	for _, certain := range []bool{true, false} {
+		for _, x := range todo {
+			if listingDocumented(x.tag) != certain {
+				continue
+			}
+			if err := c.tag(ctx, x.d, x.program, x.tag); err != nil {
+				return nil, err
+			}
 		}
 	}
 	// A template is only found through a tag that has it.
@@ -184,8 +203,19 @@ func (c *controller) typ(name string) *Declaration {
 	return d
 }
 
-func (c *controller) tag(ctx context.Context, program string, t *l5x.Tag) (*Declaration, error) {
-	d := &Declaration{Kind: DeclaredTag, Name: fullName(program, t.Name)}
+// tag adds the reasons of a tag. Every way through it ends in the rule for a
+// tag whose listing is not documented.
+func (c *controller) tag(ctx context.Context, d *Declaration, program string, t *l5x.Tag) error {
+	err := c.compareTag(ctx, d, program, t)
+	if !listingDocumented(t) {
+		for i := range d.Reasons {
+			d.Reasons[i].Outcome = Indeterminate
+		}
+	}
+	return err
+}
+
+func (c *controller) compareTag(ctx context.Context, d *Declaration, program string, t *l5x.Tag) error {
 	ref, err := c.p.Lookup(program, t.Name)
 	described := err == nil
 	if described {
@@ -194,18 +224,14 @@ func (c *controller) tag(ctx context.Context, program string, t *l5x.Tag) (*Decl
 	got := c.listed[lower(d.Name)]
 	if got == nil {
 		notListed(d, t)
-		return d, nil
+		return nil
 	}
-	want := t.Access
-	if t.Kind != l5x.TagAlias && described {
-		want = ref.Access // unknown for an InOut parameter, whatever is written
-	}
-	compareListedAccess(d, want, got.Access)
+	compareListedAccess(d, t.Access, got.Access)
 	switch t.Kind {
 	case l5x.TagAlias:
 		if !described {
 			d.add(Indeterminate, CodeAlias, "the project does not describe the target "+t.AliasFor)
-			return d, nil
+			return nil
 		}
 		d.add(Indeterminate, CodeAlias, "a controller lists an alias as a tag and does not tell that it stands for "+ref.Name())
 	case l5x.TagProduced, l5x.TagConsumed:
@@ -216,17 +242,7 @@ func (c *controller) tag(ctx context.Context, program string, t *l5x.Tag) (*Decl
 		d.add(Indeterminate, CodeUsage, fmt.Sprintf("a controller does not tell the usage %q", t.Usage))
 	}
 	d.add(Indeterminate, CodeConstant, fmt.Sprintf("a controller does not tell whether a tag is a constant; the project says %s", ref.Constant))
-	if err := c.data(ctx, d, ref.Type, ref.Dims, got); err != nil {
-		return nil, err
-	}
-	if t.Kind == l5x.TagAlias {
-		// How a controller lists the type of an alias is not documented, so
-		// that it is another one is not certain.
-		for i := range d.Reasons {
-			d.Reasons[i].Outcome = Indeterminate
-		}
-	}
-	return d, nil
+	return c.data(ctx, d, ref.Type, ref.Dims, got, listingDocumented(t))
 }
 
 // notListed adds the reason for a tag that the controller does not list. A
@@ -238,7 +254,9 @@ func notListed(d *Declaration, t *l5x.Tag) {
 		d.add(Indeterminate, CodeMissing, "not listed, as a tag without external access is; a tag that does not exist is not listed either")
 	case t.Access == l5x.AccessUnknown:
 		d.add(Indeterminate, CodeMissing, "not listed, and the project does not tell whether it has external access")
-	case t.Usage != l5x.UsageNone && t.Usage != l5x.UsageLocal:
+	case t.Kind == l5x.TagAlias:
+		d.add(Indeterminate, CodeMissing, "not listed; how a controller lists an alias is not documented")
+	case !listingDocumented(t):
 		d.add(Indeterminate, CodeMissing, fmt.Sprintf("not listed; whether a controller lists a tag with the usage %q is not documented", t.Usage))
 	default:
 		d.add(Incompatible, CodeMissing, "the controller does not list the tag")
@@ -258,7 +276,7 @@ func compareListedAccess(d *Declaration, want l5x.Access, got logix.ExternalAcce
 }
 
 // data compares the type and the dimensions of a tag.
-func (c *controller) data(ctx context.Context, d *Declaration, typ string, dims []int, got *logix.BrowsedTag) error {
+func (c *controller) data(ctx context.Context, d *Declaration, typ string, dims []int, got *logix.BrowsedTag, certain bool) error {
 	if got.Kind == logix.KindSystem || got.Kind == logix.KindProgram || got.Kind == logix.KindModule {
 		d.add(Incompatible, CodeKind, fmt.Sprintf("the controller has the name for a %s tag", got.Kind))
 		return nil
@@ -271,7 +289,7 @@ func (c *controller) data(ctx context.Context, d *Declaration, typ string, dims 
 	if !same {
 		d.add(Incompatible, CodeDimensions, fmt.Sprintf("the dimensions are %v, and %v in the controller", dims, listed))
 	}
-	why, o, err := c.compareType(ctx, typ, len(dims) > 0, got.Type)
+	why, o, err := c.compareType(ctx, typ, len(dims) > 0, got.Type, certain)
 	if why != "" {
 		d.add(o, CodeType, why)
 	}
@@ -288,8 +306,9 @@ var codes = map[string]cip.DataType{
 
 // compareType says why a type of the project is not that of the controller,
 // "" when it is. For a structure it compares the members as well, in the
-// declaration of the type.
-func (c *controller) compareType(ctx context.Context, typ string, array bool, got logix.SymbolType) (string, Outcome, error) {
+// declaration of the type: a difference there is certain when the tag that
+// shows the type is.
+func (c *controller) compareType(ctx context.Context, typ string, array bool, got logix.SymbolType, certain bool) (string, Outcome, error) {
 	switch c.p.TypeKind(typ) {
 	case l5x.TypeAtomic:
 		want, known := codes[strings.ToUpper(typ)]
@@ -331,20 +350,24 @@ func (c *controller) compareType(ctx context.Context, typ string, array bool, go
 	case !described:
 		return "", Compatible, nil
 	}
-	return "", Compatible, c.members(ctx, t, tmpl)
+	return "", Compatible, c.members(ctx, t, tmpl, certain)
 }
 
 // members compares a data type with a template, once. The order of the
 // members is not compared: how it follows from the declaration is not
 // documented.
-func (c *controller) members(ctx context.Context, t *l5x.DataType, tmpl *logix.Template) error {
+func (c *controller) members(ctx context.Context, t *l5x.DataType, tmpl *logix.Template, certain bool) error {
 	key := seenType{lower(t.Name), tmpl.ID}
 	if c.seen[key] {
 		return nil
 	}
 	c.seen[key] = true
 	d := c.typ(t.Name)
-	differ := func(format string, args ...any) { d.add(Incompatible, CodeMembers, fmt.Sprintf(format, args...)) }
+	worst := Incompatible
+	if !certain {
+		worst = Indeterminate
+	}
+	differ := func(format string, args ...any) { d.add(worst, CodeMembers, fmt.Sprintf(format, args...)) }
 	listed := make(map[string]*logix.Member, len(tmpl.Members))
 	for i := range tmpl.Members {
 		m := &tmpl.Members[i]
@@ -367,11 +390,14 @@ func (c *controller) members(ctx context.Context, t *l5x.DataType, tmpl *logix.T
 			}
 			continue
 		}
-		why, o, err := c.compareType(ctx, m.Type, m.Dimension > 0, got.Type)
+		why, o, err := c.compareType(ctx, m.Type, m.Dimension > 0, got.Type, certain)
 		if err != nil {
 			return err
 		}
 		if why != "" {
+			if o == Incompatible {
+				o = worst
+			}
 			d.add(o, CodeMembers, fmt.Sprintf("the member %s: %s", m.Name, why))
 			continue
 		}

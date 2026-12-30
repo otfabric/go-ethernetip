@@ -198,9 +198,13 @@ section 2):
       excluded tag or program a line `excluded`. So a file that says less has another
       fingerprint than one that says more.
     - A **selection** of tags has these tags, the targets of its aliases and
-      all types they need, directly or not, and a line `selected` for each name. Its
+      all types they need, directly or not, and a line `selected` for each name. A target that
+      the file excludes, or whose program it excludes, has its line
+      `excluded` here too, so that it is not taken for one that is absent.
+      Its
       fingerprint is never compared with that of a whole project.
-    - Not in it: values, descriptions, radix, the name of the controller,
+    - Not in it: why something is excluded, what the reader skips (logic,
+      encoded content), values, descriptions, radix, the name of the controller,
       its processor and revisions, dates, the role in the export, anything
       about the file.
 
@@ -229,7 +233,13 @@ section 2):
     outcome. A tag that the project declares without external access is not
     in the list of a controller, and neither is one that does not exist:
     not listed is then indeterminate. What a controller lists for an alias
-    is not documented, so no difference there is certain.
+    or a parameter is not documented, so nothing that is listed there, or not
+    listed, is a certain difference, and neither is a difference in a
+    structure that only such a tag shows. A type that a base tag shows to
+    differ does differ, for everything made of it. Of a program that the
+    actual project excludes nothing is known, and so of none of its tags. A
+    comparison in which nothing was compared is not compatible: that the tags
+    of a controller did not change meanwhile makes it consistent, no more.
 
     Declared and effective access are compared and reported apart: the first
     is what stands beside a name, the second what is left through aliases
@@ -242,7 +252,10 @@ section 2):
     permits, so a comparison with one is indeterminate at best. A caller can
     answer for named reasons and ask for the outcome that leaves
     (`Report.OutcomeAccepting`); the report keeps them, and a certain
-    difference cannot be accepted. A
+    difference cannot be accepted. What is accepted is an assumption and no
+    verified fact: it never authorises a write, and neither generated code
+    nor a command uses it to pass the checks of a binding or the access in
+    the project. A
     project that changed and still fits is compatible: the result never says
     "the same build".
 15. **Generated Go code** has the declarations and typed names, and uses

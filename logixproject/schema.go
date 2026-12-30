@@ -73,12 +73,13 @@ func WriteSchema(w io.Writer, p *l5x.Project) error {
 			s.addTag(pr.Name, &pr.Tags[j])
 		}
 	}
-	return s.write(w, nil, p.Excluded)
+	s.needed = s.excluded
+	return s.write(w, nil)
 }
 
 // WriteSelection writes the canonical text of the tags named, with all
 // aliases on the way to their storage, that storage, and every data type they
-// need. A name is that of a tag ("Speed", "Program:Main.Speed") or of a part
+// need. A target that the project excludes is written as excluded. A name is that of a tag ("Speed", "Program:Main.Speed") or of a part
 // of one ("Pump.Speed"), of which the whole tag is taken.
 //
 // It fails with [ErrNoSelection] without a name, and with [l5x.ErrNotFound]
@@ -105,7 +106,7 @@ func WriteSelection(w io.Writer, p *l5x.Project, tags []string) error {
 		s.follow(program, tag)
 	}
 	slices.Sort(selected)
-	return s.write(w, slices.Compact(selected), nil)
+	return s.write(w, slices.Compact(selected))
 }
 
 // schema collects the declarations to write.
@@ -116,6 +117,8 @@ type schema struct {
 	tags        map[string]scopedTag
 	programs    map[string]bool
 	excluded    map[string]bool
+	// needed are the excluded names that are to be written.
+	needed map[string]bool
 }
 
 type scopedTag struct {
@@ -126,7 +129,7 @@ type scopedTag struct {
 func newSchema(p *l5x.Project) *schema {
 	return &schema{
 		p: p, types: map[string]*l5x.DataType{}, undescribed: map[string]l5x.TypeKind{},
-		tags: map[string]scopedTag{}, programs: map[string]bool{}, excluded: excludedNames(p),
+		tags: map[string]scopedTag{}, programs: map[string]bool{}, excluded: excludedNames(p), needed: map[string]bool{},
 	}
 }
 
@@ -175,12 +178,13 @@ func (s *schema) addTag(program string, t *l5x.Tag) {
 func (s *schema) follow(program, name string) {
 	for {
 		t, ok := s.p.Tag(program, baseOf(name))
-		if !ok && program != "" && !s.excluded[lower(fullName(program, baseOf(name)))] {
+		if !ok && !s.leftOut(program, baseOf(name)) && program != "" {
 			program = ""
 			t, ok = s.p.Tag("", baseOf(name))
 		}
 		if !ok {
-			return // the target is not in the file
+			s.leftOut(program, baseOf(name))
+			return // the target is not in the project
 		}
 		if _, done := s.tags[lower(fullName(program, t.Name))]; done {
 			return
@@ -190,10 +194,31 @@ func (s *schema) follow(program, name string) {
 			return
 		}
 		name = t.AliasFor
+		if other, rest, ok := strings.Cut(name, "."); ok && strings.HasPrefix(other, `\`) {
+			// A tag of another program. l5x does not resolve it; that the file
+			// declares it or leaves it out counts nevertheless.
+			program, name = other[1:], rest
+			if _, ok := s.p.Tag(program, baseOf(name)); !ok {
+				s.leftOut(program, baseOf(name))
+				return
+			}
+		}
 	}
 }
 
-func (s *schema) write(to io.Writer, selected []string, excluded []l5x.Exclusion) error {
+// leftOut reports whether the project excludes a tag or its program, and
+// notes that the selection needs what is excluded.
+func (s *schema) leftOut(program, tag string) bool {
+	for _, full := range []string{lower(fullName(program, tag)), lower(fullName(program, ""))} {
+		if s.excluded[full] {
+			s.needed[full] = true
+			return true
+		}
+	}
+	return false
+}
+
+func (s *schema) write(to io.Writer, selected []string) error {
 	w := bufio.NewWriter(to)
 	line := func(fields ...string) { _, _ = w.WriteString(strings.Join(fields, "\t") + "\n") }
 	extent, what := "part", "all"
@@ -240,12 +265,7 @@ func (s *schema) write(to io.Writer, selected []string, excluded []l5x.Exclusion
 		line("program", quote(pr))
 		scope(pr)
 	}
-	names := make([]string, len(excluded))
-	for i := range excluded {
-		names[i] = lower(excluded[i].Name)
-	}
-	slices.Sort(names)
-	for _, n := range names {
+	for _, n := range slices.Sorted(maps.Keys(s.needed)) {
 		line("excluded", quote(n))
 	}
 	return w.Flush()

@@ -79,9 +79,18 @@ type projects struct {
 
 // missing adds the reason for a declaration that b does not have.
 func (c *projects) missing(d *Declaration) {
+	program, _ := splitProgram(d.Name)
 	switch {
+	case d.Kind == DeclaredType:
+		// Only programs and tags are excluded.
 	case c.excludedB[lower(d.Name)]:
 		d.add(Indeterminate, CodeExcluded, "the other project has the name and leaves it out")
+		return
+	case program != "" && c.excludedB[lower(fullName(program, ""))]:
+		d.add(Indeterminate, CodeExcluded, "the other project leaves the program out")
+		return
+	}
+	switch {
 	case !c.b.Complete():
 		d.add(Indeterminate, CodeMissing, "not in the other file, which is a part of a project")
 	case d.Kind == DeclaredType && c.encodedB:

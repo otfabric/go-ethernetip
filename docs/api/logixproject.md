@@ -11,7 +11,7 @@ Package logixproject relates a Logix project that was read from an L5X file (pac
   - [Compare](#func-compare) compares two projects, and [CompareController](#func-comparecontroller) a project with what a controller says about its tags and types. The result tells what agrees, what certainly differs, and what cannot be told: a declaration that cannot be verified is Indeterminate and never Compatible.
   - [Fingerprint](#func-fingerprint) identifies the declarations of a project, or of the tags that a program uses ([FingerprintSelection](#func-fingerprintselection)).
 
-Neither is an identity of a running project. A controller does not tell which project it runs, and two projects that declare the same can do different things.
+Neither is an identity of a running project. A controller does not tell which project it runs, and two projects that declare the same can do different things. No result here authorises a write; that is for the checks of [logix.Bind](https://pkg.go.dev/github.com/otfabric/go-ethernetip/logix#Bind).
 
 The projects are those of [l5x.Parse](https://pkg.go.dev/github.com/otfabric/go-ethernetip/l5x#Parse). Nothing here writes to a controller.
 
@@ -104,7 +104,7 @@ WriteSchema writes the canonical text of the declarations of a project: data typ
 func WriteSelection(w io.Writer, p *l5x.Project, tags []string) error
 ```
 
-WriteSelection writes the canonical text of the tags named, with all aliases on the way to their storage, that storage, and every data type they need. A name is that of a tag ("Speed", "Program:Main.Speed") or of a part of one ("Pump.Speed"), of which the whole tag is taken.
+WriteSelection writes the canonical text of the tags named, with all aliases on the way to their storage, that storage, and every data type they need. A target that the project excludes is written as excluded. A name is that of a tag ("Speed", "Program:Main.Speed") or of a part of one ("Pump.Speed"), of which the whole tag is taken.
 
 It fails with ErrNoSelection without a name, and with [l5x.ErrNotFound](https://pkg.go.dev/github.com/otfabric/go-ethernetip/l5x#ErrNotFound) or [l5x.ErrUnresolved](https://pkg.go.dev/github.com/otfabric/go-ethernetip/l5x#ErrUnresolved) when the project does not declare one.
 
@@ -145,7 +145,7 @@ const (
 )
 ```
 
-Kinds of declarations. DeclaredController stands for the comparison with a controller as a whole.
+Kinds of declarations. DeclaredController stands for the comparison with a controller as a whole: that its tags did not change meanwhile. It can make a report Indeterminate and never Compatible.
 
 ### type Outcome
 
@@ -248,4 +248,6 @@ Declaration returns the result for a declaration, with its name as written.
 func (r *Report) OutcomeAccepting(codes ...string) Outcome
 ```
 
-OutcomeAccepting returns what the outcome of the report would be if the caller answered for what could not be verified for the codes given: for example CodeConstant and CodeMemberAccess, which no controller tells. A difference that is certain cannot be accepted. The report itself does not change.
+OutcomeAccepting returns what the outcome of the report would be if the caller answered for what could not be verified for the codes given: for example CodeConstant and CodeMemberAccess, which no controller tells. A difference that is certain cannot be accepted.
+
+What is accepted is an assumption of the caller and no verified fact. The report does not change and keeps every reason. The result permits nothing: it is no ground for a write, and does not replace the checks of [logix.Bind](https://pkg.go.dev/github.com/otfabric/go-ethernetip/logix#Bind).

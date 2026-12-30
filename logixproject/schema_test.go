@@ -97,6 +97,21 @@ func TestFingerprintVectors(t *testing.T) {
 	if got, want := Fingerprint(project(t, "")), "l5x1:34c87dde163eb7640aaf92290a2af03df796396329fc747371bff316cd6fddff"; got != want {
 		t.Errorf("empty project: %s, want %s", got, want)
 	}
+	p := parse(t, readDemo(t))
+	for _, v := range []struct {
+		p    *l5x.Project
+		tag  string
+		want string
+	}{
+		{p, "Setpoint", "l5x1:3bacfa312481854af8b3bfc8fc5cba631fd2d67b53783a32139e466dd6c50e38"},
+		{p, "Program:Main.Speed", "l5x1:68a949bc2dee5579d176944f21bb28b68bc5b9cc90b442a143a40cda8fa24f20"},
+		{project(t, `<Tags>`+aliasOf("A", "S", "Read/Write")+`</Tags>`), "A", "l5x1:f09a8d7e110c5c5f038b9c0b504fbcb99d753f67d855a4cfcb665d78c583c4c3"},
+		{project(t, `<Tags>`+aliasOf("A", "S", "Read/Write")+safetyTag+`</Tags>`), "A", "l5x1:0693e2dae311e70765be4446f767e167c5e9f0d61d8d990ec6ec953faec3c6bc"},
+	} {
+		if got, err := FingerprintSelection(v.p, []string{v.tag}); err != nil || got != v.want {
+			t.Errorf("selection of %s: %s, %v, want %s", v.tag, got, err, v.want)
+		}
+	}
 	want, err := os.ReadFile("testdata/demo.schema")
 	if err != nil {
 		t.Fatal(err)
@@ -248,7 +263,7 @@ func TestSelection(t *testing.T) {
 			"program\t\"main\"\ntag\t\"p\"\talias\t\"\"\t\"\"\t-\tread-write\tunknown\t\"a.x\"\tstorage\t\"o.i.x\"\n"},
 		{[]string{"Via"}, "selected\t\"via\"\ntag\t\"in\"\talias\t\"\"\t\"\"\t-\tread-write\tunknown\t\"local:1:i.data\"\tunresolved\n" +
 			"tag\t\"via\"\talias\t\"\"\t\"\"\t-\tread-write\tunknown\t\"in.3\"\tunresolved\n"},
-		{[]string{"Program:Main.Q"}, "selected\t\"program:main.q\"\nprogram\t\"main\"\ntag\t\"q\"\talias\t\"\"\t\"\"\t-\tread-write\tunknown\t\"s\"\tunresolved\n"},
+		{[]string{"Program:Main.Q"}, "selected\t\"program:main.q\"\nprogram\t\"main\"\ntag\t\"q\"\talias\t\"\"\t\"\"\t-\tread-write\tunknown\t\"s\"\tunresolved\nexcluded\t\"program:main.s\"\n"},
 	} {
 		var b bytes.Buffer
 		if err := WriteSelection(&b, p, tc.tags); err != nil {

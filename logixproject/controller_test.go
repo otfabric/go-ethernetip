@@ -204,7 +204,7 @@ func TestCompareControllerDifferences(t *testing.T) {
 		}, []string{"type Limits incompatible members"}, nil},
 		"no program": {func(tm []logix.Template, tags []demoTag) ([]logix.Template, []demoTag) {
 			return tm, tags[:12]
-		}, []string{"program Program:Main incompatible missing", "tag Program:Main.LineSpeed incompatible missing", "tag Program:Main.Step incompatible missing", "tag Program:Main.Speed incompatible missing"}, nil},
+		}, []string{"program Program:Main incompatible missing", "tag Program:Main.LineSpeed incompatible missing", "tag Program:Main.Step incompatible missing", "tag Program:Main.Speed indeterminate missing"}, nil},
 		"additional": {func(tm []logix.Template, tags []demoTag) ([]logix.Template, []demoTag) {
 			rw := logix.AccessReadWrite
 			return tm, append(tags, demoTag{"New", cip.TypeDINT, 0, nil, rw}, demoTag{"Local:1:I", cip.TypeDINT, 0, nil, rw}, demoTag{"Program:Other.X", cip.TypeDINT, 0, nil, rw})
@@ -379,8 +379,8 @@ func TestCompareControllerChanges(t *testing.T) {
 	if want := []string{"controller  indeterminate change-mark"}; !reflect.DeepEqual(reasons(r), want) || r.Outcome != Indeterminate {
 		t.Errorf("no mark: %s %v", r.Outcome, reasons(r))
 	}
-	if r.OutcomeAccepting(CodeChange) != Compatible {
-		t.Error("no mark, accepted")
+	if r.OutcomeAccepting(CodeChange) != Indeterminate {
+		t.Error("nothing compared, and the missing mark accepted")
 	}
 	// Errors are not results.
 	for name, fail := range map[string]func(cip.Request, int) bool{
@@ -424,7 +424,8 @@ func TestCompareControllerOddities(t *testing.T) {
 	content := `<DataTypes>` + typeOf("Outer", memberOf("Name", "STRING", "")) + `</DataTypes><Tags>` + tagOf("O", "Outer", "") + tagOf("__X", "DINT", "") + `</Tags><Programs><Program Name="M"><Tags>` +
 		tagOf("S", "STRING", "") + `</Tags></Program></Programs>`
 	for name, want := range map[string][]string{
-		"STRING": {"type Outer indeterminate member-access", "tag O indeterminate constant", "tag __X indeterminate constant", "tag __X incompatible kind", "tag Program:M.S indeterminate constant"},
+		logix.StringTemplate.Name: {"type Outer indeterminate member-access", "tag O indeterminate constant", "tag __X indeterminate constant", "tag __X incompatible kind", "tag Program:M.S indeterminate constant"},
+		"STRING":                  {"type Outer indeterminate member-access", "tag O indeterminate constant", "tag __X indeterminate constant", "tag __X incompatible kind", "tag Program:M.S indeterminate constant"},
 		"Text": {"type Outer indeterminate member-access", "type Outer incompatible members", "tag O indeterminate constant", "tag __X indeterminate constant", "tag __X incompatible kind",
 			"tag Program:M.S indeterminate constant", "tag Program:M.S incompatible type"},
 	} {

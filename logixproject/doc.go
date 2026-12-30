@@ -12,7 +12,8 @@
 //
 // Neither is an identity of a running project. A controller does not tell
 // which project it runs, and two projects that declare the same can do
-// different things.
+// different things. No result here authorises a write; that is for the checks
+// of [logix.Bind].
 //
 // The projects are those of [l5x.Parse]. Nothing here writes to a controller.
 package logixproject
