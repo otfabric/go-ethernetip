@@ -159,6 +159,17 @@ its `State` (`NotGiven`, `Given`, `Partial`, `NotUnderstood`) and `Item`;
 does no network I/O. A `Project` is not changed after `Parse`: concurrent
 reads are safe while nobody changes it. See [docs/L5X.md](docs/L5X.md).
 
+## `logixproject` (vendor specific)
+
+`Compare(required, actual)` and `CompareController(ctx, logixClient,
+required)` → `Report` (`Outcome`, `Declarations`, `Additional`;
+`Declaration`, `OutcomeAccepting`) with its `Declaration` (`DeclarationKind`,
+`Needs`), `Reason` and the `Code...` constants; `Outcome` (`Indeterminate`,
+`Compatible`, `Incompatible`, `Excluded`). `Fingerprint`,
+`FingerprintSelection`, `WriteSchema`, `WriteSelection`, `SchemaVersion`;
+`ErrNoSelection`. `CompareController` only reads, and drops the tag list and
+templates that the client holds. See [docs/L5X.md](docs/L5X.md#comparison).
+
 ## Codecs: `cip`, `encap`, `implicit`
 
 `cip`: `Reader` and `Append*`, `Path` and its segments, `ParsePath`,

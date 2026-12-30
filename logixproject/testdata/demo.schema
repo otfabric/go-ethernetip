@@ -1,0 +1,30 @@
+otfabric-l5x-schema	1	complete	all
+type	"limits"	"NoFamily"	"User"
+member	"low"	"real"	0	read-write	visible	-
+member	"high"	"real"	0	read-write	visible	-
+type	"motor"	"NoFamily"	"User"
+member	"speed"	"dint"	0	read-write	visible	-
+member	"zzzzzzzzzzmotor1"	"sint"	0	read-write	hidden	-
+member	"running"	"bit"	0	read-write	visible	"zzzzzzzzzzmotor1".0
+member	"faulted"	"bit"	0	read-only	visible	"zzzzzzzzzzmotor1".1
+member	"current"	"real"	0	read-write	visible	-
+member	"hours"	"int"	4	read-only	visible	-
+member	"limit"	"limits"	0	read-write	visible	-
+member	"name"	"string"	0	read-write	visible	-
+tag	"fans"	base	""	"motor"	2	read-write	no
+tag	"firsttotal"	alias	""	""	-	read-only	unknown	"totals[0]"	storage	"totals[0]"
+tag	"label"	base	""	"string"	-	read-write	no
+tag	"linespeed"	base	""	"dint"	-	read-write	no
+tag	"maxspeed"	base	""	"dint"	-	read-write	yes
+tag	"produced"	base	""	"dint"	-	read-only	no
+tag	"pump"	base	""	"motor"	-	read-write	no
+tag	"pumpfaulted"	alias	""	""	-	read-write	unknown	"pump.faulted"	storage	"pump.faulted"
+tag	"pumpspeed"	alias	""	""	-	read-write	unknown	"pump.speed"	storage	"pump.speed"
+tag	"secret"	base	""	"dint"	-	none	no
+tag	"setpoint"	base	""	"real"	-	read-write	no
+tag	"totals"	base	""	"dint"	3	read-write	no
+program	"main"
+tag	"hidden"	base	""	"dint"	-	none	no
+tag	"linespeed"	base	""	"int"	-	read-write	no
+tag	"speed"	alias	""	""	-	read-only	unknown	"pump.speed"	storage	"pump.speed"
+tag	"step"	base	""	"dint"	-	read-write	no

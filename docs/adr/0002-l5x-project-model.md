@@ -2,7 +2,8 @@
 
 - **Status:** Accepted on 2026-12-30, with the maintainer's amendments, which
   are part of the text below. Points 1 to 12 are implemented by package `l5x`
-  but for the simulated layout; 13 to 16 are not implemented.
+  but for the simulated layout, 13 and 14 by package `logixproject`; 15 and
+  16 are not implemented.
 - **Date:** 2026-12-30
 - **Deciders:** the maintainer
 - **Supersedes:** nothing.
@@ -70,8 +71,8 @@ section 2):
 
    What needs both a project and a controller (points 14 to 16) lives in
    **packages above both**, which import `l5x` and `logix`. Neither of these
-   two imports the other, directly or through a third. The name of the first
-   such package is decided with its implementation.
+   two imports the other, directly or through a third. The first such
+   package is `logixproject`: comparison and fingerprint.
 2. **It reads, and never writes, an L5X file.**
 
 ### What is accepted
@@ -169,7 +170,8 @@ section 2):
     version 1:
 
     - UTF-8, one declaration in a line that ends with LF, fields separated
-      by a tab, every field that comes from the file quoted as a Go string.
+      by a tab, every field that comes from the file quoted as a Go string in
+      ASCII.
       The first line is `otfabric-l5x-schema`, `1`, `complete` or `part`,
       and `all` or `selection`: a part never has the fingerprint of a whole
       project.
@@ -184,16 +186,19 @@ section 2):
       order of types, programs and tags in the file is not.
     - Then the tags of the controller, then those of each program sorted by
       its name; in a scope sorted by name, with kind, usage, type,
-      dimensions, access and constant **as declared**, and for an alias the
-      full name of its target. The access that is left on the way through
-      aliases and members is not written: it follows from these.
+      dimensions, access and constant **as declared**. An alias has its
+      target as written and the full name of the storage it leads to, since
+      an alias on the way can have less access. The access that is left on
+      the way through aliases and members is not written: it follows from
+      these.
     - What is not known is written as `unknown`, and an alias that is not
       resolved with its target as written and the word `unresolved`. A type
-      that is named and not described has a line `undescribed`; an excluded
-      tag or program a line `excluded`. So a file that says less has another
+      that is named and not described has a line `undescribed` that says
+      whether it is an instruction, a type of a module or not known; an
+      excluded tag or program a line `excluded`. So a file that says less has another
       fingerprint than one that says more.
     - A **selection** of tags has these tags, the targets of its aliases and
-      all types they need, directly or not, and the names selected. Its
+      all types they need, directly or not, and a line `selected` for each name. Its
       fingerprint is never compared with that of a whole project.
     - Not in it: values, descriptions, radix, the name of the controller,
       its processor and revisions, dates, the role in the export, anything
@@ -219,6 +224,13 @@ section 2):
     | indeterminate | it cannot be verified: the target of an alias, the access of a single member, a constant, an access that is unknown on one side, a type that is not described, a declaration that is missing where one side is a part |
     | excluded | outside what is compared: safety parts, tags of modules |
 
+    It has a direction: one side is **required**, the other **actual**.
+    What only the actual side has is listed as additional and changes no
+    outcome. A tag that the project declares without external access is not
+    in the list of a controller, and neither is one that does not exist:
+    not listed is then indeterminate. What a controller lists for an alias
+    is not documented, so no difference there is certain.
+
     Declared and effective access are compared and reported apart: the first
     is what stands beside a name, the second what is left through aliases
     and members.
@@ -226,6 +238,11 @@ section 2):
     One incompatible declaration makes the whole incompatible; without one,
     an indeterminate declaration makes it indeterminate. **Indeterminate is
     never reported as compatible**, and what was not compared is listed. A
+    controller never tells whether a tag is a constant or what a member
+    permits, so a comparison with one is indeterminate at best. A caller can
+    answer for named reasons and ask for the outcome that leaves
+    (`Report.OutcomeAccepting`); the report keeps them, and a certain
+    difference cannot be accepted. A
     project that changed and still fits is compatible: the result never says
     "the same build".
 15. **Generated Go code** has the declarations and typed names, and uses

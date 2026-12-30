@@ -8,7 +8,8 @@
 
 ## Summary
 
-Logix projects from L5X files. In work: the second milestone of
+Logix projects from L5X files, compared with each other and with a
+controller. In work: the second milestone of
 [docs/ROADMAP.md](docs/ROADMAP.md). Additions only.
 
 ## Changes
@@ -23,9 +24,18 @@ Logix projects from L5X files. In work: the second milestone of
   understood) and is never a zero for want of one; an access that the file
   does not say is unknown and permits nothing. Safety parts are listed as
   excluded, and what is not read is counted. Every record is bounded by
-  `Limits`. No offsets, no comparison with a controller. See
+  `Limits`. No offsets. See
   [docs/L5X.md](docs/L5X.md) and
   [ADR 0002](docs/adr/0002-l5x-project-model.md).
+- **logixproject**: a new package above `l5x` and `logix`. `Compare` and
+  `CompareController` report for each data type, program and tag that a
+  project declares whether another project, or a controller, has it:
+  compatible, incompatible, indeterminate or excluded. What cannot be
+  verified is indeterminate and never compatible, which includes what no
+  controller tells (constants, the access of members, aliases);
+  `Report.OutcomeAccepting` is for a caller who answers for it.
+  `Fingerprint` and `FingerprintSelection` identify the declarations of a
+  file, not the project a controller runs.
 
 ---
 

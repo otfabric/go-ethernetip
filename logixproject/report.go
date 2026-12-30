@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: MIT
+
+package logixproject
+
+import (
+	"slices"
+
+	"github.com/otfabric/go-ethernetip/l5x"
+)
+
+// Outcome is the result of a comparison.
+type Outcome uint8
+
+const (
+	// Indeterminate: something that counts cannot be verified. It is not a
+	// kind of compatible.
+	Indeterminate Outcome = iota
+	// Compatible: what is required is there and agrees.
+	Compatible
+	// Incompatible: a difference is certain.
+	Incompatible
+	// Excluded: outside what is compared, a safety part for example. It
+	// changes no other outcome.
+	Excluded
+)
+
+// String returns the outcome in lower case.
+func (o Outcome) String() string {
+	switch o {
+	case Compatible:
+		return "compatible"
+	case Incompatible:
+		return "incompatible"
+	case Excluded:
+		return "excluded"
+	default:
+		return "indeterminate"
+	}
+}
+
+// DeclarationKind is what a [Declaration] declares.
+type DeclarationKind string
+
+// Kinds of declarations. DeclaredController stands for the comparison with a
+// controller as a whole.
+const (
+	DeclaredController DeclarationKind = "controller"
+	DeclaredType       DeclarationKind = "type"
+	DeclaredProgram    DeclarationKind = "program"
+	DeclaredTag        DeclarationKind = "tag"
+)
+
+// Codes of a [Reason].
+const (
+	// CodeMissing: the declaration is not on the other side, or cannot be
+	// shown not to be.
+	CodeMissing = "missing"
+	// CodeExcluded: one side leaves the declaration out.
+	CodeExcluded = "excluded"
+	// CodeKind: base, alias, produced or consumed; CodeUsage: local or a
+	// kind of parameter.
+	CodeKind  = "kind"
+	CodeUsage = "usage"
+	// CodeType and CodeDimensions: the data type of a tag and its size.
+	CodeType       = "type"
+	CodeDimensions = "dimensions"
+	// CodeAccess: the external access as declared for the tag;
+	// CodeEffectiveAccess: what is left of it through aliases and members.
+	CodeAccess          = "access"
+	CodeEffectiveAccess = "effective-access"
+	CodeConstant        = "constant"
+	// CodeAlias: what an alias stands for.
+	CodeAlias = "alias-target"
+	// CodeMembers: the members of a type, with type, size and place of a
+	// bit; CodeMemberAccess: their external access; CodeFamily: whether it
+	// is a string type, and its class.
+	CodeMembers      = "members"
+	CodeMemberAccess = "member-access"
+	CodeFamily       = "family"
+	// CodeNotDescribed: a type that the file names and does not describe.
+	CodeNotDescribed = "type-not-described"
+	// CodeNotSeen: a type that no tag of the controller shows.
+	CodeNotSeen = "type-not-seen"
+	// CodeChange: the controller does not tell whether its tags changed
+	// during the comparison.
+	CodeChange = "change-mark"
+)
+
+// Reason is why a declaration is not [Compatible].
+type Reason struct {
+	Outcome Outcome
+	// Code is one of the Code constants.
+	Code string
+	Msg  string
+}
+
+// Declaration is the result for one declaration that is required.
+type Declaration struct {
+	Kind DeclarationKind
+	// Name is the full name as the required project writes it.
+	Name string
+	// Outcome is the worst of Reasons and of the declarations in Needs.
+	Outcome Outcome
+	// Reasons are the declaration's own: empty when it agrees.
+	Reasons []Reason
+	// Needs are the data types it is made of.
+	Needs []*Declaration
+}
+
+func (d *Declaration) add(o Outcome, code, msg string) {
+	d.Reasons = append(d.Reasons, Reason{Outcome: o, Code: code, Msg: msg})
+}
+
+func (d *Declaration) need(t *Declaration) {
+	if t != nil {
+		d.Needs = append(d.Needs, t)
+	}
+}
+
+// needMembers adds the types of the members of t, each once.
+func (d *Declaration) needMembers(t *l5x.DataType, typ func(name string) *Declaration) {
+	seen := map[*Declaration]bool{nil: true}
+	for i := range t.Members {
+		if n := typ(t.Members[i].Type); !seen[n] {
+			seen[n] = true
+			d.need(n)
+		}
+	}
+}
+
+// Report is the result of a comparison.
+type Report struct {
+	// Outcome is that of all declarations: Incompatible when one is, else
+	// Indeterminate when one is, else Compatible when one is. A report in
+	// which nothing was compared is not Compatible.
+	Outcome Outcome
+	// Declarations are the declarations that are required: data types by
+	// name, then programs and tags in the order of the file.
+	Declarations []*Declaration
+	// Additional are the names of programs, tags and types that only the
+	// other side has. They are not required and change no outcome.
+	Additional []string
+}
+
+// Declaration returns the result for a declaration, with its name as
+// written.
+func (r *Report) Declaration(kind DeclarationKind, name string) (*Declaration, bool) {
+	for _, d := range r.Declarations {
+		if d.Kind == kind && lower(d.Name) == lower(name) {
+			return d, true
+		}
+	}
+	return nil, false
+}
+
+// OutcomeAccepting returns what the outcome of the report would be if the
+// caller answered for what could not be verified for the codes given: for
+// example [CodeConstant] and [CodeMemberAccess], which no controller tells. A
+// difference that is certain cannot be accepted. The report itself does not
+// change.
+func (r *Report) OutcomeAccepting(codes ...string) Outcome {
+	done := map[*Declaration]Outcome{}
+	all := make([]Outcome, len(r.Declarations))
+	for i, d := range r.Declarations {
+		all[i] = d.outcome(codes, done)
+	}
+	return total(all)
+}
+
+// finish sets the outcomes, once all reasons are there.
+func (r *Report) finish() *Report {
+	done := map[*Declaration]Outcome{}
+	all := make([]Outcome, len(r.Declarations))
+	for i, d := range r.Declarations {
+		d.Outcome = d.outcome(nil, done)
+		all[i] = d.Outcome
+	}
+	r.Outcome = total(all)
+	return r
+}
+
+func (d *Declaration) outcome(accept []string, done map[*Declaration]Outcome) Outcome {
+	if o, ok := done[d]; ok {
+		return o
+	}
+	all := []Outcome{Compatible}
+	for _, r := range d.Reasons {
+		if r.Outcome == Excluded {
+			done[d] = Excluded
+			return Excluded
+		}
+		if r.Outcome != Indeterminate || !slices.Contains(accept, r.Code) {
+			all = append(all, r.Outcome)
+		}
+	}
+	for _, n := range d.Needs {
+		all = append(all, n.outcome(accept, done))
+	}
+	done[d] = total(all)
+	return done[d]
+}
+
+// total is the outcome of several.
+func total(all []Outcome) Outcome {
+	for _, o := range []Outcome{Incompatible, Indeterminate, Compatible, Excluded} {
+		if slices.Contains(all, o) {
+			return o
+		}
+	}
+	return Indeterminate
+}
