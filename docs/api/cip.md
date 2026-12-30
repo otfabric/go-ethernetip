@@ -424,7 +424,7 @@ ForwardCloseReply is the data of a successful Forward\_Close response.
 func DecodeForwardCloseReply(data []byte) (ForwardCloseReply, error)
 ```
 
-DecodeForwardCloseReply decodes the data of a successful Forward\_Close response. A reply that ends after the 10 octets of its header has no application reply, whatever size it announces: a recorded Logix controller answers with the path size of the request there and nothing after it (testdata/captures/README.md). A part of an application reply is ErrTruncated.
+DecodeForwardCloseReply decodes the data of a successful Forward\_Close response.
 
 #### func (ForwardCloseReply) Encode
 

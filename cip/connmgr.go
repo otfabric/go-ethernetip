@@ -533,11 +533,7 @@ func (f ForwardCloseReply) Encode() ([]byte, error) {
 }
 
 // DecodeForwardCloseReply decodes the data of a successful Forward_Close
-// response. A reply that ends after the 10 octets of its header has no
-// application reply, whatever size it announces: a recorded Logix
-// controller answers with the path size of the request there and nothing
-// after it (testdata/captures/README.md). A part of an application reply is
-// ErrTruncated.
+// response.
 func DecodeForwardCloseReply(data []byte) (ForwardCloseReply, error) {
 	r := NewReader(data)
 	var f ForwardCloseReply
@@ -546,9 +542,7 @@ func DecodeForwardCloseReply(data []byte) (ForwardCloseReply, error) {
 	f.OriginatorSerial = r.Uint32()
 	n := int(r.Uint8())
 	r.Skip(1)
-	if r.Len() > 0 {
-		f.AppReply = copyBytes(r.Bytes(2 * n))
-	}
+	f.AppReply = copyBytes(r.Bytes(2 * n))
 	if err := r.Err(); err != nil {
 		return f, fmt.Errorf("forward close reply: %w", err)
 	}

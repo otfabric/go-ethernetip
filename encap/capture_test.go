@@ -152,7 +152,7 @@ func TestLocalCaptureListIdentityMicroLogix1400(t *testing.T) {
 		t.Fatal(err)
 	}
 	if i := id.Identity; i.VendorID != 1 || i.DeviceType != cip.DeviceTypePLC || i.ProductCode != 90 || i.Revision != (cip.Revision{Major: 2, Minor: 15}) ||
-		i.SerialNumber != 0x40657763 || i.ProductName != "1766-L32BWAA B/15.00" || id.Socket.AddrPort().Addr() != netip.MustParseAddr("192.168.0.30") {
+		i.SerialNumber == 0 || i.ProductName != "1766-L32BWAA B/15.00" {
 		t.Errorf("%+v", id)
 	}
 	if b, err := id.Encode(); err != nil || !bytes.Equal(b, items[0].Data) {

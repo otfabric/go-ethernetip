@@ -258,7 +258,7 @@ Err returns why the client ended: nil until Done is closed, then an error that m
 func (c *Client) ForwardClose(ctx context.Context, fc cip.ForwardClose) error
 ```
 
-ForwardClose closes a connection with Forward\_Close. The client's route, if any, is prefixed to the connection path.
+ForwardClose closes a connection with Forward\_Close. The client's route, if any, is prefixed to the connection path. A successful reply must decode and name the connection, or the error is ethernetip.ErrProtocol. One reply that does not decode is taken: see echoesForwardClose.
 
 #### func (Client) ForwardOpen
 

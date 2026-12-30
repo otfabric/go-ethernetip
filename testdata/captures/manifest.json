@@ -518,7 +518,7 @@
       "class": "A",
       "local": "ics-pcaps/unknown_micrologix-1400_pccc-execute.pcap",
       "devices": [
-        "MicroLogix 1400 at 192.168.0.30: its PCCC diagnostic status names the processor 1766-LEC; the same session in malcolm-enip holds its ListIdentity reply (frame 2470): vendor 1, product code 90, revision 2.15, serial 0x40657763, name \"1766-L32BWAA B/15.00\""
+        "MicroLogix 1400 at 192.168.0.30: its PCCC diagnostic status names the processor 1766-LEC; the same session in malcolm-enip holds its ListIdentity reply (frame 2470): vendor 1, product code 90, revision 2.15, name \"1766-L32BWAA B/15.00\""
       ],
       "peers": [
         "a Rockwell Software originator (vendor 0x004D) at 192.168.0.65"
@@ -611,10 +611,10 @@
       "size": 45542207,
       "class": "A",
       "devices": [
-        "1756-L61/B LOGIX5561 behind 192.168.10.120: vendor 1, product code 54, revision 16.20, serial 0x0051823F (Identity through Unconnected_Send, frame 13546)",
-        "1756-ENBT/A at 192.168.10.120: revision 4.3, serial 0x0051AEC3 (frame 171545)",
-        "1756-ENBT/A of unknown_mixed_list-identity-browse-io (serial 0x00524D8E)",
-        "MicroLogix 1400 1766-L32BWAA B/15.00 at 192.168.0.30: product code 90, revision 2.15, serial 0x40657763 (ListIdentity, frame 2470)",
+        "1756-L61/B LOGIX5561: vendor 1, product code 54, revision 16.20 (Identity through Unconnected_Send, frame 13546)",
+        "1756-ENBT/A, its EtherNet/IP module: revision 4.3 (frame 171545)",
+        "1756-ENBT/A of unknown_mixed_list-identity-browse-io",
+        "MicroLogix 1400 1766-L32BWAA B/15.00: product code 90, revision 2.15 (ListIdentity, frame 2470)",
         "unidentified targets of the merged files"
       ],
       "peers": [
@@ -623,7 +623,7 @@
       ],
       "operations": [
         "every message of ethernetip-cip-cloudshark, icsnpp-enip-cip-example, icsnpp-msp, iti-enip-test, the single-message iti files and micrologix-pccc",
-        "two project downloads of RSLogix 5000 to the 1756-L61: Symbol and Template objects created, ten templates written (Write Template 0x4D)",
+        "two project downloads of RSLogix 5000 to the 1756-L61: Symbol objects created in both (frames 28749 and 398337), ten templates written in the second (Create, Set_Attribute_List, Write Template 0x4D; frames 398283 to 398291)",
         "Get_Attribute_List of Symbol attributes 1, 2, 3, 5, 6, 7 and 8",
         "299,667 Class 1 datagrams"
       ],

@@ -592,6 +592,24 @@ func TestTagServerInstanceAddressing(t *testing.T) {
 	wantStatus(t, "unknown instance", h.do(cip.Request{Service: cip.ServiceReadTag, Path: cip.ObjectPath(cip.ClassSymbol, 9999), Data: le16(1)}, true), cip.StatusPathDestinationUnknown)
 }
 
+// A recorded client writes a member of a structure by the number of the
+// member, after a Symbol instance (testdata/captures/README.md). The
+// emulation takes members by name: 0x04, and nothing is written.
+func TestTagServerMemberNumber(t *testing.T) {
+	h := newHarness(t)
+	before, err := h.ts.Get("Text")
+	must(t, err)
+	inst := cip.ObjectPath(cip.ClassSymbol, h.ts.tags["text"].inst)
+	data := cat(le16(0x00C4), le16(1), le32(0), le32(7)) // LEN, a DINT
+	wantStatus(t, "by number", h.do(cip.Request{Service: cip.ServiceWriteTagFragmented, Path: append(inst[:2:2], mem(0)), Data: data}, true), cip.StatusPathSegmentError)
+	if v, err := h.ts.Get("Text"); err != nil || !bytes.Equal(v.Data, before.Data) {
+		t.Fatalf("written: %+v %v", v, err)
+	}
+	if r := h.do(cip.Request{Service: cip.ServiceWriteTagFragmented, Path: append(inst[:2:2], sym{Name: "LEN"}), Data: data}, true); !r.OK() {
+		t.Fatalf("by name: %+v", r)
+	}
+}
+
 // listReq builds a Get Instance Attribute List request.
 func listReq(prefix cip.Path, start uint32, attrs ...uint16) cip.Request {
 	p := append(append(cip.Path{}, prefix...), cip.ClassSegment(cip.ClassSymbol), cip.InstanceSegment(start))

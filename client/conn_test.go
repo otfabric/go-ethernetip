@@ -335,14 +335,42 @@ func TestForwardOpenReplyChecks(t *testing.T) {
 			t.Fatalf("ForwardClose = %v, want ErrProtocol", err)
 		}
 	})
-	// A recorded Logix controller answers Forward_Close with an application
-	// reply size and no application reply (testdata/captures/README.md): the
-	// connection is closed.
-	t.Run("close size without data", func(t *testing.T) {
-		f := newFakeTarget(t, reply([]byte{9, 0, 0, 0, 0, 0, 0, 0, 3, 0}, 0))
-		c := dialT(t, f.addr())
-		if err := c.ForwardClose(ctxT(t), cip.ForwardClose{Triad: cip.Triad{Serial: 9}, Path: cip.MessageRouterPath()}); err != nil {
-			t.Fatalf("ForwardClose = %v", err)
+	// A recorded Logix controller answers Forward_Close with the size of the
+	// request's path as the size of an application reply, and none
+	// (testdata/captures/README.md). That reply, and no other that does not
+	// decode, says that the connection is closed.
+	t.Run("close echoes the path size", func(t *testing.T) {
+		tri := cip.Triad{Serial: 9, VendorID: 2, OriginatorSerial: 3}
+		for _, tc := range []struct {
+			name  string
+			route cip.Path // the path has 2 words, and 1 for the route
+			data  []byte
+			ok    bool
+		}{
+			{"path size", nil, []byte{9, 0, 2, 0, 3, 0, 0, 0, 2, 0}, true},
+			{"path size with the route", cip.Path{cip.PortSegment{Port: 1, Link: []byte{0}}}, []byte{9, 0, 2, 0, 3, 0, 0, 0, 3, 0}, true},
+			{"path size without the route", cip.Path{cip.PortSegment{Port: 1, Link: []byte{0}}}, []byte{9, 0, 2, 0, 3, 0, 0, 0, 2, 0}, false},
+			{"smaller size", nil, []byte{9, 0, 2, 0, 3, 0, 0, 0, 1, 0}, false},
+			{"larger size", nil, []byte{9, 0, 2, 0, 3, 0, 0, 0, 3, 0}, false},
+			{"reserved octet set", nil, []byte{9, 0, 2, 0, 3, 0, 0, 0, 2, 1}, false},
+			{"serial of another connection", nil, []byte{8, 0, 2, 0, 3, 0, 0, 0, 2, 0}, false},
+			{"vendor of another originator", nil, []byte{9, 0, 1, 0, 3, 0, 0, 0, 2, 0}, false},
+			{"another originator", nil, []byte{9, 0, 2, 0, 4, 0, 0, 0, 2, 0}, false},
+			{"no reserved octet", nil, []byte{9, 0, 2, 0, 3, 0, 0, 0, 2}, false},
+			{"part of an application reply", nil, []byte{9, 0, 2, 0, 3, 0, 0, 0, 2, 0, 1, 2}, false},
+			{"an application reply", nil, []byte{9, 0, 2, 0, 3, 0, 0, 0, 2, 0, 1, 2, 3, 4}, true},
+			{"none", nil, []byte{9, 0, 2, 0, 3, 0, 0, 0, 0, 0}, true},
+		} {
+			f := newFakeTarget(t, reply(tc.data, 0))
+			var opts []Option
+			if tc.route != nil {
+				opts = append(opts, WithRoute(tc.route))
+			}
+			c := dialT(t, f.addr(), opts...)
+			err := c.ForwardClose(ctxT(t), cip.ForwardClose{Triad: tri, Path: cip.MessageRouterPath()})
+			if tc.ok != (err == nil) || !tc.ok && !errors.Is(err, ethernetip.ErrProtocol) {
+				t.Errorf("%s: ForwardClose = %v", tc.name, err)
+			}
 		}
 	})
 	t.Run("close triad", func(t *testing.T) {

@@ -48,10 +48,11 @@ controller. In work: the second milestone of
 
 ### Fixed
 
-- **cip**, **client**: `cip.DecodeForwardCloseReply` takes a reply that names
-  an application reply and ends without one, as a recorded Logix controller
-  sends it. `Client.ForwardClose` and `Conn.Close` returned `ErrProtocol`
-  there, although the connection was closed.
+- **client**: `Client.ForwardClose` and `Conn.Close` take the reply of a
+  recorded Logix controller that repeats the triad and the path size of the
+  request and has no application reply. They returned `ErrProtocol`, although
+  the connection was closed. Any other reply that does not decode still is
+  `ErrProtocol`, and `cip.DecodeForwardCloseReply` is unchanged.
 
 ---
 

@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -83,8 +85,32 @@ const (
 	diffIdentityAll   = "Identity Get_Attributes_All: the Micro850 appends octets after the state (00 00 00 \"eng\" \"eng\" 00), the server ends with the state"
 	diffTimeout       = "SendRRData timeout: the Micro850 answers 5 and the MicroLogix 1400 1024 whatever was asked; the server echoes the request's, as the ControlLogix"
 	diffServices      = "ListServices: the Micro850 announces TCP only (capabilities 0x0020); the server also Class 0/1 over UDP (0x0120)"
+	diffPoint         = "Class 3 Forward_Open to the Message Router with a connection point: the server refuses the path"
+	diffNotOpened     = "a connection the server refused to open in this replay"
 	diffPorts         = "Port, TCP/IP Interface and Ethernet Link objects (0xF4 to 0xF6): the device's ports and interface, not the server's"
 )
+
+// notSent is the answer to a request that was skipped, for its connection is
+// not open.
+const notSent = "not sent"
+
+// knownAnswers holds, for each difference, how the server answers (see
+// answer). Any other answer is a regression and not that difference.
+var knownAnswers = map[string][]string{
+	diffCommand0001:   {"encapsulation 0x1"},
+	diffPrivateObject: {"0x05", "parts 0x05", "parts 0x00, 0x05"},
+	diffVendorAttr:    {"0x0A"},
+	diffRouterAll:     {"0x00"},
+	diffUnknownConn:   {notSent, "0x01/0x0107"},
+	diffPCCC:          {"0x05"},
+	diffMicro800:      {"0x05", "0x14"},
+	diffIdentityAll:   {"0x00"},
+	diffTimeout:       {"0x00"},
+	diffServices:      {"success"},
+	diffPorts:         {"0x00", "0x05", "0x0E", "0x14"},
+	diffPoint:         {"0x01/0x0315"},
+	diffNotOpened:     {notSent, "0x01/0x0107"},
+}
 
 // classify returns the reason a request is expected to be answered
 // differently, or "" when the server must answer it as the device did.
@@ -114,6 +140,9 @@ func classify(h capture.Header, req cip.Request, ok bool) string {
 	if len(req.Path) == 0 {
 		return ""
 	}
+	if s, ok := req.Path[0].(cip.SymbolSegment); ok && len(req.Path) > 1 && strings.HasPrefix(s.Name, "Program:") {
+		req.Path = req.Path[1:] // an object of a program
+	}
 	cls, isLogical := req.Path[0].(cip.LogicalSegment)
 	if !isLogical || cls.Type != cip.LogicalClass {
 		return ""
@@ -129,6 +158,10 @@ func classify(h capture.Header, req cip.Request, ok bool) string {
 		return diffPCCC
 	case c == 0x350 || c == 0x33A || c == 0x37 || c == 0xA2 || (c == cip.ClassIdentity && attr >= 15):
 		return diffMicro800
+	case c == cip.ClassConnectionManager && req.Service == cip.ServiceForwardOpen:
+		if fo, err := cip.DecodeForwardOpen(req.Data, false); err == nil && fo.Path.String() == "[port 1:0] [class 0x02] [instance 1] [point 1]" {
+			return diffPoint
+		}
 	case c == cip.ClassIdentity && req.Service == cip.ServiceGetAttributesAll:
 		return diffIdentityAll
 	case c >= 0xF4 && c <= 0xF6:
@@ -156,8 +189,11 @@ type replayer struct {
 	recSess uint32
 	// connection IDs: recorded O->T ID -> the server's.
 	ids map[uint32]uint32
-	// recorded connections the replay opened (their serial number).
-	open map[uint16]bool
+	// recorded connections the replay opened (their serial number), and
+	// those the server refused (serial number and recorded O->T ID).
+	open       map[uint16]bool
+	refused    map[uint16]bool
+	refusedIDs map[uint32]bool
 }
 
 func newReplayer(t *testing.T, s *server.Server) *replayer {
@@ -167,7 +203,7 @@ func newReplayer(t *testing.T, s *server.Server) *replayer {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = c.Close() })
-	return &replayer{t: t, conn: c, ids: map[uint32]uint32{}, open: map[uint16]bool{}}
+	return &replayer{t: t, conn: c, ids: map[uint32]uint32{}, open: map[uint16]bool{}, refused: map[uint16]bool{}, refusedIDs: map[uint32]bool{}}
 }
 
 func (r *replayer) roundTrip(req []byte) []byte {
@@ -195,6 +231,53 @@ type result struct {
 	diff   string // the expected difference, "" for none
 	equal  bool
 	detail string
+	// answer is the server's answer in short (see answer), or notSent; got
+	// is the answer itself.
+	answer string
+	got    []byte
+}
+
+// expected reports whether the answer is the device's or the known one of
+// the request's difference.
+func (r result) expected() bool {
+	return r.equal || r.diff != "" && slices.Contains(knownAnswers[r.diff], r.answer)
+}
+
+// answer describes the server's answer m by its status: the encapsulation
+// status when it is not success, else the CIP status with its extended
+// status, and for a Multiple Service Packet those of its parts.
+func answer(m []byte) string {
+	if st := binary.LittleEndian.Uint32(m[8:]); st != 0 {
+		return fmt.Sprintf("encapsulation %#x", st)
+	}
+	e, err := capture.ParseExplicit(m)
+	if err != nil {
+		return "success" // a command without a CIP message
+	}
+	return cipAnswer(e.CIP)
+}
+
+func cipAnswer(b []byte) string {
+	r, err := cip.DecodeResponse(b)
+	if err != nil {
+		return err.Error()
+	}
+	if r.Service == cip.ServiceMultipleServicePacket {
+		parts, _ := cip.SplitMultiple(r.Data)
+		var as []string
+		for _, p := range parts {
+			if a := cipAnswer(p); !slices.Contains(as, a) {
+				as = append(as, a)
+			}
+		}
+		slices.Sort(as)
+		return "parts " + strings.Join(as, ", ")
+	}
+	s := fmt.Sprintf("0x%02X", uint8(r.Status))
+	for _, x := range r.Extended {
+		s += fmt.Sprintf("/0x%04X", x)
+	}
+	return s
 }
 
 func (r *replayer) exchange(e capture.Exchange) (result, bool) {
@@ -217,12 +300,19 @@ func (r *replayer) exchange(e capture.Exchange) (result, bool) {
 	if reqOK && req.Service == cip.ServiceForwardClose && req.Path.String() == "@6/1" {
 		if fc, err := cip.DecodeForwardClose(req.Data); err == nil && !r.open[fc.Serial] {
 			diff = diffUnknownConn // the server answers 0x01 / 0x0107, connection not found
+			if r.refused[fc.Serial] {
+				diff = diffNotOpened // so does it here
+			}
 		}
 	}
 	if exErr == nil && ex.Connected {
 		id, known := r.ids[ex.ConnID]
 		if !known {
-			return result{frame: e.Request.Frame, diff: diffUnknownConn, equal: false, detail: "not sent"}, true
+			diff := diffUnknownConn
+			if r.refusedIDs[ex.ConnID] {
+				diff = diffNotOpened
+			}
+			return result{frame: e.Request.Frame, diff: diff, answer: notSent, detail: notSent}, true
 		}
 		binary.LittleEndian.PutUint32(addrItem(q), id)
 	}
@@ -239,7 +329,7 @@ func (r *replayer) exchange(e capture.Exchange) (result, bool) {
 		binary.LittleEndian.PutUint32(want[4:], r.session)
 	}
 	r.normalize(h, req, reqOK, got, want)
-	res := result{frame: e.Request.Frame, diff: diff, equal: bytes.Equal(got, want)}
+	res := result{frame: e.Request.Frame, diff: diff, equal: bytes.Equal(got, want), answer: answer(got), got: got}
 	if !res.equal && diff == "" {
 		switch {
 		case h.Command == 0x0004:
@@ -278,7 +368,16 @@ func (r *replayer) normalize(h capture.Header, req cip.Request, reqOK bool, got,
 	}
 	g, err1 := capture.ParseExplicit(got)
 	w, err2 := capture.ParseExplicit(want)
-	if err1 != nil || err2 != nil || len(g.CIP) < 12 || len(w.CIP) < 12 || g.CIP[2] != 0 || w.CIP[2] != 0 {
+	if err1 != nil || err2 != nil || len(g.CIP) < 12 || len(w.CIP) < 12 || w.CIP[2] != 0 {
+		return
+	}
+	if g.CIP[2] != 0 {
+		if req.Service == cip.ServiceForwardOpen || req.Service == cip.ServiceLargeForwardOpen {
+			if fo, err := cip.DecodeForwardOpen(req.Data, req.Service == cip.ServiceLargeForwardOpen); err == nil {
+				r.refused[fo.Serial] = true
+				r.refusedIDs[binary.LittleEndian.Uint32(w.CIP[4:])] = true
+			}
+		}
 		return
 	}
 	switch req.Service {
@@ -293,6 +392,7 @@ func (r *replayer) normalize(h capture.Header, req cip.Request, reqOK bool, got,
 			copy(g.CIP[8:12], w.CIP[8:12])
 		}
 		r.open[fo.Serial] = true
+		delete(r.refused, fo.Serial)
 		// The Sockaddr Info items' port and address are the server's
 		// sockets and configuration. The recorded target names
 		// 0.0.0.0:2222 for O->T and 239.192.5.128:2222 for T->O; the
@@ -359,8 +459,8 @@ func replayAll(t *testing.T, rec capture.Recording, mk func(t *testing.T) *serve
 	return out
 }
 
-// check requires every result without an expected difference to be equal
-// and returns the number of results per difference.
+// check requires every result to be equal or the known answer of its
+// difference, and returns the number of results per difference.
 func check(t *testing.T, id string, rs []result) map[string]int {
 	t.Helper()
 	n := map[string]int{}
@@ -368,6 +468,8 @@ func check(t *testing.T, id string, rs []result) map[string]int {
 		switch {
 		case r.diff == "" && !r.equal:
 			t.Errorf("%s frame %d: the server answers otherwise than the device:%s", id, r.frame, r.detail)
+		case !r.expected():
+			t.Errorf("%s frame %d: %q is answered with %s, known are %q:%s", id, r.frame, r.diff, r.answer, knownAnswers[r.diff], r.detail)
 		case r.diff == "":
 			t.Logf("%s frame %d: equal", id, r.frame)
 			n[""]++
@@ -422,51 +524,95 @@ func summary(m map[string]int) string {
 
 // The discovery of an unidentified Logix controller (not committed, see
 // testdata/captures/README.md). RegisterSession is answered as the
-// controller did. Two differences are known: the controller opens a Class 3
-// connection to the Message Router whose path ends in a connection point
-// (@2/1, point 1), which the server refuses with 0x0315; and its
-// Forward_Close reply names an application reply of 3 words, the size of
-// the request's path, and sends none.
+// controller did, and the tag lists and templates are refused: the server
+// alone holds none. The controller opens a Class 3 connection to the Message
+// Router whose path ends in a connection point (@2/1, point 1), which the
+// server refuses with 0x0315. So the requests on that connection are skipped
+// and its Forward_Close finds no connection: this says nothing about how the
+// server closes a connection, which TestCaptureReplayMatches1756L63 shows.
 func TestLocalCaptureReplayLogixDiscovery(t *testing.T) {
-	const (
-		diffPoint = "Class 3 Forward_Open to @2/1 with a connection point"
-		diffClose = "Forward_Close reply: a size without an application reply"
-	)
 	recs := recordings(t)
 	mk := func(t *testing.T) *server.Server { return startServer(t) }
-	for _, id := range []string{"logix-discovery", "logix-discovery-write"} {
+	for id, skipped := range map[string]int{"logix-discovery": 15, "logix-discovery-write": 59} {
 		rec, ok := capture.Get(recs, id)
 		if !ok {
 			t.Skipf("%s is not committed: set %s to a directory that holds it", id, capture.LocalEnv)
 		}
 		rs := replayAll(t, rec, mk, func(capture.Conversation) bool { return true })
-		for i, r := range rs {
-			e, _ := rec.Exchange(r.frame)
-			q, err := capture.ParseExplicit(e.Request.Data)
-			if err != nil {
+		all := check(t, id, rs)
+		n := map[string]int{}
+		for _, r := range rs {
+			n[r.diff+": "+r.answer]++
+			if r.diff != diffPoint && (r.diff != diffNotOpened || r.answer == notSent) {
 				continue
 			}
-			a, _ := capture.ParseExplicit(e.Reply.Data)
-			switch req, _ := decode(q.CIP); req.Service {
-			case cip.ServiceForwardOpen:
+			// A refusal, octet for octet: status, extended status, the
+			// request's triad, no remaining path, reserved.
+			e, _ := rec.Exchange(r.frame)
+			q, _ := capture.ParseExplicit(e.Request.Data)
+			req, _ := decode(q.CIP)
+			want, triad := []byte{0xD4, 0, 1, 1, 0x15, 3}, cip.Triad{}
+			if r.diff == diffPoint {
 				fo, err := cip.DecodeForwardOpen(req.Data, false)
-				if err != nil || fo.Path.String() != "[port 1:0] [class 0x02] [instance 1] [point 1]" || a.CIP[2] != 0 {
-					t.Errorf("%s frame %d: Forward_Open %s, %v, reply % x", id, r.frame, fo.Path, err, a.CIP)
+				if err != nil {
+					t.Fatal(err)
 				}
-				rs[i].diff = diffPoint
-			case cip.ServiceForwardClose:
-				if len(a.CIP) != 14 || a.CIP[12] != 3 {
-					t.Errorf("%s frame %d: Forward_Close reply % x", id, r.frame, a.CIP)
+				triad = fo.Triad
+			} else {
+				fc, err := cip.DecodeForwardClose(req.Data)
+				if err != nil {
+					t.Fatal(err)
 				}
-				rs[i].diff = diffClose
-			case cip.ServiceUnconnectedSend:
-				rs[i].diff = diffPrivateObject // tag lists and templates
-			default: // connected requests: not sent
+				want, triad = []byte{0xCE, 0, 1, 1, 7, 1}, fc.Triad
+			}
+			want = cip.AppendUint32(cip.AppendUint16(cip.AppendUint16(want, triad.Serial), triad.VendorID), triad.OriginatorSerial)
+			want = append(want, 0, 0)
+			if g, err := capture.ParseExplicit(r.got); err != nil || !bytes.Equal(g.CIP, want) {
+				t.Errorf("%s frame %d: refusal % x, want % x", id, r.frame, g.CIP, want)
+			}
+			// The controller did what the server refuses.
+			if a, _ := capture.ParseExplicit(e.Reply.Data); len(a.CIP) < 4 || a.CIP[2] != 0 {
+				t.Errorf("%s frame %d: the controller answers % x", id, r.frame, a.CIP)
 			}
 		}
-		n := check(t, id, rs)
-		if n[""] != 1 || n[diffPoint] != 2 || n[diffClose] != 1 || n[diffPrivateObject] != 10 {
-			t.Errorf("%s: equal %d; differences: %s", id, n[""], summary(n))
+		want := map[string]int{
+			diffPoint + ": 0x01/0x0315":     2,
+			diffNotOpened + ": 0x01/0x0107": 1,
+			diffNotOpened + ": " + notSent:  skipped,
+			diffPrivateObject + ": 0x05":    10,
+			": success":                     1, // RegisterSession, equal
+		}
+		if !maps.Equal(n, want) || all[""] != 1 {
+			t.Errorf("%s: %v\nwant %v", id, n, want)
+		}
+	}
+}
+
+// A known difference is one with the answer that is known for it: any other
+// answer to the same request is an error, and so is a request that was not
+// sent for another reason than its connection.
+func TestCaptureKnownDifferenceAnswers(t *testing.T) {
+	for _, r := range []result{
+		{diff: diffPoint, answer: "0x01/0x0107"},
+		{diff: diffPoint, answer: "0x05"},
+		{diff: diffNotOpened, answer: "0x01/0x0315"},
+		{diff: diffNotOpened, answer: "0x00"},
+		{diff: diffPrivateObject, answer: "0x01/0x0107"},
+		{diff: diffPrivateObject, answer: notSent},
+		{diff: "", answer: "0x00"},
+		{diff: "another", answer: "0x05"},
+	} {
+		if r.expected() {
+			t.Errorf("%+v passes", r)
+		}
+	}
+	for _, r := range []result{
+		{equal: true, answer: "0x00"},
+		{diff: diffPoint, answer: "0x01/0x0315"},
+		{diff: diffNotOpened, answer: notSent},
+	} {
+		if !r.expected() {
+			t.Errorf("%+v does not pass", r)
 		}
 	}
 }

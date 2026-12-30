@@ -14,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -758,6 +759,9 @@ func TestCoverageReport(t *testing.T) {
 			RequestEncoding, ResponseDecoding, ClientReplay, ServerParity string
 			Difference                                                    string
 			Tests                                                         []string
+			// Regression: tests that always run, with made-up values in a
+			// shape the recording shows.
+			Regression []string
 			// Local: the file is not committed (Manifest.Examined).
 			Local bool
 		} `json:"cases"`
@@ -807,7 +811,18 @@ func TestCoverageReport(t *testing.T) {
 				t.Errorf("%s: result %q", c.ID, res)
 			}
 		}
-		for _, tn := range c.Tests {
+		// What was skipped, differs or was put together says how.
+		for _, res := range []string{c.RequestEncoding, c.ResponseDecoding, c.ClientReplay, c.ServerParity} {
+			if (res == "adapted" || res == "derived" || res == "skipped" || res == "differs") && c.Difference == "" {
+				t.Errorf("%s: %s without a word on it", c.ID, res)
+			}
+		}
+		for _, tn := range c.Regression {
+			if strings.Contains(tn, "TestLocal") {
+				t.Errorf("%s: %s does not always run", c.ID, tn)
+			}
+		}
+		for _, tn := range slices.Concat(c.Tests, c.Regression) {
 			pkg, name, _ := strings.Cut(tn, " ")
 			files, _ := filepath.Glob(filepath.Join("../..", pkg, "*_test.go"))
 			found := false

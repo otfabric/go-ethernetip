@@ -231,20 +231,18 @@ func FuzzDecodeForwardOpenReply(f *testing.F) {
 }
 
 // FuzzDecodeForwardCloseReply: as FuzzDecodeForwardOpenReply, for the 10
-// octets of a Forward_Close reply, which may name an application reply and
-// end without it.
+// octets of a Forward_Close reply.
 func FuzzDecodeForwardCloseReply(f *testing.F) {
 	tri := cip.Triad{Serial: 0x1234, VendorID: 0x5678, OriginatorSerial: 0x9ABCDEF0}
 	addEncoded(f, cip.ForwardCloseReply{Triad: tri}, cip.ForwardCloseReply{Triad: tri, AppReply: []byte{1, 2}})
 	f.Add(make([]byte, 9))
-	f.Add([]byte{1, 0, 2, 0, 3, 0, 0, 0, 3, 0})
 	f.Fuzz(func(t *testing.T, b []byte) {
 		r, err := cip.DecodeForwardCloseReply(b)
 		if err != nil {
 			return
 		}
 		n := 10 + len(r.AppReply)
-		if len(b) < 10 || len(b) > 10 && len(r.AppReply) != 2*int(b[8]) || len(b) < n {
+		if len(b) < 10 || len(r.AppReply) != 2*int(b[8]) || len(b) < n {
 			t.Fatalf("%d octets decoded into a reply of %d application octets", len(b), len(r.AppReply))
 		}
 		enc, err := r.Encode()
@@ -253,9 +251,6 @@ func FuzzDecodeForwardCloseReply(f *testing.F) {
 		}
 		want := append([]byte(nil), b[:n]...)
 		want[9] = 0
-		if len(b) == 10 {
-			want[8] = 0
-		}
 		if !bytes.Equal(enc, want) {
 			t.Fatalf("round trip: % X != % X", enc, want)
 		}

@@ -4,6 +4,7 @@ package cip_test
 
 import (
 	"bytes"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -216,14 +217,16 @@ func checkResponse(t *testing.T, r capture.Recording, frame int, req cip.Request
 	case cm && req.Service == cip.ServiceForwardClose && resp.OK():
 		fc, _ := cip.DecodeForwardClose(req.Data)
 		fr, err := cip.DecodeForwardCloseReply(resp.Data)
-		want := resp.Data
-		if len(want) == 10 && want[8] != 0 && strings.HasPrefix(r.File.ID, "logix-discovery") {
-			// This controller names an application reply and sends none; the
-			// size is that of the request's path (3 words).
-			want = append([]byte(nil), want...)
-			want[8] = 0
+		if strings.HasPrefix(r.File.ID, "logix-discovery") {
+			// This controller gives the size of the request's path (3 words)
+			// as the size of an application reply and sends none: truncated
+			// here, taken by client.ForwardClose.
+			if d := resp.Data; !errors.Is(err, cip.ErrTruncated) || fr.Triad != fc.Triad || len(d) != 10 || d[8] != 3 || d[8] != req.Data[10] || d[9] != 0 {
+				t.Errorf("%s frame %d: Forward_Close reply % x, %v", r.File.ID, frame, d, err)
+			}
+			return
 		}
-		if enc, err2 := fr.Encode(); err != nil || err2 != nil || !bytes.Equal(enc, want) || fr.Triad != fc.Triad {
+		if enc, err2 := fr.Encode(); err != nil || err2 != nil || !bytes.Equal(enc, resp.Data) || fr.Triad != fc.Triad {
 			t.Errorf("%s frame %d: Forward_Close reply %+v, %v %v", r.File.ID, frame, fr, err, err2)
 		}
 	}

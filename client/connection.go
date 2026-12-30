@@ -3,6 +3,7 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/binary"
@@ -76,7 +77,9 @@ func (c *Client) ForwardOpen(ctx context.Context, fo cip.ForwardOpen, items ...e
 }
 
 // ForwardClose closes a connection with Forward_Close. The client's route,
-// if any, is prefixed to the connection path.
+// if any, is prefixed to the connection path. A successful reply must decode
+// and name the connection, or the error is ethernetip.ErrProtocol. One reply
+// that does not decode is taken: see echoesForwardClose.
 func (c *Client) ForwardClose(ctx context.Context, fc cip.ForwardClose) error {
 	if len(c.opts.route) > 0 {
 		fc.Path = append(append(cip.Path{}, c.opts.route...), fc.Path...)
@@ -94,12 +97,27 @@ func (c *Client) ForwardClose(ctx context.Context, fc cip.ForwardClose) error {
 	}
 	reply, err := cip.DecodeForwardCloseReply(resp.Data)
 	if err != nil {
+		if echoesForwardClose(data, resp.Data) {
+			return nil
+		}
 		return c.protocolError(c.Session(), 0, "Forward_Close reply", err)
 	}
 	if reply.Triad != fc.Triad {
 		return fmt.Errorf("%w: Forward_Close reply for %s, requested %s", ethernetip.ErrProtocol, reply.Triad, fc.Triad)
 	}
 	return nil
+}
+
+// echoesForwardClose reports whether reply, the data of a successful
+// Forward_Close response, is what a recorded Logix controller sends
+// (testdata/captures/README.md): the triad of the request, then the size of
+// the request's connection path and a reserved zero where the size of the
+// application reply belongs, and no application reply. The connection is
+// closed. Nothing else that does not decode is taken.
+func echoesForwardClose(req, reply []byte) bool {
+	// The request: priority and ticks (2), triad (8), path size, reserved.
+	return len(req) >= 12 && len(reply) == 10 &&
+		bytes.Equal(reply[:8], req[2:10]) && reply[8] == req[10] && reply[9] == 0
 }
 
 // ConnectionOptions configures a connected (Class 3) explicit messaging

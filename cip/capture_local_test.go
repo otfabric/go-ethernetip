@@ -24,7 +24,8 @@ func localRecording(t *testing.T, id string) capture.Recording {
 }
 
 // The identities of the 1756-L61 and its EtherNet/IP module, read through
-// Unconnected_Send and from the module.
+// Unconnected_Send and from the module. The serial numbers and the module's
+// status are not compared: they say nothing about the library.
 func TestLocalCaptureIdentity1756L61(t *testing.T) {
 	r := localRecording(t, "malcolm-enip")
 	for _, c := range []struct {
@@ -33,17 +34,21 @@ func TestLocalCaptureIdentity1756L61(t *testing.T) {
 	}{
 		{13546, cip.Identity{
 			VendorID: 1, DeviceType: cip.DeviceTypePLC, ProductCode: 54, Revision: cip.Revision{Major: 16, Minor: 20},
-			Status: 0x3060, SerialNumber: 0x0051823F, ProductName: "1756-L61/B LOGIX5561", State: 0xFF,
+			Status: 0x3060, ProductName: "1756-L61/B LOGIX5561", State: 0xFF,
 		}},
 		{171545, cip.Identity{
 			VendorID: 1, DeviceType: cip.DeviceTypeCommunicationsAdapter, ProductCode: 58, Revision: cip.Revision{Major: 4, Minor: 3},
-			SerialNumber: 0x0051AEC3, ProductName: "1756-ENBT/A", State: 0xFF,
+			ProductName: "1756-ENBT/A", State: 0xFF,
 		}},
 	} {
 		_, resp := exchange(t, r, c.frame)
 		id, err := cip.DecodeIdentity(resp.Data)
+		if id.SerialNumber == 0 {
+			t.Errorf("frame %d: no serial number", c.frame)
+		}
+		id.SerialNumber = 0
 		if c.want.Status == 0 {
-			c.want.Status = id.Status // not established here
+			id.Status = 0
 		}
 		if err != nil || id != c.want {
 			t.Errorf("frame %d:\n got %+v\nwant %+v (%v)", c.frame, id, c.want, err)

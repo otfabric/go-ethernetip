@@ -294,6 +294,55 @@ func TestCaptureReplayClientAgainst1756L63(t *testing.T) {
 	}
 }
 
+// The client opens and closes a Class 3 connection of an unidentified Logix
+// controller with the recorded requests (not committed, see
+// testdata/captures/README.md). The Forward_Close reply gives the size of the
+// request's path as that of an application reply and has none: the
+// connection is closed, and ForwardClose says so.
+func TestLocalCaptureReplayClientForwardClose(t *testing.T) {
+	recs := recordings(t)
+	for id, frames := range map[string][2]int{"logix-discovery": {32, 54}, "logix-discovery-write": {22, 44}} {
+		rec, ok := capture.Get(recs, id)
+		if !ok {
+			t.Skipf("%s is not committed: set %s to a directory that holds it", id, capture.LocalEnv)
+		}
+		request := func(frame int, service cip.Service) []byte {
+			e, ok := rec.Exchange(frame)
+			if !ok {
+				t.Fatalf("%s: no exchange at frame %d", id, frame)
+			}
+			q, err := capture.ParseExplicit(e.Request.Data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req, err := cip.DecodeRequest(q.CIP)
+			if err != nil || req.Service != service {
+				t.Fatalf("%s frame %d: %+v %v", id, frame, req, err)
+			}
+			return req.Data
+		}
+		fo, err1 := cip.DecodeForwardOpen(request(frames[0], cip.ServiceForwardOpen), false)
+		fc, err2 := cip.DecodeForwardClose(request(frames[1], cip.ServiceForwardClose))
+		if err1 != nil || err2 != nil {
+			t.Fatal(err1, err2)
+		}
+		conv, _, _ := rec.Frame(frames[0])
+		tg := newTarget(t, conv)
+		c, err := client.Dial(ctx, tg.addr(), client.WithRoute(fo.Path[:1]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		fo.Path, fc.Path = fo.Path[1:], fc.Path[1:] // the client puts its route first
+		if r, _, err := c.ForwardOpen(ctx, fo); err != nil || r.Triad != fo.Triad {
+			t.Errorf("%s: Forward_Open %+v %v", id, r, err)
+		}
+		if err := c.ForwardClose(ctx, fc); err != nil {
+			t.Errorf("%s: Forward_Close %v", id, err)
+		}
+		_ = c.Close()
+	}
+}
+
 // The client's ListIdentity over TCP, against the 1756-ENBT/A.
 func TestCaptureReplayClientListIdentity1756ENBT(t *testing.T) {
 	rec, _ := capture.Get(recordings(t), "icsnpp-enip-cip-example")

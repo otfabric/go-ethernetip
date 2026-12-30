@@ -60,7 +60,7 @@ limits, so that who may use a file can repeat the tests with it.
 |---|---|:-:|---|---|
 | `logix-discovery` | [automayt/ICS-pcap](https://github.com/automayt/ICS-pcap) `talabor1_2_2.pcap` | C | no licence; the file also holds unrelated traffic with names of a person and an organisation | the tag lists and four templates of a Logix controller with 1769 I/O, 58 messages |
 | `logix-discovery-write` | the same, `talabor1_1.pcap` | C | the same | the same discovery, then values polled by address and a Write Tag Fragmented, 146 messages |
-| `malcolm-enip` | [idaholab/Malcolm-Test-Artifacts](https://github.com/idaholab/Malcolm-Test-Artifacts) `ENIP.pcap` | A (named devices), C | the README disclaims ownership of the captures; 45 MB | the traffic of eleven files that are here, and RSLogix 5000 with a 1756-L61: two project downloads with ten templates; 54,623 messages, 299,667 I/O datagrams |
+| `malcolm-enip` | [idaholab/Malcolm-Test-Artifacts](https://github.com/idaholab/Malcolm-Test-Artifacts) `ENIP.pcap` | A (named devices), C | the README disclaims ownership of the captures; 45 MB | the traffic of eleven files that are here, and RSLogix 5000 with a 1756-L61: two project downloads, the second with ten templates; 54,623 messages, 299,667 I/O datagrams |
 | `large-forward-open` | [Wireshark issue 7819](https://gitlab.com/wireshark/wireshark/-/issues/7819), attachment | C | no licence stated | one Large_Forward_Open request |
 | `wireshark-*` | [Wireshark](https://gitlab.com/wireshark/wireshark) `test/captures`, six files | D | GPL; generated to cover a dissector, no device | path segments, objects, DLR, CIP Motion and Safety, many malformed on purpose |
 
@@ -97,9 +97,9 @@ Read from the devices' own answers.
 | its EtherNet/IP module, 10.92.18.17 | not read in the recording (no ListIdentity, no Identity of the module); ListServices "Communications", capabilities 0x0120 | the same |
 | 1756-ENBT/A | vendor 1, device type 0x0C, product code 58, revision 4.3, serial 0x00524D8E, status 0x0030, state 3, 10.1.1.164 (ListIdentity reply) | `unknown_mixed_list-identity-browse-io` frame 372, `unknown_1756-enbt_list-identity` frame 7 |
 | Micro850 2080-LC50-48QBB, 192.168.1.11 | vendor 1, device type 0x0E, product code 143, revision 12.11, serial 0x60D4229A, status 0x0034 (Identity Get_Attributes_All, `unknown_micro850_honeypot` frame 73602) | `unknown_micro850_honeypot` (class A); the four other `*_micro850_*` files of the same laboratory and address, September to November 2019 (class B) |
-| MicroLogix 1400 1766-L32BWAA B/15.00, 192.168.0.30 | its PCCC diagnostic status names the processor 1766-LEC; in `malcolm-enip` (not committed), which holds the whole of this file, its ListIdentity reply (frame 2470): vendor 1, device type 0x0E, product code 90, revision 2.15, serial 0x40657763 | `unknown_micrologix-1400_pccc-execute` |
-| 1756-L61/B ControlLogix controller | vendor 1, device type 0x0E, product code 54, revision 16.20, serial 0x0051823F, name "1756-L61/B LOGIX5561", status 0x3060 (frame 13546, through Unconnected_Send) | `malcolm-enip` (not committed) |
-| 1756-ENBT/A, 192.168.10.120 | product code 58, revision 4.3, serial 0x0051AEC3 (frame 171545) | the same |
+| MicroLogix 1400 1766-L32BWAA B/15.00, 192.168.0.30 | its PCCC diagnostic status names the processor 1766-LEC; in `malcolm-enip` (not committed), which holds the whole of this file, its ListIdentity reply (frame 2470): vendor 1, device type 0x0E, product code 90, revision 2.15 | `unknown_micrologix-1400_pccc-execute` |
+| 1756-L61/B ControlLogix controller | vendor 1, device type 0x0E, product code 54, revision 16.20, name "1756-L61/B LOGIX5561", status 0x3060 (frame 13546, through Unconnected_Send) | `malcolm-enip` (not committed) |
+| 1756-ENBT/A, its EtherNet/IP module | product code 58, revision 4.3 (frame 171545) | the same |
 | a Logix controller with 1769 I/O and an embedded EtherNet/IP port | none read: model and firmware unknown | `logix-discovery`, `logix-discovery-write` (not committed) |
 
 Originators: RSLinx for RSLogix 5000 and FactoryTalk (vendor 0x004D,
@@ -112,7 +112,17 @@ MicroLogix, and unidentified tag readers of the Micro850.
 ## Coverage
 
 What the recordings hold, by feature; the cases with their tests are in
-coverage.json. "Not committed" are the files above.
+coverage.json. "Not committed" are the files above. A recording that holds a
+feature is not yet a check of the library against it. coverage.json says
+which it is:
+
+| Verification | Meaning |
+|---|---|
+| direct replay (`pass`) | the recorded request and reply unchanged, but for the fields a peer chooses itself |
+| adapted replay (`adapted`) | recorded values in the order, or through the service, that our client asks for: the tag lists; the attributes of the templates |
+| derived fixture (`derived`) | answers reconstructed from other messages: the templates of a download, served as if they were read |
+| `skipped` | not performed, because a step before it was refused: the requests on a connection that our server does not open |
+| capture-derived regression test (`regression`) | made-up values in a recorded shape; it always runs |
 
 | Feature | Committed | Not committed |
 |---|---|---|
@@ -157,11 +167,17 @@ firmware 16.20 and one recorded in 2009, are not a rule.
   modules without it.
 - A BOOL tag has a bit position in its type word (0x00C1, 0x01C1, 0x02C1…),
   also outside a structure.
-- An array of BOOL is an array of DWORD (0x20D3) whose length counts
-  DWORDs: 13 for 52 octets.
+- A template member that is an array of BOOL is an array of DWORD (0x20D3)
+  whose length counts DWORDs: 13 for 52 octets. This is one member of one
+  template that a download wrote. How a tag list gives the dimension of a
+  BOOL array tag is not established by it.
 - A template's size is padded to four octets (three INTs: 8). Nested types
   are named by their template number. The definition is words × 4 − 20
   octets long.
+- A template number belongs to one controller and one download of its
+  project. The tests keep the templates of a recording apart by TCP
+  connection, CIP connection and download, and a value that is recorded
+  twice must be the same.
 - The name of a type is followed by `;`, a letter (`n` for user-defined and
   `i` for module-defined types in these files) and one pair of letters per
   member. Firmware 15.4 leaves all of it out. The meaning of the letters is
@@ -264,7 +280,7 @@ else is.
 | `internal/capture` | the reader's counts equal Wireshark's; pairing (same command and context, sequence count echoed); manifest, names, SHA256SUMS and coverage.json consistent |
 | `encap` `TestCapture*` | every message decodes, its header equals the independent reading, it and its CPF encode back to the recorded octets; ListIdentity of the 1756-ENBT/A, ListServices, ListInterfaces and RegisterSession decode to the recorded values; the SendRRData timeout of the replies (echoed by the ControlLogix and the Logix-like targets, 5 from the Micro850, 1024 from the MicroLogix); every truncation and a length one too long are refused |
 | `cip` `TestCapture*` | every request, response, Multiple Service Packet part, Unconnected_Send and its embedded request, Forward_Open, Forward_Close and their replies decode and encode back byte for byte; replies answer their requests part by part; the 1756-L63's identity; RSLinx's Class 3 and the Class 1 Forward_Open against Wireshark's decode; 16-bit segments kept; the Micro850's identity; the MicroLogix originator's non-zero reserved Forward_Open octets; malformed variants refused |
-| `TestLocalCapture*` in `cip`, `encap`, `logix` and `server` | with the files that are not committed: the identities of the 1756-L61 and the MicroLogix 1400; the Large_Forward_Open against Wireshark's decode; `Browse`, `ListTags` and `Template` against the tag lists and templates of a controller, and `Template` against the ten a download wrote, both read independently and put into the order the client asks for; the emulation's tag list; the server against the discovering client |
+| `TestLocalCapture*` in `cip`, `encap`, `client`, `logix` and `server` | with the files that are not committed: the identities of the 1756-L61 and the MicroLogix 1400; the Large_Forward_Open against Wireshark's decode; `Browse`, `ListTags` and `Template` against the tag lists and templates of a controller, and `Template` against the ten that one download wrote (a derived fixture), both read independently and put into the order the client asks for; the emulation's tag list; the client's Forward_Open and Forward_Close against the recorded replies; the server against the discovering client |
 | `implicit` `TestCaptureClass1IO` | 398 Class 1 datagrams decode and encode back; per connection the encapsulation sequence number advances by one and the sequence count never goes back |
 | `client` `TestCaptureReplay*` | the client against the recorded replies, where a request no recorded originator sent fails the test: RegisterSession, ListServices, ListInterfaces, Identity and Get_Attribute_List through the route RSLinx uses, a Class 3 connection with RSLinx's parameters, a connected request and Forward_Close; ListIdentity of the 1756-ENBT/A; the Class 1 Forward_Open and its Sockaddr Info items; a Class 3 connection to the Micro850 with the client's defaults (the recorded originator's parameters) and its Identity |
 | `logix` `TestCapture*` | the Logix client reads the 1756-L63's COUNTER and TIMER templates with RSLogix 5000's Read Template requests; `WriteBit` encodes every recorded bit write byte for byte and takes the replies; the emulation answers the recorded Multiple Service Packets of bit writes byte for byte; the Logix client reads and writes the Micro850's BOOL tags with the recorded requests, and the emulation answers all its recorded Read Tag and Write Tag byte for byte (a written 0xFF reads back as 1) |
@@ -288,10 +304,21 @@ else is.
 | Micro800 objects (0xA2, 0x33A, 0x350, File 0x37, Identity attributes 15 to 17), Port/TCP/IP/Ethernet Link class and instance data | values | refusals, or the server's own interface | not held, or the device's own configuration |
 | PCCC Execute (0x4B to class 0x67) | PCCC replies | 0x05 | PCCC is not implemented |
 | Class 3 Forward_Open to the Message Router with a connection point (`@2/1`, point 1; not committed, class C) | success | 0x01 / 0x0315, invalid segment | the server takes the Message Router's path without more; recorded as a gap |
-| Forward_Close (not committed, class C) | an application reply size of 3 words, the size of the request's path, and no application reply | size 0 | the client takes both since v0.23.0; before, `Close` returned `ErrProtocol` although the connection was closed |
+| Requests and Forward_Close on that connection | values; success | not sent; 0x01 / 0x0107, no such connection | follows from the refusal, and is no comparison of the requests themselves |
 | Tag list (not committed, class C) | attribute 7 with the octets of an element; the bit position of a BOOL | 0; none | the emulation does not know them |
 | Member number after a Symbol instance (not committed, class C) | the member of the structure | 0x04, path segment error | the emulation takes members by name |
 | T->O multicast group of a Class 1 connection | 239.192.5.128 | the ODVA default allocation (239.192.5.96 for host 36 of a /24) | the target's mask and multicast configuration are not in the recording |
+
+Each difference is pinned to the server's exact answer (its status and
+extended status): another answer to the same request fails the test.
+
+One difference is of the client. The controller of `logix-discovery`
+answers a successful Forward_Close with the triad, the size of the request's
+path (3 words) where the size of the application reply belongs, and no
+application reply. `cip.DecodeForwardCloseReply` refuses that as truncated.
+`Client.ForwardClose`, which knows the request, takes this reply and no
+other that does not decode; before v0.23.0 it returned `ErrProtocol`
+although the connection was closed. It is one controller, not identified.
 
 ## A project with its recording
 
