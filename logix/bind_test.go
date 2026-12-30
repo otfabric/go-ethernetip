@@ -99,7 +99,7 @@ func boundServer(t *testing.T) (*TagServer, *Client, *client.Client) {
 	must(t, ts.AddTag("Totals", cip.TypeDINT, 3))
 	must(t, ts.AddTag("Grid", cip.TypeDINT, 2, 2))
 	must(t, ts.AddTag("__sys", cip.TypeDINT))
-	return ts, NewClient(cl, WithExternalAccess()), cl
+	return ts, NewClient(cl), cl
 }
 
 func bound[T any](t *testing.T, c *Client, tag string, opts ...BindOption) *Binding[T] {
@@ -308,26 +308,71 @@ func TestBindByMember(t *testing.T) {
 	}
 }
 
-// An external access whose value has no known meaning permits no write; a
-// client that did not ask for it leaves the tag to the controller.
+// A binding writes only on a positive answer: a tag of an access that is not
+// known is read, and not written unless WithoutAccessCheck says so. The
+// options of the client have no part in it.
 func TestBindUnknownAccess(t *testing.T) {
 	ts, c, cl := boundServer(t)
 	var n atomic.Int32
 	ts.OnWrite(func(string) { n.Add(1) })
+	refused := func(name string, b *Binding[int32]) {
+		t.Helper()
+		if err := b.Write(ctx, 1); !errors.Is(err, ErrAccess) || OutcomeOf(err) != OutcomeNotSent || !strings.Contains(err.Error(), "WithoutAccessCheck") {
+			t.Errorf("%s: %v", name, err)
+		}
+		if _, err := b.Read(ctx); err != nil {
+			t.Errorf("%s: read: %v", name, err)
+		}
+	}
 	b := bound[int32](t, c, "Count")
 	b.access = externalAccess(1)
-	if err := b.Write(ctx, 1); !errors.Is(err, ErrAccess) || OutcomeOf(err) != OutcomeNotSent || !strings.Contains(err.Error(), "unknown") {
-		t.Errorf("unknown access: %v", err)
+	refused("a value without a meaning", b)
+	refused("a controller without the attribute", bound[int32](t, NewClient(noAccess{cl}), "Count"))
+	st := bound[goA](t, NewClient(noAccess{cl}), "struct1")
+	if _, err := st.WriteMembers(ctx, goA{}, "limit4"); !errors.Is(err, ErrAccess) {
+		t.Errorf("members: %v", err)
 	}
 	if n.Load() != 0 {
-		t.Error("written")
+		t.Fatalf("%d writes", n.Load())
 	}
-	if _, err := b.Read(ctx); err != nil {
-		t.Error(err)
+	if err := bound[int32](t, NewClient(noAccess{cl}), "Count", WithoutAccessCheck()).Write(ctx, 1); err != nil || n.Load() != 1 {
+		t.Errorf("WithoutAccessCheck: %v, %d writes", err, n.Load())
 	}
-	if err := bound[int32](t, NewClient(cl), "Count").Write(ctx, 1); err != nil || n.Load() != 1 {
-		t.Errorf("access not asked for: %v, %d writes", err, n.Load())
+	if err := bound[int32](t, NewClient(cl), "Count").Write(ctx, 1); err != nil || n.Load() != 2 {
+		t.Errorf("a client without WithExternalAccess: %v, %d writes", err, n.Load())
 	}
+	// The low-level writes ask nothing, as before.
+	if err := NewClient(noAccess{cl}).Write(ctx, "Count", dint(t, 1)); err != nil || n.Load() != 3 {
+		t.Errorf("Client.Write: %v, %d writes", err, n.Load())
+	}
+}
+
+// A read-only tag is refused before the write by a client without
+// WithExternalAccess, whatever list it held, and WithoutAccessCheck does not
+// override an access that is known.
+func TestBindReadOnlyByDefault(t *testing.T) {
+	ts, _, cl := boundServer(t)
+	must(t, ts.SetAccess("Count", AccessReadOnly))
+	c := NewClient(cl)
+	unasked := bound[int32](t, c, "Count", WithoutAccessCheck())
+	if unasked.access != AccessUnknown {
+		t.Errorf("access %s without asking", unasked.access)
+	}
+	for name, b := range map[string]*Binding[int32]{"default": bound[int32](t, c, "Count"), "known": bound[int32](t, c, "Count", WithoutAccessCheck())} {
+		if err := b.Write(ctx, 1); !errors.Is(err, ErrAccess) || !strings.Contains(err.Error(), AccessReadOnly.String()) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// noAccess is a controller that refuses a tag list with attribute 10.
+type noAccess struct{ client.Doer }
+
+func (d noAccess) Do(ctx context.Context, req cip.Request) (cip.Response, error) {
+	if req.Service == cip.ServiceGetInstanceAttributeList && req.Data[0] == 4 {
+		return cip.Response{Status: cip.StatusAttributeNotSupported}, &ethernetip.CIPError{Status: cip.StatusAttributeNotSupported}
+	}
+	return d.Doer.Do(ctx, req)
 }
 
 func TestBindAccess(t *testing.T) {
@@ -488,7 +533,7 @@ func bindErr[T any](c *Client) error {
 func templateClient(t *testing.T, tm Template) *Client {
 	c := NewClient(&fakeDoer{t: t})
 	c.templates[tm.ID] = &tm
-	c.tagLists[""] = []Tag{{Instance: 1, Name: "X", Type: NewStructType(tm.ID, 0)}}
+	c.tagLists[""] = heldTags{tags: []Tag{{Instance: 1, Name: "X", Type: NewStructType(tm.ID, 0), Access: AccessReadWrite}}, access: true}
 	return c
 }
 
@@ -514,7 +559,8 @@ func TestBindForeignAnswer(t *testing.T) {
 }
 
 func TestBrowse(t *testing.T) {
-	ts, c, _ := boundServer(t)
+	ts, _, cl := boundServer(t)
+	c := NewClient(cl, WithExternalAccess())
 	must(t, ts.SetAccess("Flag", AccessNone))
 	must(t, ts.SetAccess("Count", AccessReadOnly))
 	must(t, ts.AddTag("Program:Aux.Step", cip.TypeSINT))

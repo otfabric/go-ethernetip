@@ -21,8 +21,9 @@ import (
 // to. Every *[MismatchError] matches it.
 var ErrMismatch = errors.New("logix: the Go type is not the tag's")
 
-// ErrAccess reports a write to a tag whose external access does not allow
-// it, or a value that may not be accessed as a whole; nothing was sent.
+// ErrAccess reports a write to a tag that the controller does not list as
+// Read/Write, or a value that may not be accessed as a whole; nothing was
+// sent.
 var ErrAccess = errors.New("logix: access not allowed")
 
 // MismatchError says in what a Go type differs from the type of a tag.
@@ -45,7 +46,7 @@ const maxProblems = 32
 // BindOption configures [Bind].
 type BindOption func(*bindOptions)
 
-type bindOptions struct{ byMember, unchecked bool }
+type bindOptions struct{ byMember, unchecked, accessUnverified bool }
 
 // ByMember reads a structure member by member, by name, instead of as a
 // whole. It is the way the manual gives for the types that may not be read
@@ -60,6 +61,12 @@ func ByMember() BindOption { return func(o *bindOptions) { o.byMember = true } }
 // noticed only when it changes the type of the tag as a whole or closes the
 // session.
 func WithoutChangeCheck() BindOption { return func(o *bindOptions) { o.unchecked = true } }
+
+// WithoutAccessCheck lets a binding write a tag whose external access the
+// controller does not tell, and leaves it to the controller to refuse the
+// write. It is for a target without attribute 10 of the Symbol object. A tag
+// that is known to be read-only is refused all the same.
+func WithoutAccessCheck() BindOption { return func(o *bindOptions) { o.accessUnverified = true } }
 
 // Binding is a tag, or an element or member of one, with the Go type T that
 // was compared with the type the controller gives it. It is safe for
@@ -102,6 +109,14 @@ type Binding[T any] struct {
 // A structure is bound as a whole only when 1756-PM020H allows it
 // ([KindStruct]) and its template is unambiguous; otherwise Bind fails with
 // [ErrAccess] or a [MismatchError], and ByMember is the alternative.
+//
+// Bind asks for the external access of the tag, whether or not the client
+// has [WithExternalAccess]. The binding writes only when the answer is
+// Read/Write: a tag that is read-only, whose access has a value of unknown
+// meaning, or whose access the controller does not tell can be read, and its
+// writes fail with [ErrAccess] before anything is sent ([WithoutAccessCheck]
+// changes the last two). The access of a single member is in neither the tag
+// list nor the template: the controller alone applies it.
 func Bind[T any](ctx context.Context, c *Client, tag string, opts ...BindOption) (*Binding[T], error) {
 	b := &Binding[T]{c: c, tag: tag}
 	for _, o := range opts {
@@ -120,7 +135,7 @@ func Bind[T any](ctx context.Context, c *Client, tag string, opts ...BindOption)
 		}
 	}
 	b.gen = c.generation()
-	r, err := c.resolveTag(ctx, path, tag)
+	r, err := c.resolveTag(ctx, path, tag, !b.opts.accessUnverified)
 	if err != nil {
 		return nil, err
 	}
@@ -309,30 +324,44 @@ func (b *Binding[T]) WriteMembers(ctx context.Context, v T, names ...string) ([]
 	return rs, nil
 }
 
-// writable refuses a tag that is not known to be writable. A client without
-// WithExternalAccess did not ask, and leaves it to the controller; one that
-// asked writes only on the answer Read/Write, not on a value whose meaning
-// is not known.
+// writable refuses a tag that the controller did not list as Read/Write.
 func (b *Binding[T]) writable() error {
-	if b.c.externalAccess && b.access != AccessReadWrite {
+	switch {
+	case b.access == AccessReadWrite, b.access == AccessUnknown && b.opts.accessUnverified:
+		return nil
+	case b.access == AccessUnknown:
+		return fmt.Errorf("%w: the controller does not tell the external access of %s (WithoutAccessCheck leaves it to the controller)", ErrAccess, b.tag)
+	default:
 		return fmt.Errorf("%w: the external access of %s is %s", ErrAccess, b.tag, b.access)
 	}
-	return nil
+}
+
+// heldTags is a tag list that is kept; access says that the external access
+// was asked for, whatever the answer.
+type heldTags struct {
+	tags   []Tag
+	access bool
 }
 
 // scopeTags returns the tag list of a scope, kept until the controller
-// changes.
-func (c *Client) scopeTags(ctx context.Context, program string) ([]Tag, error) {
+// changes; with access, one the controller was asked for the external access
+// of. A controller that refuses that request is asked again without it: the
+// access of its tags stays AccessUnknown.
+func (c *Client) scopeTags(ctx context.Context, program string, access bool) ([]Tag, error) {
 	key := strings.ToLower(program)
 	c.mu.Lock()
 	c.checkSessionLocked()
-	ts, ok := c.tagLists[key]
+	held, ok := c.tagLists[key]
 	gen := c.gen
 	c.mu.Unlock()
-	if ok {
-		return ts, nil
+	if ok && (held.access || !access) {
+		return held.tags, nil
 	}
-	ts, err := c.ListTags(ctx, program)
+	ts, err := c.listTags(ctx, program, access)
+	var refused *ethernetip.CIPError
+	if access && errors.As(err, &refused) {
+		ts, err = c.listTags(ctx, program, false)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -340,7 +369,7 @@ func (c *Client) scopeTags(ctx context.Context, program string) ([]Tag, error) {
 	defer c.mu.Unlock()
 	c.checkSessionLocked()
 	if c.gen == gen {
-		c.tagLists[key] = ts
+		c.tagLists[key] = heldTags{tags: ts, access: access}
 	}
 	return ts, nil
 }
@@ -360,7 +389,7 @@ type resolved struct {
 }
 
 // resolveTag finds what a path names in the tag list and the templates.
-func (c *Client) resolveTag(ctx context.Context, path cip.Path, name string) (resolved, error) {
+func (c *Client) resolveTag(ctx context.Context, path cip.Path, name string, access bool) (resolved, error) {
 	program, i := "", 0
 	sym, _ := path[0].(cip.SymbolSegment)
 	full := sym.Name
@@ -370,7 +399,7 @@ func (c *Client) resolveTag(ctx context.Context, path cip.Path, name string) (re
 		sym, _ = path[1].(cip.SymbolSegment)
 		full = program + "." + sym.Name
 	}
-	tags, err := c.scopeTags(ctx, program)
+	tags, err := c.scopeTags(ctx, program, access)
 	if err != nil {
 		return resolved{}, err
 	}

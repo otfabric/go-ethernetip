@@ -50,7 +50,7 @@ StructTypeCode is the type code that precedes a structure handle in tag services
 var ErrAccess = errors.New("logix: access not allowed")
 ```
 
-ErrAccess reports a write to a tag whose external access does not allow it, or a value that may not be accessed as a whole; nothing was sent.
+ErrAccess reports a write to a tag that the controller does not list as Read/Write, or a value that may not be accessed as a whole; nothing was sent.
 
 ```go
 var ErrChanged = errors.New("logix: the controller's tags changed")
@@ -121,6 +121,14 @@ func ByMember() BindOption
 
 ByMember reads a structure member by member, by name, instead of as a whole. It is the way the manual gives for the types that may not be read as a whole: predefined, Add-On-Defined and module-defined ones, types that contain them, and types with a member whose external access is None. The Go type then needs only the members of interest. The members are read in several requests, so they are not of one instant.
 
+#### func WithoutAccessCheck
+
+```go
+func WithoutAccessCheck() BindOption
+```
+
+WithoutAccessCheck lets a binding write a tag whose external access the controller does not tell, and leaves it to the controller to refuse the write. It is for a target without attribute 10 of the Symbol object. A tag that is known to be read-only is refused all the same.
+
 #### func WithoutChangeCheck
 
 ```go
@@ -161,6 +169,8 @@ Bind compares T with the type of the tag and returns the binding when they agree
 The exported fields of a struct are members by their name or by the name in their tag, \`logix:"Name"\`, without regard to case; \`logix:"-"\` leaves a field out. A struct has every member of the structure, unless it is read [ByMember](#func-bymember). The layout comes from the controller's template and never from the order of the fields.
 
 A structure is bound as a whole only when 1756-PM020H allows it (KindStruct) and its template is unambiguous; otherwise Bind fails with ErrAccess or a [MismatchError](#type-mismatcherror), and ByMember is the alternative.
+
+Bind asks for the external access of the tag, whether or not the client has [WithExternalAccess](#func-withexternalaccess). The binding writes only when the answer is Read/Write: a tag that is read-only, whose access has a value of unknown meaning, or whose access the controller does not tell can be read, and its writes fail with ErrAccess before anything is sent ([WithoutAccessCheck](#func-withoutaccesscheck) changes the last two). The access of a single member is in neither the tag list nor the template: the controller alone applies it.
 
 #### func (Binding[T]) Read
 
@@ -402,7 +412,7 @@ ClientOption configures a [Client](#type-client).
 func WithExternalAccess() ClientOption
 ```
 
-WithExternalAccess makes ListTags ask for each tag's external access (attribute 10 of the Symbol object) and set Tag.Access. Controllers have it since firmware revision 18, as pycomm3 knows it; what an older one answers to the request is not known here, so it is off by default. A [Binding](#type-binding) then writes only a tag whose access is Read/Write: one with an access of unknown meaning is refused with ErrAccess, as a read-only one is.
+WithExternalAccess makes ListTags ask for each tag's external access (attribute 10 of the Symbol object) and set Tag.Access. Controllers have it since firmware revision 18, as pycomm3 knows it; what an older one answers to the request is not known here, so it is off by default. [Bind](#func-bind) does not depend on it: it asks for the access of the tag it binds.
 
 #### func WithMaxData
 

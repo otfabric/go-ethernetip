@@ -264,7 +264,7 @@ func FuzzBind(f *testing.F) {
 		}
 		c := NewClient(noObjects{})
 		c.templates[tm.ID] = &tm
-		c.tagLists[""] = []Tag{{Instance: 1, Name: "X", Type: NewStructType(tm.ID, 0)}}
+		c.tagLists[""] = heldTags{tags: []Tag{{Instance: 1, Name: "X", Type: NewStructType(tm.ID, 0), Access: AccessReadWrite}}, access: true}
 		type goType struct {
 			A, B bool
 			C    [3]int16

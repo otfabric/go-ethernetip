@@ -108,7 +108,7 @@ func TestCheckChanges(t *testing.T) {
 		d.resps = []cip.Response{s.resp}
 		c.mu.Lock()
 		c.templates[0x123] = &Template{ID: 0x123}
-		c.tagLists[""] = []Tag{{Name: "X"}}
+		c.tagLists[""] = heldTags{tags: []Tag{{Name: "X"}}}
 		c.mu.Unlock()
 		changed, err := c.CheckChanges(ctx)
 		if changed != s.changed || (err != nil) != (s.err != nil) {

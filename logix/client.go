@@ -34,7 +34,7 @@ type Client struct {
 	mark      *ChangeMark
 	session   uint32
 	templates map[uint16]*Template
-	tagLists  map[string][]Tag // by lower-case program, "" for the controller
+	tagLists  map[string]heldTags // by lower-case program, "" for the controller
 }
 
 // ClientOption configures a [Client].
@@ -90,9 +90,8 @@ func WithMaxTemplateReplies(n int) ClientOption {
 // WithExternalAccess makes ListTags ask for each tag's external access
 // (attribute 10 of the Symbol object) and set Tag.Access. Controllers have it
 // since firmware revision 18, as pycomm3 knows it; what an older one answers
-// to the request is not known here, so it is off by default. A [Binding]
-// then writes only a tag whose access is Read/Write: one with an access of
-// unknown meaning is refused with [ErrAccess], as a read-only one is.
+// to the request is not known here, so it is off by default. [Bind] does not
+// depend on it: it asks for the access of the tag it binds.
 func WithExternalAccess() ClientOption {
 	return func(c *Client) { c.externalAccess = true }
 }
@@ -109,7 +108,7 @@ func New(d client.Doer, opts ...ClientOption) (*Client, error) {
 // NewClient returns a client of the controller d speaks to. It does not
 // check d: a nil d fails at the first request. [New] checks it.
 func NewClient(d client.Doer, opts ...ClientOption) *Client {
-	c := &Client{d: d, maxData: 480, templates: map[uint16]*Template{}, tagLists: map[string][]Tag{},
+	c := &Client{d: d, maxData: 480, templates: map[uint16]*Template{}, tagLists: map[string]heldTags{},
 		maxListReplies: maxReadFragments, maxListData: maxReadData, maxTemplateReplies: maxReadFragments}
 	// A Class 3 connection smaller than the default carries less: its size
 	// less 40 octets (WithMaxData overrides it).
@@ -371,6 +370,11 @@ type Tag struct {
 // MiB of replies or 65536 replies (WithMaxTagListData,
 // WithMaxTagListReplies).
 func (c *Client) ListTags(ctx context.Context, program string) ([]Tag, error) {
+	return c.listTags(ctx, program, c.externalAccess)
+}
+
+// listTags is ListTags, with each tag's external access when access is set.
+func (c *Client) listTags(ctx context.Context, program string, access bool) ([]Tag, error) {
 	var prefix cip.Path
 	if program != "" {
 		if !strings.HasPrefix(strings.ToLower(program), "program:") {
@@ -388,7 +392,7 @@ func (c *Client) ListTags(ctx context.Context, program string) ([]Tag, error) {
 		start := next
 		path := append(append(cip.Path{}, prefix...), cip.ClassSegment(cip.ClassSymbol), cip.InstanceSegment(next))
 		data := []byte{3, 0, 1, 0, 2, 0, 8, 0} // name, type, dimensions
-		if c.externalAccess {
+		if access {
 			data = append(data, 10, 0)
 			data[0]++
 		}
@@ -412,7 +416,7 @@ func (c *Client) ListTags(ctx context.Context, program string) ([]Tag, error) {
 			for i := range t.Dims {
 				t.Dims[i] = r.Uint32()
 			}
-			if c.externalAccess {
+			if access {
 				t.Access = externalAccess(r.Uint8())
 			}
 			if r.Err() != nil {
