@@ -152,9 +152,9 @@ func (c *controller) compare(ctx context.Context) (*Report, error) {
 
 // additional lists the programs and tags of the user that the project does
 // not declare.
-func (c *controller) additional(tags []logix.BrowsedTag) []string {
+func (c *controller) additional(tags []logix.BrowsedTag) []Addition {
 	left := excludedNames(c.p)
-	var out []string
+	var out []Addition
 	for i := range tags {
 		t := &tags[i]
 		if t.Kind == logix.KindSystem || t.Kind == logix.KindModule || left[lower(t.Name)] {
@@ -165,16 +165,18 @@ func (c *controller) additional(tags []logix.BrowsedTag) []string {
 			continue
 		}
 		var declared bool
+		kind := DeclaredTag
 		if t.Kind == logix.KindProgram {
+			kind = DeclaredProgram
 			_, declared = c.p.Program(program)
 		} else {
 			_, declared = c.p.Tag(program, tag)
 		}
 		if !declared {
-			out = append(out, t.Name)
+			out = append(out, Addition{kind, t.Name})
 		}
 	}
-	return out
+	return sortedAdditions(out)
 }
 
 // typ returns the declaration of a type of the project, nil for one that is
@@ -370,16 +372,18 @@ func (c *controller) members(ctx context.Context, t *l5x.DataType, tmpl *logix.T
 	if !certain {
 		worst = Indeterminate
 	}
-	differ := func(format string, args ...any) { d.add(worst, CodeMembers, fmt.Sprintf(format, args...)) }
+	differ := func(member, format string, args ...any) {
+		d.addMember(member, worst, CodeMembers, fmt.Sprintf(format, args...))
+	}
 	listed := make(map[string]*logix.Member, len(tmpl.Members))
 	for i := range tmpl.Members {
 		m := &tmpl.Members[i]
 		if listed[lower(m.Name)] != nil {
-			differ("the controller has the member %s twice", m.Name)
+			differ(m.Name, "the controller has the member %s twice", m.Name)
 		}
 		listed[lower(m.Name)] = m
 		if _, ok := t.Member(m.Name); !ok {
-			differ("the member %s is only in the controller", m.Name)
+			differ(m.Name, "the member %s is only in the controller", m.Name)
 		}
 	}
 	for i := range t.Members {
@@ -387,9 +391,9 @@ func (c *controller) members(ctx context.Context, t *l5x.DataType, tmpl *logix.T
 		got := listed[lower(m.Name)]
 		if got == nil {
 			if m.Access == l5x.AccessReadWrite || m.Access == l5x.AccessReadOnly {
-				differ("the controller does not have the member %s", m.Name)
+				differ(m.Name, "the controller does not have the member %s", m.Name)
 			} else {
-				d.add(Indeterminate, CodeMembers, fmt.Sprintf("the controller does not list the member %s, whose external access is %s", m.Name, m.Access))
+				d.addMember(m.Name, Indeterminate, CodeMembers, fmt.Sprintf("the controller does not list the member %s, whose external access is %s", m.Name, m.Access))
 			}
 			continue
 		}
@@ -401,11 +405,11 @@ func (c *controller) members(ctx context.Context, t *l5x.DataType, tmpl *logix.T
 			if o == Incompatible {
 				o = worst
 			}
-			d.add(o, CodeMembers, fmt.Sprintf("the member %s: %s", m.Name, why))
+			d.addMember(m.Name, o, CodeMembers, fmt.Sprintf("the member %s: %s", m.Name, why))
 			continue
 		}
 		if why := place(m, got, listed[lower(m.Host)]); why != "" {
-			differ("the member %s %s", m.Name, why)
+			differ(m.Name, "the member %s %s", m.Name, why)
 		}
 	}
 	return nil

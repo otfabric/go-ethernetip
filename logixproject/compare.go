@@ -6,7 +6,6 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/otfabric/go-ethernetip/l5x"
 )
@@ -170,18 +169,18 @@ func compareTypes(d *Declaration, a, b *l5x.DataType) {
 		n, ok := b.Member(m.Name)
 		if !ok {
 			sameNames = false
-			d.add(Incompatible, CodeMembers, fmt.Sprintf("the member %s is not in the other type", m.Name))
+			d.addMember(m.Name, Incompatible, CodeMembers, fmt.Sprintf("the member %s is not in the other type", m.Name))
 			continue
 		}
 		if x, y := memberText(m), memberText(n); lower(x) != lower(y) {
-			d.add(Incompatible, CodeMembers, fmt.Sprintf("the member %s is %s, and %s in the other type", m.Name, x, y))
+			d.addMember(m.Name, Incompatible, CodeMembers, fmt.Sprintf("the member %s is %s, and %s in the other type", m.Name, x, y))
 		}
-		compareAccess(d, CodeMemberAccess, "the external access of the member "+m.Name, m.Access, n.Access)
+		compareAccess(d, m.Name, CodeMemberAccess, "the external access of the member "+m.Name, m.Access, n.Access)
 	}
 	for i := range b.Members {
 		if _, ok := a.Member(b.Members[i].Name); !ok {
 			sameNames = false
-			d.add(Incompatible, CodeMembers, fmt.Sprintf("the member %s is only in the other type", b.Members[i].Name))
+			d.addMember(b.Members[i].Name, Incompatible, CodeMembers, fmt.Sprintf("the member %s is only in the other type", b.Members[i].Name))
 		}
 	}
 	if !sameNames {
@@ -231,13 +230,13 @@ func orNone(s string) string {
 }
 
 // compareAccess reports whether both are known.
-func compareAccess(d *Declaration, code, what string, a, b l5x.Access) bool {
+func compareAccess(d *Declaration, member, code, what string, a, b l5x.Access) bool {
 	known := a != l5x.AccessUnknown && b != l5x.AccessUnknown
 	switch {
 	case !known:
-		d.add(Indeterminate, code, fmt.Sprintf("%s is %s, and %s in the other project", what, a, b))
+		d.addMember(member, Indeterminate, code, fmt.Sprintf("%s is %s, and %s in the other project", what, a, b))
 	case a != b:
-		d.add(Incompatible, code, fmt.Sprintf("%s is %s, and %s in the other project", what, a, b))
+		d.addMember(member, Incompatible, code, fmt.Sprintf("%s is %s, and %s in the other project", what, a, b))
 	}
 	return known
 }
@@ -275,7 +274,7 @@ func (c *projects) tag(program string, a *l5x.Tag) *Declaration {
 		d.add(Incompatible, CodeKind, fmt.Sprintf("the tag is %s, and %s in the other project", kindOfTag(a.Kind), kindOfTag(b.Kind)))
 	}
 	differs(d, CodeUsage, "usage", usageOf(a.Usage), usageOf(b.Usage), knownUsage(a.Usage) && knownUsage(b.Usage))
-	known := compareAccess(d, CodeAccess, "the declared external access", a.Access, b.Access)
+	known := compareAccess(d, "", CodeAccess, "the declared external access", a.Access, b.Access)
 
 	rb, errB := c.b.Lookup(program, a.Name)
 	if errA != nil || errB != nil {
@@ -297,7 +296,7 @@ func (c *projects) tag(program string, a *l5x.Tag) *Declaration {
 		d.add(Incompatible, CodeConstant, fmt.Sprintf("constant is %s, and %s in the other project", x, y))
 	}
 	if known {
-		compareAccess(d, CodeEffectiveAccess, "the effective external access", ra.Access, rb.Access)
+		compareAccess(d, "", CodeEffectiveAccess, "the effective external access", ra.Access, rb.Access)
 	}
 	return d
 }
@@ -314,18 +313,18 @@ func target(t *l5x.Tag) string {
 }
 
 // additional lists what only b has.
-func (c *projects) additional() []string {
-	var out []string
+func (c *projects) additional() []Addition {
+	var out []Addition
 	for i := range c.b.Types {
 		if _, ok := c.a.Type(c.b.Types[i].Name); !ok {
-			out = append(out, c.b.Types[i].Name)
+			out = append(out, Addition{DeclaredType, c.b.Types[i].Name})
 		}
 	}
 	add := func(program string, tags []l5x.Tag) {
 		for i := range tags {
 			full := fullName(program, tags[i].Name)
 			if _, ok := c.a.Tag(program, tags[i].Name); !ok && !c.excludedA[lower(full)] {
-				out = append(out, full)
+				out = append(out, Addition{DeclaredTag, full})
 			}
 		}
 	}
@@ -337,10 +336,17 @@ func (c *projects) additional() []string {
 			continue
 		}
 		if _, ok := c.a.Program(pr.Name); !ok {
-			out = append(out, full)
+			out = append(out, Addition{DeclaredProgram, full})
 		}
 		add(pr.Name, pr.Tags)
 	}
-	slices.SortFunc(out, func(a, b string) int { return cmp.Compare(strings.ToLower(a), strings.ToLower(b)) })
-	return out
+	return sortedAdditions(out)
+}
+
+// sortedAdditions sorts by name, and names that are equal by kind.
+func sortedAdditions(all []Addition) []Addition {
+	slices.SortFunc(all, func(a, b Addition) int {
+		return cmp.Or(cmp.Compare(lower(a.Name), lower(b.Name)), cmp.Compare(a.Kind, b.Kind))
+	})
+	return all
 }

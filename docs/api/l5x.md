@@ -20,6 +20,20 @@ The format is described by Rockwell Automation publication 1756-RM014. The eleme
 
 ```go
 const (
+	// ExcludedSafety: a safety tag or program.
+	ExcludedSafety = "safety"
+	// ExcludedClass: the class of a tag or program has no known meaning, so
+	// it is not known not to be a safety part.
+	ExcludedClass = "class-unknown"
+	// ExcludedTagType: the kind of a tag has no known meaning.
+	ExcludedTagType = "tag-type-unknown"
+)
+```
+
+Codes of an [Exclusion](#type-exclusion).
+
+```go
+const (
 	// ProblemRevision: no export of this software revision is among the
 	// tests of the package.
 	ProblemRevision = "untested-revision"
@@ -223,7 +237,9 @@ Unwrap returns the sentinel error.
 type Exclusion struct {
 	// Name is the full name, "Program:Main.Speed" for a tag of a program and
 	// "Program:Main" for a program.
-	Name   string
+	Name string
+	// Code is one of the Excluded constants, and Reason says it in words.
+	Code   string
 	Reason string
 	Line   int
 }

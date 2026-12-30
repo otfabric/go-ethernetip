@@ -94,7 +94,10 @@ type Reason struct {
 	Outcome Outcome
 	// Code is one of the Code constants.
 	Code string
-	Msg  string
+	// Member is the member of the data type that it is about, empty when it
+	// is about the declaration as a whole.
+	Member string
+	Msg    string
 }
 
 // Declaration is the result for one declaration that is required.
@@ -128,7 +131,11 @@ func graphic(s string) string {
 }
 
 func (d *Declaration) add(o Outcome, code, msg string) {
-	d.Reasons = append(d.Reasons, Reason{Outcome: o, Code: code, Msg: graphic(msg)})
+	d.addMember("", o, code, msg)
+}
+
+func (d *Declaration) addMember(member string, o Outcome, code, msg string) {
+	d.Reasons = append(d.Reasons, Reason{Outcome: o, Code: code, Member: member, Msg: graphic(msg)})
 }
 
 func (d *Declaration) need(t *Declaration) {
@@ -157,9 +164,16 @@ type Report struct {
 	// Declarations are the declarations that are required: data types by
 	// name, then programs and tags in the order of the file.
 	Declarations []*Declaration
-	// Additional are the names of programs, tags and types that only the
-	// other side has. They are not required and change no outcome.
-	Additional []string
+	// Additional are the programs, tags and types that only the other side
+	// has. They are not required and change no outcome.
+	Additional []Addition
+}
+
+// Addition is a declaration that is not required and is there. A type and a
+// tag can have the same name.
+type Addition struct {
+	Kind DeclarationKind
+	Name string
 }
 
 // Declaration returns the result for a declaration, with its name as

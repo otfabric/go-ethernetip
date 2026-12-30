@@ -355,11 +355,24 @@ func least(a, b Access) Access {
 	}
 }
 
+// Codes of an [Exclusion].
+const (
+	// ExcludedSafety: a safety tag or program.
+	ExcludedSafety = "safety"
+	// ExcludedClass: the class of a tag or program has no known meaning, so
+	// it is not known not to be a safety part.
+	ExcludedClass = "class-unknown"
+	// ExcludedTagType: the kind of a tag has no known meaning.
+	ExcludedTagType = "tag-type-unknown"
+)
+
 // Exclusion is a tag or program that was left out on purpose.
 type Exclusion struct {
 	// Name is the full name, "Program:Main.Speed" for a tag of a program and
 	// "Program:Main" for a program.
-	Name   string
+	Name string
+	// Code is one of the Excluded constants, and Reason says it in words.
+	Code   string
 	Reason string
 	Line   int
 }

@@ -128,6 +128,17 @@ It fails with ErrNoSelection without a name, with [l5x.ErrNotFound](https://pkg.
 
 ## Types
 
+### type Addition
+
+```go
+type Addition struct {
+	Kind DeclarationKind
+	Name string
+}
+```
+
+Addition is a declaration that is not required and is there. A type and a tag can have the same name.
+
 ### type Declaration
 
 ```go
@@ -224,7 +235,10 @@ type Reason struct {
 	Outcome Outcome
 	// Code is one of the Code constants.
 	Code string
-	Msg  string
+	// Member is the member of the data type that it is about, empty when it
+	// is about the declaration as a whole.
+	Member string
+	Msg    string
 }
 ```
 
@@ -241,9 +255,9 @@ type Report struct {
 	// Declarations are the declarations that are required: data types by
 	// name, then programs and tags in the order of the file.
 	Declarations []*Declaration
-	// Additional are the names of programs, tags and types that only the
-	// other side has. They are not required and change no outcome.
-	Additional []string
+	// Additional are the programs, tags and types that only the other side
+	// has. They are not required and change no outcome.
+	Additional []Addition
 }
 ```
 

@@ -59,6 +59,22 @@ func TestCompareWithItself(t *testing.T) {
 	}
 }
 
+func additions(r *Report) []string {
+	var out []string
+	for _, x := range r.Additional {
+		out = append(out, string(x.Kind)+" "+x.Name)
+	}
+	return out
+}
+
+// A type and a tag of one name are two additions.
+func TestAdditionsWithOneName(t *testing.T) {
+	r := Compare(project(t, ""), project(t, `<DataTypes>`+typeOf("Motor", "")+`</DataTypes><Tags>`+tagOf("motor", "DINT", "")+`</Tags>`))
+	if want := []string{"tag motor", "type Motor"}; !reflect.DeepEqual(additions(r), want) {
+		t.Errorf("%v", additions(r))
+	}
+}
+
 // Each change of the demo project has exactly these reasons, seen from the
 // project as it was.
 func TestCompareChanges(t *testing.T) {
@@ -72,16 +88,16 @@ func TestCompareChanges(t *testing.T) {
 	}{
 		"nothing":               {"", "", nil, nil, Compatible},
 		"value and description": {`Value="1200"`, `Value="1"`, nil, nil, Compatible},
-		"another tag":           {`</Tags>`, tagOf("New", "DINT", "") + `</Tags>`, nil, []string{"New"}, Compatible},
-		"another type":          {`</DataTypes>`, typeOf("New", "") + `</DataTypes>`, nil, []string{"New"}, Compatible},
-		"another program":       {`</Programs>`, `<Program Name="New"><Tags>` + tagOf("T", "DINT", "") + `</Tags></Program></Programs>`, nil, []string{"Program:New", "Program:New.T"}, Compatible},
+		"another tag":           {`</Tags>`, tagOf("New", "DINT", "") + `</Tags>`, nil, []string{"tag New"}, Compatible},
+		"another type":          {`</DataTypes>`, typeOf("New", "") + `</DataTypes>`, nil, []string{"type New"}, Compatible},
+		"another program":       {`</Programs>`, `<Program Name="New"><Tags>` + tagOf("T", "DINT", "") + `</Tags></Program></Programs>`, nil, []string{"program Program:New", "tag Program:New.T"}, Compatible},
 		"a part":                {`ContainsContext="false"`, `ContainsContext="true"`, nil, nil, Compatible},
-		"tag gone":              {`<Tag Name="MaxSpeed"`, `<Tag Name="MinSpeed"`, []string{"tag MaxSpeed incompatible missing"}, []string{"MinSpeed"}, Incompatible},
+		"tag gone":              {`<Tag Name="MaxSpeed"`, `<Tag Name="MinSpeed"`, []string{"tag MaxSpeed incompatible missing"}, []string{"tag MinSpeed"}, Incompatible},
 		"tag is safety now":     {`<Tag Name="MaxSpeed"`, `<Tag Class="Safety" Name="MaxSpeed"`, []string{"tag MaxSpeed indeterminate excluded"}, nil, Indeterminate},
 		"program gone": {`<Program Name="Main"`, `<Program Name="Other"`, []string{
 			"program Program:Main incompatible missing", "tag Program:Main.LineSpeed incompatible missing", "tag Program:Main.Step incompatible missing",
 			"tag Program:Main.Hidden incompatible missing", "tag Program:Main.Speed incompatible missing",
-		}, []string{"Program:Other", "Program:Other.Hidden", "Program:Other.LineSpeed", "Program:Other.Speed", "Program:Other.Step"}, Incompatible},
+		}, []string{"program Program:Other", "tag Program:Other.Hidden", "tag Program:Other.LineSpeed", "tag Program:Other.Speed", "tag Program:Other.Step"}, Incompatible},
 		"type of a tag":     {`<Tag Name="MaxSpeed" TagType="Base" DataType="DINT"`, `<Tag Name="MaxSpeed" TagType="Base" DataType="REAL"`, []string{"tag MaxSpeed incompatible type"}, nil, Incompatible},
 		"dimensions":        {`Dimensions="3" Radix`, `Dimensions="4" Radix`, []string{"tag Totals incompatible dimensions"}, nil, Incompatible},
 		"kind":              {`<Tag Name="MaxSpeed" TagType="Base"`, `<Tag Name="MaxSpeed" TagType="Produced"`, []string{"tag MaxSpeed incompatible kind"}, nil, Incompatible},
@@ -122,7 +138,7 @@ func TestCompareChanges(t *testing.T) {
 			s = strings.Replace(s, "$0", `<Member Name="High" DataType="REAL" Dimension="0" Radix="Float" Hidden="false" ExternalAccess="Read/Write"/>`, 1)
 		}
 		r := Compare(base, parse(t, s))
-		if got := reasons(r); !reflect.DeepEqual(got, tc.want) || r.Outcome != tc.outcome || !reflect.DeepEqual(r.Additional, tc.additional) {
+		if got := reasons(r); !reflect.DeepEqual(got, tc.want) || r.Outcome != tc.outcome || !reflect.DeepEqual(additions(r), tc.additional) {
 			t.Errorf("%s: %s, additional %v\n%s", name, r.Outcome, r.Additional, strings.Join(got, "\n"))
 		}
 		// Nothing makes a certain difference acceptable.
@@ -243,7 +259,7 @@ func TestCompareExcluded(t *testing.T) {
 		t.Error("accepted")
 	}
 	r = Compare(project(t, safety), project(t, `<Tags>`+tagOf("S", "DINT", "")+tagOf("N", "DINT", "")+`</Tags><Programs><Program Name="P"><Tags>`+tagOf("X", "DINT", "")+`</Tags></Program></Programs>`))
-	if want := []string{"N"}; r.Outcome != Excluded || !reflect.DeepEqual(r.Additional, want) {
+	if want := []string{"tag N"}; r.Outcome != Excluded || !reflect.DeepEqual(additions(r), want) {
 		t.Errorf("%s, additional %v", r.Outcome, r.Additional)
 	}
 	r = Compare(project(t, strings.Replace(safety, "<Tags>", "<Tags>"+tagOf("N", "DINT", ""), 1)), project(t, `<Tags>`+tagOf("N", "DINT", "")+`</Tags>`))
@@ -288,5 +304,35 @@ func TestReasonsAreGraphic(t *testing.T) {
 	}
 	if n < 6 {
 		t.Errorf("only %d reasons", n)
+	}
+}
+
+// A reason about a member names it, apart from the message.
+func TestReasonNamesTheMember(t *testing.T) {
+	const low = `<Member Name="Low" DataType="REAL" Dimension="0" Radix="Float" Hidden="false" ExternalAccess="Read/Write"`
+	base := parse(t, readDemo(t))
+	for name, tc := range map[string]struct {
+		to   string
+		want []string
+	}{
+		"type":   {strings.Replace(low, "REAL", "DINT", 1), []string{"members Low"}},
+		"access": {strings.Replace(low, "Read/Write", "None", 1), []string{"member-access Low"}},
+		"name":   {strings.Replace(low, "Low", "Lowest", 1), []string{"members Low", "members Lowest"}},
+	} {
+		d, _ := Compare(base, parse(t, with(t, low, tc.to))).Declaration(DeclaredType, "Limits")
+		var got []string
+		for _, x := range d.Reasons {
+			got = append(got, x.Code+" "+x.Member)
+			if !strings.Contains(x.Msg, x.Member) {
+				t.Errorf("%s: %q is not in %q", name, x.Member, x.Msg)
+			}
+		}
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+	r := Compare(base, parse(t, with(t, `<Tag Name="MaxSpeed"`, `<Tag Name="MinSpeed"`)))
+	if d, _ := r.Declaration(DeclaredTag, "MaxSpeed"); d.Reasons[0].Member != "" {
+		t.Errorf("a tag: %+v", d.Reasons)
 	}
 }

@@ -38,7 +38,7 @@ host. A tag or program that is left out keeps its name taken. Everything else th
 | List | Has |
 |---|---|
 | `Problems` | declarations that are taken over with something unknown |
-| `Excluded` | safety programs and tags, and those of a class or kind with no known meaning. They are not in the project |
+| `Excluded` | safety programs and tags, and those of a class or kind with no known meaning, each with a `Code`. They are not in the project |
 | `Skipped` | how often an element that is not read occurs: routines, tasks, encoded content, forces |
 
 | Problem | Meaning |
@@ -126,7 +126,7 @@ for _, d := range r.Declarations {
 The report has an outcome for each data type, program and tag, and one for
 the whole: one `Incompatible` makes it that, else one `Indeterminate` does. A
 tag also has the outcome of the types it is made of (`Needs`). What only the
-other side has is in `Additional` and changes nothing.
+other side has is in `Additional`, each with its kind, and changes nothing.
 
 Between two projects, a declaration that a **whole** project does not have is
 missing for certain. One that a part does not have is `Indeterminate`, and so

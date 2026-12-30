@@ -201,8 +201,8 @@ func TestCompareControllerDifferences(t *testing.T) {
 		"access":           {tag("LineSpeed", func(x *demoTag) { x.access = logix.AccessReadOnly }), []string{"tag LineSpeed incompatible access"}, nil},
 		"more access":      {tag("Produced", func(x *demoTag) { x.access = logix.AccessReadWrite }), []string{"tag Produced incompatible access"}, nil},
 		"hidden is listed": {tag("Secret", func(x *demoTag) { x.access = logix.AccessReadOnly }), []string{"tag Secret incompatible access", "tag Secret indeterminate constant"}, nil},
-		"program tag gone": {tag("Program:Main.Step", func(x *demoTag) { x.name = "Program:Main.Stop" }), []string{"tag Program:Main.Step incompatible missing"}, []string{"Program:Main.Stop"}},
-		"tag gone":         {tag("Setpoint", func(x *demoTag) { x.name = "Setpoint2" }), []string{"tag Setpoint incompatible missing"}, []string{"Setpoint2"}},
+		"program tag gone": {tag("Program:Main.Step", func(x *demoTag) { x.name = "Program:Main.Stop" }), []string{"tag Program:Main.Step incompatible missing"}, []string{"tag Program:Main.Stop"}},
+		"tag gone":         {tag("Setpoint", func(x *demoTag) { x.name = "Setpoint2" }), []string{"tag Setpoint incompatible missing"}, []string{"tag Setpoint2"}},
 		"tag hidden":       {tag("Setpoint", func(x *demoTag) { x.access = logix.AccessNone }), []string{"tag Setpoint incompatible missing"}, nil},
 		// What the list says about an alias is not documented: no difference is certain.
 		"alias type":       {tag("PumpSpeed", func(x *demoTag) { x.typ = cip.TypeINT }), []string{"tag PumpSpeed indeterminate type"}, nil},
@@ -225,7 +225,7 @@ func TestCompareControllerDifferences(t *testing.T) {
 		"additional": {func(tm []logix.Template, tags []demoTag) ([]logix.Template, []demoTag) {
 			rw := logix.AccessReadWrite
 			return tm, append(tags, demoTag{"New", cip.TypeDINT, 0, nil, rw}, demoTag{"Local:1:I", cip.TypeDINT, 0, nil, rw}, demoTag{"Program:Other.X", cip.TypeDINT, 0, nil, rw})
-		}, nil, []string{"New", "Program:Other", "Program:Other.X"}},
+		}, nil, []string{"tag New", "program Program:Other", "tag Program:Other.X"}},
 	} {
 		tm, tags := tc.change(demoTemplates(), demoTags())
 		_, c := serve(t, tm, tags)
@@ -237,10 +237,9 @@ func TestCompareControllerDifferences(t *testing.T) {
 				got = append(got, x)
 			}
 		}
-		slices.Sort(r.Additional)
 		want := slices.Clone(tc.want)
 		want = slices.DeleteFunc(want, func(x string) bool { return slices.Contains(old, x) })
-		if !reflect.DeepEqual(got, want) || !reflect.DeepEqual(r.Additional, tc.additional) {
+		if !reflect.DeepEqual(got, want) || !reflect.DeepEqual(additions(r), tc.additional) {
 			t.Errorf("%s: additional %v\n%s", name, r.Additional, strings.Join(got, "\n"))
 		}
 		outcome := Indeterminate
@@ -343,7 +342,7 @@ func TestCompareControllerReadsAgain(t *testing.T) {
 	must(t, ts.AddTag("B", cip.TypeDINT))
 	r, err := CompareController(testContext(t), lc, project(t, `<Tags>`+tagOf("B", "DINT", "")+`</Tags>`))
 	must(t, err)
-	if want := []string{"A"}; r.Outcome != Indeterminate || !reflect.DeepEqual(r.Additional, want) {
+	if want := []string{"tag A"}; r.Outcome != Indeterminate || !reflect.DeepEqual(additions(r), want) {
 		t.Errorf("%s, %v, additional %v", r.Outcome, reasons(r), r.Additional)
 	}
 
@@ -476,7 +475,7 @@ func TestCompareControllerOddities(t *testing.T) {
 		return resp, err
 	}}
 	r := compareWith(t, member, parse(t, readDemo(t)))
-	if d, _ := r.Declaration(DeclaredType, "Motor"); d.Outcome != Incompatible || !strings.Contains(d.Reasons[1].Msg, "Faulted twice") {
+	if d, _ := r.Declaration(DeclaredType, "Motor"); d.Outcome != Incompatible || d.Reasons[1].Member != "Faulted" || !strings.Contains(d.Reasons[1].Msg, "Faulted twice") {
 		t.Errorf("a member twice: %+v", d.Reasons)
 	}
 }
