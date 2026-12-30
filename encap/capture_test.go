@@ -127,17 +127,16 @@ func TestCaptureListIdentity1756ENBT(t *testing.T) {
 }
 
 // The ListIdentity reply that identifies the MicroLogix 1400 of
-// unknown_micrologix-1400_pccc-execute: the committed file starts after it,
-// a longer copy of the same traffic (not committed, see
-// testdata/captures/README.md) holds it.
-func TestLocalCaptureListIdentityMicroLogix1400(t *testing.T) {
+// unknown_micrologix-1400_pccc-execute: that file starts after it,
+// an excerpt of a longer copy of the same traffic holds it.
+func TestCaptureListIdentityMicroLogix1400(t *testing.T) {
 	r, ok := capture.Get(recordings(t), "malcolm-enip")
 	if !ok {
-		t.Skipf("malcolm-enip is not committed: set %s to a directory that holds it", capture.LocalEnv)
+		t.Fatal("no recording malcolm-enip")
 	}
-	_, m, ok := r.Frame(2470)
+	_, m, ok := r.Frame(85)
 	if !ok {
-		t.Fatal("no frame 2470")
+		t.Fatal("no frame 85")
 	}
 	p, err := encap.Decode(m.Data)
 	if err != nil {

@@ -32,6 +32,11 @@ const dir = "../../testdata/captures"
 // segments whose first copy was not captured as spurious retransmissions
 // and does not dissect them either; with -o
 // tcp.analyze_sequence_numbers:FALSE it counts 232 and 24,615 as here.
+// Of the 1756-L61 file it decodes 2,293: it takes one conversation for
+// another protocol, by the client's port 1102 (2,270 messages, with -d
+// tcp.port==1102,enip), and does not dissect segments it marks as
+// retransmissions (730). Without the analysis it counts three that were sent
+// twice twice, 5,296.
 func TestCommittedCapturesMatchWireshark(t *testing.T) {
 	want := map[string]struct{ explicit, io, convs, dropped int }{
 		"icsnpp-enip/unknown_mixed_list-identity-browse-io.pcap":                    {269, 398, 4, 0},
@@ -54,6 +59,10 @@ func TestCommittedCapturesMatchWireshark(t *testing.T) {
 		"ics-pcaps/unknown_micro850_process-reads.pcap":                             {10650, 0, 1, 0},
 		"ics-pcaps/unknown_micro850_session.pcap":                                   {4136, 0, 2, 0},
 		"ics-pcaps/unknown_micrologix-1400_pccc-execute.pcap":                       {18798, 0, 2, 0},
+		"ics-pcap/unknown_logix-1769_discovery.pcap":                                {58, 0, 1, 0},
+		"ics-pcap/unknown_logix-1769_discovery-write.pcap":                          {146, 0, 1, 0},
+		"malcolm-test-artifacts/rslogix5000_1756-l61_project-downloads.pcap":        {5293, 0, 8, 0},
+		"wireshark-issue-7819/unknown_unknown_large-forward-open.pcap":              {1, 0, 1, 0},
 	}
 	files, err := filepath.Glob(filepath.Join(dir, "*", "*.pcap*"))
 	if err != nil || len(files) != len(want) {
@@ -127,8 +136,8 @@ func TestExchangesCorrelate(t *testing.T) {
 }
 
 // The manifest names every file of the corpus, its source and class; the
-// committed raw files have the manifest's SHA256 and size, the excerpts
-// name it; SHA256SUMS covers every committed file.
+// files have the manifest's SHA256 and size, an excerpt says what it holds
+// and names its source's; SHA256SUMS covers every committed file.
 func TestManifest(t *testing.T) {
 	m, err := ReadManifest(dir)
 	if err != nil {
@@ -164,7 +173,10 @@ func TestManifest(t *testing.T) {
 		if hex.EncodeToString(sum[:]) != f.SHA256 || int64(len(b)) != f.Size {
 			t.Errorf("%s: not the file of the manifest", f.Local)
 		}
-
+		excerpt := f.Storage == "excerpt" && f.Excerpt != "" && len(f.SourceSHA256) == 64 && f.SourceSHA256 != f.SHA256 && f.SourceSize > 0
+		if !excerpt && (f.Storage != "" || f.Excerpt != "" || f.SourceSHA256 != "" || f.SourceSize != 0) {
+			t.Errorf("%s: an excerpt without what it holds, or its source", f.ID)
+		}
 	}
 	for p := range sums {
 		t.Errorf("SHA256SUMS: %s is not in the manifest", p)
@@ -184,88 +196,111 @@ func TestManifest(t *testing.T) {
 	}
 }
 
-// The recordings that are not committed, where the environment names a
-// directory with them (LocalEnv): the counts equal Wireshark's, as in
-// TestCommittedCapturesMatchWireshark. Of the messages of malcolm-enip tshark
-// decodes 51,623: it takes one conversation for another protocol, by the
-// client's port 1102 (2,270 messages, with -d tcp.port==1102,enip), and does
-// not dissect segments it marks as retransmissions (730).
-func TestLocalCapturesMatchWireshark(t *testing.T) {
-	if os.Getenv(LocalEnv) == "" {
-		t.Skipf("set %s to a directory that holds the examined captures of manifest.json", LocalEnv)
+// An excerpt holds conversations of its source, message for message with
+// their times; where it keeps the source's frame numbers, with those too.
+// Only where the environment names a directory with the sources (LocalEnv).
+func TestExcerptsMatchSources(t *testing.T) {
+	local := os.Getenv(LocalEnv)
+	if local == "" {
+		t.Skipf("set %s to a directory that holds the source files of the excerpts of manifest.json", LocalEnv)
 	}
 	recs, err := Cached(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for id, w := range map[string]struct{ explicit, io int }{
-		"logix-discovery":       {58, 0},
-		"logix-discovery-write": {146, 0},
-		"large-forward-open":    {1, 0},
-		"malcolm-enip":          {54_623, 299_667},
-	} {
-		r, ok := Get(recs, id)
-		if !ok {
-			t.Errorf("%s not read", id)
+	for _, r := range recs {
+		if r.File.Storage != "excerpt" {
 			continue
 		}
-		io := Count(r.Conversations, func(c Conversation, _ Message) bool { return isIO(c) })
-		explicit := Count(r.Conversations, func(Conversation, Message) bool { return true }) - io
-		if explicit != w.explicit || io != w.io {
-			t.Errorf("%s: %d explicit, %d I/O; want %+v", id, explicit, io, w)
+		convs, err := ReadOriginal(local, r.File)
+		if err != nil {
+			t.Error(err)
+			continue
+		}
+		for _, c := range r.Conversations {
+			if !slices.ContainsFunc(convs, func(o Conversation) bool { return holds(o, c, r.File.ID != "malcolm-enip") }) {
+				t.Errorf("%s: the source has no such conversation %s > %s", r.File.ID, c.Client, c.Server)
+			}
 		}
 	}
 }
 
-func TestLoadLocal(t *testing.T) {
-	d, local := t.TempDir(), t.TempDir()
+// holds reports whether the messages of c follow each other in o: all of
+// them for TCP, the first ones for UDP.
+func holds(o, c Conversation, frames bool) bool {
+	if o.Transport != c.Transport || o.Client != c.Client || o.Server != c.Server ||
+		len(o.Messages) < len(c.Messages) || c.Transport == TCP && len(o.Messages) != len(c.Messages) {
+		return false
+	}
+	for i, m := range c.Messages {
+		q := o.Messages[i]
+		if !bytes.Equal(m.Data, q.Data) || !m.Time.Equal(q.Time) || m.FromClient != q.FromClient || frames && m.Frame != q.Frame {
+			return false
+		}
+	}
+	return true
+}
+
+func TestHolds(t *testing.T) {
+	msg := func(frame int, b byte) Message { return Message{Frame: frame, Data: []byte{b}} }
+	c := Conversation{Transport: TCP, Client: "a", Messages: []Message{msg(1, 1), msg(2, 2)}}
+	with := func(f func(*Conversation)) Conversation {
+		o := c
+		o.Messages = slices.Clone(c.Messages)
+		f(&o)
+		return o
+	}
+	if !holds(c, c, true) {
+		t.Error("not the same as itself")
+	}
+	moved := with(func(o *Conversation) { o.Messages[1].Frame = 9 })
+	if holds(moved, c, true) || !holds(moved, c, false) {
+		t.Error("frame numbers")
+	}
+	longer := with(func(o *Conversation) { o.Messages = append(o.Messages, msg(3, 3)) })
+	if holds(longer, c, true) || holds(c, longer, true) {
+		t.Error("another number of messages")
+	}
+	for name, o := range map[string]Conversation{
+		"client": with(func(o *Conversation) { o.Client = "b" }),
+		"data":   with(func(o *Conversation) { o.Messages[0].Data = []byte{9} }),
+		"time":   with(func(o *Conversation) { o.Messages[0].Time = time.Unix(1, 0) }),
+	} {
+		if holds(o, c, true) {
+			t.Errorf("another %s", name)
+		}
+	}
+}
+
+func TestReadOriginal(t *testing.T) {
+	local := t.TempDir()
 	raw, err := os.ReadFile(filepath.Join(dir, "icsnpp-enip/unknown_logix_multiple-service-packet.pcapng"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	sum := func(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
-	manifest := func(x ...Examined) {
-		b, err := json.Marshal(Manifest{Examined: x})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(d, "manifest.json"), b, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := LoadLocal(d, local); err == nil {
-		t.Error("read without a manifest")
-	}
-	x := Examined{ID: "x", Path: "in/the/source/x.pcapng", SHA256: sum(raw), Class: "C"}
-	// Files without an ID and generated ones are not looked for.
-	manifest(Examined{Path: "copy.pcap"}, Examined{ID: "d", Path: "d.pcap", Class: "D"}, x)
-	if _, err := LoadLocal(d, filepath.Join(local, "none")); err == nil {
+	f := File{ID: "x", OriginalName: "x.pcapng", SourceSHA256: sum(raw)}
+	if _, err := ReadOriginal(filepath.Join(local, "none"), f); err == nil {
 		t.Error("read from no directory")
 	}
-	if _, err := LoadLocal(d, local); err == nil {
+	if _, err := ReadOriginal(local, f); err == nil {
 		t.Error("read without the file")
 	}
-	if err := os.WriteFile(filepath.Join(local, "x.pcapng"), raw, 0o600); err != nil {
-		t.Fatal(err)
+	write := func(b []byte) {
+		if err := os.WriteFile(filepath.Join(local, "x.pcapng"), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	recs, err := LoadLocal(d, local)
-	if err != nil || len(recs) != 1 || recs[0].File.ID != "x" || recs[0].File.OriginalName != "x.pcapng" || len(recs[0].Conversations) != 1 {
-		t.Errorf("%+v, %v", recs, err)
+	write(raw)
+	if convs, err := ReadOriginal(local, f); err != nil || len(convs) != 1 {
+		t.Errorf("%+v, %v", convs, err)
 	}
-	// Cached adds them to the corpus.
-	t.Setenv(LocalEnv, local)
-	if recs, err := Cached(d); err != nil || len(recs) != 1 {
-		t.Errorf("Cached: %d recordings, %v", len(recs), err)
-	}
-	if err := os.WriteFile(filepath.Join(local, "x.pcapng"), []byte("other"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := LoadLocal(d, local); err == nil {
+	write([]byte("other"))
+	if _, err := ReadOriginal(local, f); err == nil {
 		t.Error("another file read")
 	}
-	x.SHA256 = sum([]byte("other"))
-	manifest(x)
-	if _, err := LoadLocal(d, local); err == nil {
+	f.SourceSHA256 = sum([]byte("other"))
+	if _, err := ReadOriginal(local, f); err == nil {
 		t.Error("a file that is no capture read")
 	}
 }
@@ -762,8 +797,6 @@ func TestCoverageReport(t *testing.T) {
 			// Regression: tests that always run, with made-up values in a
 			// shape the recording shows.
 			Regression []string
-			// Local: the file is not committed (Manifest.Examined).
-			Local bool
 		} `json:"cases"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
@@ -772,10 +805,6 @@ func TestCoverageReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	recs, err := Cached(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	m, err := ReadManifest(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -788,18 +817,8 @@ func TestCoverageReport(t *testing.T) {
 		r, ok := Get(recs, c.File)
 		// A case is never better evidence than its file (a merged file is
 		// classed by its best part).
-		if c.Local && !ok {
-			for _, x := range m.Examined {
-				if x.ID == c.File && c.File != "" {
-					r.File, ok = File{ID: x.ID, Class: x.Class}, true
-				}
-			}
-		}
 		if !ok || c.Class < r.File.Class || c.Class > "D" {
 			t.Errorf("%s: file %s, class %s", c.ID, c.File, c.Class)
-		}
-		if len(r.Conversations) == 0 {
-			c.Frames = nil // not committed and not at hand
 		}
 		for _, f := range c.Frames {
 			if _, _, ok := r.Frame(f); !ok {
@@ -815,11 +834,6 @@ func TestCoverageReport(t *testing.T) {
 		for _, res := range []string{c.RequestEncoding, c.ResponseDecoding, c.ClientReplay, c.ServerParity} {
 			if (res == "adapted" || res == "derived" || res == "skipped" || res == "differs") && c.Difference == "" {
 				t.Errorf("%s: %s without a word on it", c.ID, res)
-			}
-		}
-		for _, tn := range c.Regression {
-			if strings.Contains(tn, "TestLocal") {
-				t.Errorf("%s: %s does not always run", c.ID, tn)
 			}
 		}
 		for _, tn := range slices.Concat(c.Tests, c.Regression) {

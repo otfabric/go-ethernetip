@@ -142,9 +142,8 @@ func checkRequest(t *testing.T, r capture.Recording, frame int, req cip.Request,
 		*fwd++
 		fo, err := cip.DecodeForwardOpen(req.Data, req.Service == cip.ServiceLargeForwardOpen)
 		enc, err2 := fo.Encode()
-		if err == nil && err2 == nil && !bytes.Equal(enc, req.Data) && len(req.Data) > 22 && (r.File.ID == "micrologix-pccc" || r.File.ID == "malcolm-enip") {
-			// The originator of the MicroLogix file (vendor 0x004D; its
-			// traffic is also in malcolm-enip) leaves
+		if err == nil && err2 == nil && !bytes.Equal(enc, req.Data) && len(req.Data) > 22 && r.File.ID == "micrologix-pccc" {
+			// The originator of the MicroLogix file (vendor 0x004D) leaves
 			// the three reserved octets after the timeout multiplier
 			// non-zero (3d 06 00); they are decoded as reserved and
 			// encoded as zeros.

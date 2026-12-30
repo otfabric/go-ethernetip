@@ -33,7 +33,7 @@ Wireshark serves as a second, independent decoder: the counts and fields of
 the recordings are compared with what `tshark` prints
 ([testdata/captures](../testdata/captures/README.md)). It is not a
 specification. It is under the GPL, so no code, table or text of it is
-copied, its capture files are not committed, and a code that only its
+copied, the capture files of its repository are not committed, and a code that only its
 dissectors name is listed as a gap
 ([GAP-ANALYSIS.md](GAP-ANALYSIS.md#7-what-wireshark-dissects-and-the-library-does-not))
 and not added to the catalog.

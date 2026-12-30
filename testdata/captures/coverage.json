@@ -439,7 +439,6 @@
     {
       "id": "logix-tag-list",
       "file": "logix-discovery",
-      "local": true,
       "frames": [
         34,
         36
@@ -454,15 +453,14 @@
       "difference": "client: asks for attributes 1, 2 and 8, the recorded client for 2, 7, 8 and 1; server: without a tag it refuses with 0x05; the emulation, given the tags of atomic types, answers with their names, types and dimensions, but 0 for attribute 7 and no bit position of a BOOL",
       "tests": [
         "cip TestCapturesDecode",
-        "logix TestLocalCaptureDiscovery",
-        "logix TestLocalCaptureTagServerLists",
-        "server TestLocalCaptureReplayLogixDiscovery"
+        "logix TestCaptureDiscovery",
+        "logix TestCaptureTagServerLists",
+        "server TestCaptureReplayLogixDiscovery"
       ]
     },
     {
       "id": "logix-module-templates",
       "file": "logix-discovery",
-      "local": true,
       "frames": [
         38,
         40,
@@ -483,8 +481,8 @@
       "difference": "client: Read Template as recorded, its Get_Attribute_List answered with the values of the recorded Get_Attributes_All; server: refuses with 0x05; the emulation has no Get_Attributes_All of a template and writes \";n\" after a name (regression)",
       "tests": [
         "cip TestCapturesDecode",
-        "logix TestLocalCaptureDiscovery",
-        "server TestLocalCaptureReplayLogixDiscovery"
+        "logix TestCaptureDiscovery",
+        "server TestCaptureReplayLogixDiscovery"
       ],
       "regression": [
         "logix TestTagServerServiceNotSupported",
@@ -495,7 +493,6 @@
     {
       "id": "logix-class3-connection-point",
       "file": "logix-discovery",
-      "local": true,
       "frames": [
         32,
         56
@@ -510,14 +507,13 @@
       "difference": "the server refuses the connection point: 0x01 / 0x0315, and with it the connection",
       "tests": [
         "cip TestCapturesDecode",
-        "server TestLocalCaptureReplayLogixDiscovery",
-        "client TestLocalCaptureReplayClientForwardClose"
+        "server TestCaptureReplayLogixDiscovery",
+        "client TestCaptureReplayClientForwardClose"
       ]
     },
     {
       "id": "logix-connected-discovery",
       "file": "logix-discovery",
-      "local": true,
       "frames": [
         58,
         60,
@@ -535,13 +531,12 @@
       "difference": "server: the connection was never opened (logix-class3-connection-point)",
       "tests": [
         "cip TestCapturesDecode",
-        "server TestLocalCaptureReplayLogixDiscovery"
+        "server TestCaptureReplayLogixDiscovery"
       ]
     },
     {
       "id": "logix-forward-close-size",
       "file": "logix-discovery",
-      "local": true,
       "frames": [
         54
       ],
@@ -555,8 +550,8 @@
       "difference": "cip.DecodeForwardCloseReply refuses the reply as truncated; client.ForwardClose takes it when it repeats the triad and the path size of the request (since v0.23.0); server: the connection was never opened (logix-class3-connection-point), so it answers 0x01 / 0x0107, which says nothing about its reply to a close",
       "tests": [
         "cip TestCapturesDecode",
-        "client TestLocalCaptureReplayClientForwardClose",
-        "server TestLocalCaptureReplayLogixDiscovery"
+        "client TestCaptureReplayClientForwardClose",
+        "server TestCaptureReplayLogixDiscovery"
       ],
       "regression": [
         "cip TestForwardClose",
@@ -566,7 +561,6 @@
     {
       "id": "logix-write-fragmented-member",
       "file": "logix-discovery-write",
-      "local": true,
       "frames": [
         239
       ],
@@ -580,7 +574,7 @@
       "difference": "server: its connection was never opened; the client writes members by name, and the emulation refuses a member number with 0x04 (regression)",
       "tests": [
         "cip TestCapturesDecode",
-        "server TestLocalCaptureReplayLogixDiscovery"
+        "server TestCaptureReplayLogixDiscovery"
       ],
       "regression": [
         "logix TestTagServerMemberNumber"
@@ -589,10 +583,9 @@
     {
       "id": "identity-1756-l61",
       "file": "malcolm-enip",
-      "local": true,
       "frames": [
-        13546,
-        171545
+        459,
+        3476
       ],
       "device": "1756-L61/B 16.20; 1756-ENBT/A 4.3",
       "class": "A",
@@ -603,15 +596,14 @@
       "serverParity": "n/a",
       "tests": [
         "cip TestCapturesDecode",
-        "cip TestLocalCaptureIdentity1756L61"
+        "cip TestCaptureIdentity1756L61"
       ]
     },
     {
       "id": "listidentity-micrologix-1400",
       "file": "malcolm-enip",
-      "local": true,
       "frames": [
-        2470
+        85
       ],
       "device": "MicroLogix 1400 1766-L32BWAA B/15.00",
       "class": "A",
@@ -621,19 +613,18 @@
       "clientReplay": "n/a",
       "serverParity": "n/a",
       "tests": [
-        "encap TestLocalCaptureListIdentityMicroLogix1400"
+        "encap TestCaptureListIdentityMicroLogix1400"
       ]
     },
     {
       "id": "logix-download-templates",
       "file": "malcolm-enip",
-      "local": true,
       "frames": [
-        398283,
-        398285,
-        398287,
-        398289,
-        398291
+        5231,
+        5233,
+        5235,
+        5237,
+        5239
       ],
       "device": "1756-L61/B 16.20",
       "class": "A",
@@ -645,7 +636,7 @@
       "difference": "client: the written definitions served as the answers to Read Template; the controller was not asked for them. Includes a template member that is an array of BOOL, not a tag of that type",
       "tests": [
         "cip TestCapturesDecode",
-        "logix TestLocalCaptureDownloadedTemplates"
+        "logix TestCaptureDownloadedTemplates"
       ],
       "regression": [
         "logix TestRecordedDefinitionShapes",
@@ -655,7 +646,6 @@
     {
       "id": "large-forward-open",
       "file": "large-forward-open",
-      "local": true,
       "frames": [
         1
       ],
@@ -667,7 +657,7 @@
       "clientReplay": "n/a",
       "serverParity": "n/a",
       "tests": [
-        "cip TestLocalCaptureLargeForwardOpen"
+        "cip TestCaptureLargeForwardOpen"
       ]
     }
   ]

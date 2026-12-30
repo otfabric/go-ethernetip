@@ -295,16 +295,16 @@ func TestCaptureReplayClientAgainst1756L63(t *testing.T) {
 }
 
 // The client opens and closes a Class 3 connection of an unidentified Logix
-// controller with the recorded requests (not committed, see
+// controller with the recorded requests (see
 // testdata/captures/README.md). The Forward_Close reply gives the size of the
 // request's path as that of an application reply and has none: the
 // connection is closed, and ForwardClose says so.
-func TestLocalCaptureReplayClientForwardClose(t *testing.T) {
+func TestCaptureReplayClientForwardClose(t *testing.T) {
 	recs := recordings(t)
 	for id, frames := range map[string][2]int{"logix-discovery": {32, 54}, "logix-discovery-write": {22, 44}} {
 		rec, ok := capture.Get(recs, id)
 		if !ok {
-			t.Skipf("%s is not committed: set %s to a directory that holds it", id, capture.LocalEnv)
+			t.Fatalf("no recording %s", id)
 		}
 		request := func(frame int, service cip.Service) []byte {
 			e, ok := rec.Exchange(frame)

@@ -522,7 +522,7 @@ func summary(m map[string]int) string {
 	return strings.Join(ks, "; ")
 }
 
-// The discovery of an unidentified Logix controller (not committed, see
+// The discovery of an unidentified Logix controller (see
 // testdata/captures/README.md). RegisterSession is answered as the
 // controller did, and the tag lists and templates are refused: the server
 // alone holds none. The controller opens a Class 3 connection to the Message
@@ -530,13 +530,13 @@ func summary(m map[string]int) string {
 // server refuses with 0x0315. So the requests on that connection are skipped
 // and its Forward_Close finds no connection: this says nothing about how the
 // server closes a connection, which TestCaptureReplayMatches1756L63 shows.
-func TestLocalCaptureReplayLogixDiscovery(t *testing.T) {
+func TestCaptureReplayLogixDiscovery(t *testing.T) {
 	recs := recordings(t)
 	mk := func(t *testing.T) *server.Server { return startServer(t) }
 	for id, skipped := range map[string]int{"logix-discovery": 15, "logix-discovery-write": 59} {
 		rec, ok := capture.Get(recs, id)
 		if !ok {
-			t.Skipf("%s is not committed: set %s to a directory that holds it", id, capture.LocalEnv)
+			t.Fatalf("no recording %s", id)
 		}
 		rs := replayAll(t, rec, mk, func(capture.Conversation) bool { return true })
 		all := check(t, id, rs)
