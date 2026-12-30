@@ -3,11 +3,15 @@
 package logix
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/otfabric/go-ethernetip/cip"
+	"github.com/otfabric/go-ethernetip/client"
 	"github.com/otfabric/go-ethernetip/server"
 )
 
@@ -210,6 +214,75 @@ func FuzzParseTag(f *testing.F) {
 		}
 		if _, err := tp.Path.Encode(); err != nil && !errors.Is(err, cip.ErrMalformed) {
 			t.Fatalf("%q: encode: %v", name, err)
+		}
+	})
+}
+
+// FuzzChangeMark: any reply decodes or fails, and an accepted one has the
+// five attributes in full.
+func FuzzChangeMark(f *testing.F) {
+	f.Add([]byte{5, 0, 1, 0, 0, 0, 7, 0, 2, 0, 0, 0, 1, 0, 3, 0, 0, 0, 0x53, 0x43, 0x97, 0x19, 4, 0, 0, 0, 0xAE, 0xB8, 0x96, 0x19, 10, 0, 0, 0, 0x4C, 0x1D, 0x97, 0x34})
+	f.Add([]byte{5, 0, 1, 0, 0x14, 0})
+	f.Add([]byte{})
+	f.Fuzz(func(t *testing.T, b []byte) {
+		if m, err := decodeChangeMark(b); err == nil && len(b) < 2+5*4+2*2+3*4 {
+			t.Fatalf("%x: %+v", b, m)
+		}
+	})
+}
+
+// noObjects answers every request with status 0x05.
+type noObjects struct{}
+
+func (noObjects) Do(_ context.Context, req cip.Request) (cip.Response, error) {
+	resp := cip.Response{Service: req.Service, Status: cip.StatusPathDestinationUnknown}
+	return resp, client.ResponseError(req, resp)
+}
+
+// FuzzBind binds a Go type to an arbitrary template: it binds or fails, and
+// when it binds, a value decoded from any octets and encoded over them gives
+// the same octets: no field reads or writes what is another's.
+func FuzzBind(f *testing.F) {
+	seed := func(size uint16, words ...uint16) {
+		b := binary.LittleEndian.AppendUint16(nil, size)
+		for _, w := range words {
+			b = binary.LittleEndian.AppendUint16(b, w)
+		}
+		f.Add(b, bytes.Repeat([]byte{0x5A}, 64))
+	}
+	seed(32, 0, 0xC2, 0, 0, 0xC1, 0, 1, 0xC1, 0, 3, 0x20C3, 4, 0, 0xC4, 12)
+	seed(32, 0, 0xC2, 0, 0, 0xC1, 0, 0, 0xC1, 0, 3, 0x20C3, 1, 0, 0xC4, 0xFFFE)
+	f.Fuzz(func(t *testing.T, b, data []byte) {
+		if len(b) < 2+5*6 {
+			return
+		}
+		tm := Template{ID: 0x200, Name: "T", Handle: 0x1234, Size: uint32(binary.LittleEndian.Uint16(b) % 256)}
+		for i, name := range []string{"ZZZZZZZZZZT0", "A", "B", "C", "D"} {
+			m := b[2+6*i:]
+			tm.Members = append(tm.Members, Member{Name: name, Info: binary.LittleEndian.Uint16(m),
+				Type: SymbolType(binary.LittleEndian.Uint16(m[2:])), Offset: uint32(binary.LittleEndian.Uint16(m[4:]))})
+		}
+		c := NewClient(noObjects{})
+		c.templates[tm.ID] = &tm
+		c.tagLists[""] = []Tag{{Instance: 1, Name: "X", Type: NewStructType(tm.ID, 0)}}
+		type goType struct {
+			A, B bool
+			C    [3]int16
+			D    int32
+		}
+		bd, err := Bind[goType](ctx, c, "X", WithoutChangeCheck())
+		if err != nil {
+			return
+		}
+		raw := make([]byte, tm.Size)
+		copy(raw, data)
+		var v goType
+		if err := bd.root.decodeValue(reflect.ValueOf(&v).Elem(), bd.root.value(raw)); err != nil {
+			t.Fatal(err)
+		}
+		out, err := bd.root.encodeValue(reflect.ValueOf(&v).Elem(), raw)
+		if err != nil || !bytes.Equal(out.Data, raw) {
+			t.Fatalf("%+v: % x became % x (%v)", tm, raw, out.Data, err)
 		}
 	})
 }

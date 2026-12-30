@@ -76,7 +76,8 @@ func (s SymbolType) String() string {
 type Member struct {
 	Name string
 	// Type is the member's type; for a BOOL member Info is its bit number
-	// in the host octet at Offset.
+	// in the host at Offset: 0 to 7 in a user-defined type, whose hosts are
+	// SINTs, and up to 31 elsewhere.
 	Type SymbolType
 	// Info is the array length of an array member, or the bit number of a
 	// BOOL member.
@@ -299,10 +300,13 @@ func (t *Template) decode(data []byte, lookup func(id uint16) *Template, depth i
 				f.Struct = s
 			}
 		case m.Type.Atomic() == cip.TypeBOOL && m.Type.Dims() == 0:
-			if int64(m.Offset) >= int64(len(data)) {
+			// The bit is 0 to 7 in a SINT host, and up to 31 from the start
+			// of a wider one (1756-PM020H, page 47).
+			at := int64(m.Offset) + int64(m.Info/8)
+			if m.Info > 31 || at >= int64(len(data)) {
 				return nil, fmt.Errorf("%w: member %s beyond the structure", ErrType, m.Name)
 			}
-			bit := (data[m.Offset] >> (m.Info & 7)) & 1
+			bit := (data[at] >> (m.Info & 7)) & 1
 			f.Value = Value{Type: cip.TypeBOOL, Count: 1, Data: []byte{bit}}
 		default:
 			at := m.Type.Atomic()

@@ -24,8 +24,17 @@ type Client struct {
 	// The bounds of ListTags and Template; see the ClientOptions.
 	maxListReplies, maxListData, maxTemplateReplies int
 
+	externalAccess bool
+
+	// What was read from the controller, dropped as a whole when it changed
+	// (dropLocked): gen counts the drops, mark is the last change mark and
+	// session the session it was read over.
 	mu        sync.Mutex
+	gen       uint64
+	mark      *ChangeMark
+	session   uint32
 	templates map[uint16]*Template
+	tagLists  map[string][]Tag // by lower-case program, "" for the controller
 }
 
 // ClientOption configures a [Client].
@@ -78,6 +87,14 @@ func WithMaxTemplateReplies(n int) ClientOption {
 	}
 }
 
+// WithExternalAccess makes ListTags ask for each tag's external access
+// (attribute 10 of the Symbol object) and set Tag.Access. Controllers have it
+// since firmware revision 18, as pycomm3 knows it; what an older one answers
+// to the request is not known here, so it is off by default.
+func WithExternalAccess() ClientOption {
+	return func(c *Client) { c.externalAccess = true }
+}
+
 // New returns a client of the controller d speaks to, as NewClient, and
 // fails with ethernetip.ErrInvalidOption when d is nil.
 func New(d client.Doer, opts ...ClientOption) (*Client, error) {
@@ -90,7 +107,7 @@ func New(d client.Doer, opts ...ClientOption) (*Client, error) {
 // NewClient returns a client of the controller d speaks to. It does not
 // check d: a nil d fails at the first request. [New] checks it.
 func NewClient(d client.Doer, opts ...ClientOption) *Client {
-	c := &Client{d: d, maxData: 480, templates: map[uint16]*Template{},
+	c := &Client{d: d, maxData: 480, templates: map[uint16]*Template{}, tagLists: map[string][]Tag{},
 		maxListReplies: maxReadFragments, maxListData: maxReadData, maxTemplateReplies: maxReadFragments}
 	// A Class 3 connection smaller than the default carries less: its size
 	// less 40 octets (WithMaxData overrides it).
@@ -234,7 +251,8 @@ func decodeRead(b []byte) (Value, []byte, error) {
 
 // Write writes v to a tag (or an element or member of one) with Write
 // Tag, or Write Tag Fragmented when the data is larger than the client's
-// maximum. The value's type must be the tag's.
+// maximum. The value's type must be the tag's. A write is never sent again
+// by the client; [OutcomeOf] tells what its error says about the tag.
 func (c *Client) Write(ctx context.Context, tag string, v Value) error {
 	path, err := tagPath(tag)
 	if err != nil {
@@ -243,14 +261,28 @@ func (c *Client) Write(ctx context.Context, tag string, v Value) error {
 	return c.write(ctx, path, v)
 }
 
-func (c *Client) write(ctx context.Context, path cip.Path, v Value) error {
+// writeRequest is the Write Tag request of v.
+func writeRequest(path cip.Path, v Value) (cip.Request, error) {
 	cnt, err := elementCount(v.Count)
 	if err != nil || len(v.Data) == 0 || len(v.Data) > maxReadData {
-		return fmt.Errorf("%w: value %s", ethernetip.ErrInvalidOption, v)
+		return cip.Request{}, fmt.Errorf("%w: value of type %s, %d elements in %d octets", ethernetip.ErrInvalidOption, v.typeName(), v.Count, len(v.Data))
+	}
+	return cip.Request{Service: cip.ServiceWriteTag, Path: path, Data: append(cip.AppendUint16(v.appendType(nil), cnt), v.Data...)}, nil
+}
+
+// write writes v. No request is sent twice. When a fragment fails after
+// others were taken, the error matches ErrOutcomeUnknown.
+func (c *Client) write(ctx context.Context, path cip.Path, v Value) error {
+	req, err := writeRequest(path, v)
+	if err != nil {
+		return err
 	}
 	if len(v.Data) <= c.maxData {
-		req := cip.AppendUint16(v.appendType(nil), cnt)
-		_, err := c.d.Do(ctx, cip.Request{Service: cip.ServiceWriteTag, Path: path, Data: append(req, v.Data...)})
+		_, err := c.d.Do(ctx, req)
+		return err
+	}
+	cnt, err := elementCount(v.Count)
+	if err != nil {
 		return err
 	}
 	step := c.maxData
@@ -263,6 +295,9 @@ func (c *Client) write(ctx context.Context, path cip.Path, v Value) error {
 		req := cip.AppendUint16(v.appendType(nil), cnt)
 		req = cip.AppendUint32(req, uint32(int64(off)&0xFFFFFFFF))
 		if _, err := c.d.Do(ctx, cip.Request{Service: cip.ServiceWriteTagFragmented, Path: path, Data: append(req, v.Data[off:end]...)}); err != nil {
+			if off > 0 {
+				return fmt.Errorf("%w: %d of %d octets taken: %w", ErrOutcomeUnknown, off, len(v.Data), err)
+			}
 			return err
 		}
 	}
@@ -297,66 +332,6 @@ func (c *Client) WriteBit(ctx context.Context, tag string, size int, set bool) e
 	return err
 }
 
-// Result is the outcome of one tag of ReadMany.
-type Result struct {
-	Tag   string
-	Value Value
-	Err   error
-}
-
-// ReadMany reads one element of each tag in one Multiple Service Packet
-// (per batch that fits the client's maximum). Errors of single tags are in
-// their Result; the returned error is for the exchange itself.
-func (c *Client) ReadMany(ctx context.Context, tags []string) ([]Result, error) {
-	out := make([]Result, len(tags))
-	var reqs []cip.Request
-	var idx []int
-	size := 2
-	flush := func() error {
-		if len(reqs) == 0 {
-			return nil
-		}
-		resps, err := msp(ctx, c.d, reqs)
-		if err != nil {
-			return err
-		}
-		for i, r := range resps {
-			k := idx[i]
-			if err := client.ResponseError(reqs[i], r); err != nil {
-				out[k].Err = err
-				continue
-			}
-			v, data, err := decodeRead(r.Data)
-			v.Count, v.Data = 1, data
-			out[k].Value, out[k].Err = v, err
-		}
-		reqs, idx, size = nil, nil, 2
-		return nil
-	}
-	for i, t := range tags {
-		out[i].Tag = t
-		path, err := tagPath(t)
-		if err != nil {
-			out[i].Err = err
-			continue
-		}
-		req := cip.Request{Service: cip.ServiceReadTag, Path: path, Data: []byte{1, 0}}
-		enc, err := req.Encode()
-		if err != nil {
-			out[i].Err = fmt.Errorf("%w: %w", ethernetip.ErrInvalidOption, err)
-			continue
-		}
-		if size+2+len(enc) > c.maxData {
-			if err := flush(); err != nil {
-				return out, err
-			}
-		}
-		reqs, idx = append(reqs, req), append(idx, i)
-		size += 2 + len(enc)
-	}
-	return out, flush()
-}
-
 // msp sends a Multiple Service Packet; it uses the method of the doer when
 // it has one.
 func msp(ctx context.Context, d client.Doer, reqs []cip.Request) ([]cip.Response, error) {
@@ -379,12 +354,17 @@ type Tag struct {
 	Type SymbolType
 	// Dims are the array dimensions (zero when absent).
 	Dims [3]uint32
+	// Access is the tag's external access: AccessUnknown unless the client
+	// asks for it (WithExternalAccess).
+	Access ExternalAccess
 }
 
 // ListTags reads the tag list of the Symbol object with Get Instance
 // Attribute List (0x55): controller-scoped tags when program is "", the
 // tags of a program ("Program:Main") otherwise. System tags and the names
-// of programs are included as the controller reports them. Like a
+// of programs are included as the controller reports them; Browse tells
+// them apart. A tag whose external access is None is not in the controller's
+// list (1756-PM020H, page 40). Like a
 // fragmented read, the list stops with ethernetip.ErrProtocol beyond 16
 // MiB of replies or 65536 replies (WithMaxTagListData,
 // WithMaxTagListReplies).
@@ -406,6 +386,10 @@ func (c *Client) ListTags(ctx context.Context, program string) ([]Tag, error) {
 		start := next
 		path := append(append(cip.Path{}, prefix...), cip.ClassSegment(cip.ClassSymbol), cip.InstanceSegment(next))
 		data := []byte{3, 0, 1, 0, 2, 0, 8, 0} // name, type, dimensions
+		if c.externalAccess {
+			data = append(data, 10, 0)
+			data[0]++
+		}
 		resp, err := c.d.Do(ctx, cip.Request{Service: cip.ServiceGetInstanceAttributeList, Path: path, Data: data})
 		partial := err != nil && resp.Status == cip.StatusPartialTransfer
 		if err != nil && !partial {
@@ -425,6 +409,9 @@ func (c *Client) ListTags(ctx context.Context, program string) ([]Tag, error) {
 			t.Type = SymbolType(r.Uint16())
 			for i := range t.Dims {
 				t.Dims[i] = r.Uint32()
+			}
+			if c.externalAccess {
+				t.Access = externalAccess(r.Uint8())
 			}
 			if r.Err() != nil {
 				break
@@ -455,14 +442,16 @@ func (c *Client) ListTags(ctx context.Context, program string) ([]Tag, error) {
 // Template reads a structure template (Template object instance id): its
 // attributes, then its definition with Read_Template (at most 65536
 // replies, like a fragmented read; WithMaxTemplateReplies). Templates are
-// cached.
+// kept until CheckChanges sees a change, Refresh is called or the client
+// below opens another session.
 func (c *Client) Template(ctx context.Context, id uint16) (*Template, error) {
 	if id == StringTemplate.ID {
 		t := StringTemplate
 		return &t, nil
 	}
 	c.mu.Lock()
-	t := c.templates[id]
+	c.checkSessionLocked()
+	t, gen := c.templates[id], c.gen
 	c.mu.Unlock()
 	if t != nil {
 		return t, nil
@@ -509,7 +498,10 @@ func (c *Client) Template(ctx context.Context, id uint16) (*Template, error) {
 	}
 	t = &Template{ID: id, Name: name, Handle: attrs.handle, Size: attrs.size, Members: members}
 	c.mu.Lock()
-	c.templates[id] = t
+	c.checkSessionLocked()
+	if c.gen == gen {
+		c.templates[id] = t
+	}
 	c.mu.Unlock()
 	return t, nil
 }
