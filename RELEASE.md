@@ -36,6 +36,12 @@ controller. In work: the second milestone of
   `Report.OutcomeAccepting` is for a caller who answers for it.
   `Fingerprint` and `FingerprintSelection` identify the declarations of a
   file, not the project a controller runs.
+- **logixproject**: `GenerateGo` writes a Go package for a project: a struct
+  per data type and a checked binding per tag. The access in the project
+  comes on top of the checks of `logix.Bind`: a constant, an alias and a tag
+  or structure that is Read Only get a binding without a write, and what is
+  hidden or unknown gets none.
+- **logix**: `BindReadOnly` and `ReadBinding`, a binding that cannot write.
 
 ---
 

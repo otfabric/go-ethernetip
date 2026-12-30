@@ -22,7 +22,7 @@ BIN_DIR := bin
 # sample package are not library code).
 TEST_PKGS := $(shell go list ./... | grep -v '/examples' | grep -v '/interop')
 # Packages whose coverage counts, including what the e2e suite exercises.
-COVER_PKGS := $(shell go list ./... | grep -v '/examples' | grep -v '/internal/cmd' | grep -v '/e2e' | grep -v '/sampledevice' | grep -v '/internal/testenv' | grep -v '/internal/capture' | grep -v '/interop' | paste -sd, -)
+COVER_PKGS := $(shell go list ./... | grep -v '/examples' | grep -v '/internal/cmd' | grep -v '/e2e' | grep -v '/sampledevice' | grep -v '/sampleproject' | grep -v '/internal/testenv' | grep -v '/internal/capture' | grep -v '/interop' | paste -sd, -)
 # Minimum total statement coverage enforced by coverage-check (and CI).
 COVERAGE_MIN ?= 90
 # Per-package floor (TEST-012); needs the -coverpkg coverage.out of `make coverage`.
@@ -154,14 +154,15 @@ test-interop: ## Run the interop suite against the ethernetip-interop images (ne
 
 interop: test-interop ## Alias for test-interop
 
-generate: ## Generate the CIP catalog code and CATALOG.md, and the sample EDS package
+generate: ## Generate the CIP catalog code and CATALOG.md, and the sample packages
 	@echo "Generating"
 	@go generate ./...
 
-generate-check: ## Fail when the generated files (catalog, sample EDS, interop matrix) differ from their sources
+generate-check: ## Fail when the generated files (catalog, sample EDS and project, interop matrix) differ from their sources
 	@echo "Checking the generated files"
 	@go run ./internal/cmd/gencatalog -check
 	@go run ./internal/cmd/gensample -check
+	@go run ./internal/cmd/genproject -check
 	@go run ./internal/cmd/genmatrix -check
 
 coverpkg-check: ## Fail when CI's coverpkg (.github/workflows/ci.yml) is not COVER_PKGS

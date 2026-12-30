@@ -1,6 +1,6 @@
 # Code generation
 
-Two generators, both deterministic, both with a `-check` mode that CI runs
+Three generators, all deterministic, all with a `-check` mode that CI runs
 (`make generate-check`).
 
 ## The CIP catalog
@@ -40,3 +40,12 @@ package:
 `eds/testdata/otfabric_adapter.eds`, committed and tested like any package
 (`internal/cmd/gensample`). The generator's own tests type-check the
 output for a second, richer file.
+
+## Tags from Logix projects
+
+`logixproject.GenerateGo` turns an L5X export into a Go package with its data
+types and a binding per tag that the project permits to be accessed: see
+[L5X.md](L5X.md#go-code). `logixproject/internal/sampleproject` is its output
+for `logixproject/testdata/sample_project.L5X`, committed and run against the
+emulation (`internal/cmd/genproject`). The generator's own tests type-check
+the output for the L5X fixtures.

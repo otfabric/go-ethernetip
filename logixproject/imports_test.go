@@ -14,7 +14,8 @@ import (
 
 // The reader of files and the client of a controller stay independent
 // (ADR 0002, point 1): l5x imports no package of the module, and of the
-// packages of the library only this one imports l5x.
+// packages of the library only this one imports l5x. The code generated from a
+// project needs neither.
 func TestLayers(t *testing.T) {
 	const module = "github.com/otfabric/go-ethernetip"
 	users := 0
@@ -45,11 +46,11 @@ func TestLayers(t *testing.T) {
 				t.Errorf("%s imports %s", path, name)
 			}
 			if name == module+"/l5x" {
-				if users++; dir != "../logixproject" {
+				if users++; dir != "../logixproject" && dir != "../internal/cmd/genproject" {
 					t.Errorf("%s imports l5x", path)
 				}
 			}
-			if name == module+"/logixproject" {
+			if name == module+"/logixproject" && dir != "../internal/cmd/genproject" {
 				t.Errorf("%s imports logixproject", path)
 			}
 		}

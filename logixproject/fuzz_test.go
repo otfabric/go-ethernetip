@@ -3,6 +3,7 @@
 package logixproject
 
 import (
+	"bytes"
 	"slices"
 	"strings"
 	"testing"
@@ -12,7 +13,7 @@ import (
 
 // Whatever a project declares, it does not differ from itself, what it leaves
 // open is not compatible, and its text can be written for all and for each
-// tag.
+// tag. The Go code of it is Go.
 func FuzzCompare(f *testing.F) {
 	f.Add(readDemo(f))
 	for _, s := range []string{
@@ -38,6 +39,13 @@ func FuzzCompare(f *testing.F) {
 		again, err := l5x.Parse(strings.NewReader(s), limits)
 		if err != nil || Fingerprint(again) != Fingerprint(p) {
 			t.Fatalf("two fingerprints of one file, %v", err)
+		}
+		src, err := GenerateGo(p, GenerateOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if other, err := GenerateGo(again, GenerateOptions{}); err != nil || !bytes.Equal(src, other) {
+			t.Fatalf("other code for the same file, %v", err)
 		}
 		check := func(program string, tags []l5x.Tag) {
 			for i := range tags {

@@ -35,7 +35,7 @@ other over loopback TCP and UDP; no mocks stand in for the network.
   (`make coverage-pkg-check`, `COVER_PKG_MIN`). Not counted: the
   examples, `internal/cmd` (generators and the interop node), the
   test helper `internal/testenv`, the generated sample package
-  `eds/internal/sampledevice` (tested, but generated), the interop suite,
+  `eds/internal/sampledevice` and `logixproject/internal/sampleproject` (tested, but generated), the interop suite,
   and the capture reader `internal/capture` (test infrastructure, tested
   at 97 %).
 - Capture tests read only committed files: no download, no network.

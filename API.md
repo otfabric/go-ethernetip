@@ -127,7 +127,8 @@ WithMaxTagListReplies, WithMaxTagListData, WithMaxTemplateReplies)` with `Read`,
 `WriteResult`), `Outcome` and `OutcomeOf` (`OutcomeWritten`,
 `OutcomeRefused`, `OutcomeNotSent`, `OutcomeUnknown`), `Poll` → `Round`;
 `Bind[T]` → `*Binding[T]` (`Tag`, `Read`, `Write`, `WriteMembers`) with the
-`BindOption`s `ByMember`, `WithoutChangeCheck` and `WithoutAccessCheck`, and the
+`BindOption`s `ByMember`, `WithoutChangeCheck` and `WithoutAccessCheck`;
+`BindReadOnly[T]` → `*ReadBinding[T]` (`Tag`, `Read`); and the
 types `Timer`, `Counter` and `Control` for the predefined structures; the errors `ErrTagName`,
 `ErrType`, `ErrMismatch` (`MismatchError`), `ErrAccess`, `ErrChanged`,
 `ErrNoChangeMark` and `ErrOutcomeUnknown`;
@@ -167,7 +168,8 @@ required)` → `Report` (`Outcome`, `Declarations`, `Additional`;
 `Needs`), `Reason` and the `Code...` constants; `Outcome` (`Indeterminate`,
 `Compatible`, `Incompatible`, `Excluded`). `Fingerprint`,
 `FingerprintSelection`, `WriteSchema`, `WriteSelection`, `SchemaVersion`;
-`ErrNoSelection`. `CompareController` only reads, and drops the tag list and
+`ErrNoSelection`. `GenerateGo(project, GenerateOptions)` → Go source with
+data types and bindings. `CompareController` only reads, and drops the tag list and
 templates that the client holds. See [docs/L5X.md](docs/L5X.md#comparison).
 
 ## Codecs: `cip`, `encap`, `implicit`

@@ -50,8 +50,9 @@ Status words, as in INTEROPERABILITY.md:
 | Emulation access checks (`CheckRead`, `CheckWrite`) | Implemented | |
 | Per-connection multicast interface (`IOConfig.MulticastInterface`) | Tested | end-to-end on the loopback interface; one host interface per test runner |
 | EDS: parser, views, validation, formatting, code generation | Implemented | fuzzed; parses cpppo 5.8.0's generated EDS (interop suite); no conformance corpus to verify it against |
-| Logix projects from L5X files: types, tags, values, aliases, access (`l5x`) | Implemented | fuzzed; three exports of Studio 5000 (34, 35, 36), whose decorated values agree with their L5K form; no generated code yet |
+| Logix projects from L5X files: types, tags, values, aliases, access (`l5x`) | Implemented | fuzzed; three exports of Studio 5000 (34, 35, 36), whose decorated values agree with their L5K form |
 | Comparison of a Logix project with another one or a controller; fingerprint (`logixproject`) | Implemented | fuzzed, fixed vectors; with a controller only against the emulation, whose templates the tests write; no controller or independent target was compared |
+| Go code from a Logix project (`logixproject.GenerateGo`) | Tested | the output for the fixtures is type-checked, and that for a sample project runs against the emulation; not against a controller |
 
 ## Verification
 
