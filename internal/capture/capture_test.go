@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -166,6 +167,105 @@ func TestManifest(t *testing.T) {
 	}
 	for p := range sums {
 		t.Errorf("SHA256SUMS: %s is not in the manifest", p)
+	}
+	for _, x := range m.Examined {
+		if !sources[x.Source] || x.Path == "" || x.Why == "" {
+			t.Errorf("examined %s: source %q or reason missing", x.Path, x.Source)
+		}
+		if x.ID == "" {
+			continue
+		}
+		if seen[x.ID] || m.Classes[x.Class] == "" || len(x.SHA256) != 64 || x.Size <= 0 || !strings.HasSuffix(x.URL, path.Base(x.Path)) ||
+			len(x.Devices) == 0 || len(x.Operations) == 0 || x.Limitations == "" {
+			t.Errorf("examined %s: duplicate, or class, checksum, size, URL, devices, operations or limitations missing", x.ID)
+		}
+		seen[x.ID] = true
+	}
+}
+
+// The recordings that are not committed, where the environment names a
+// directory with them (LocalEnv): the counts equal Wireshark's, as in
+// TestCommittedCapturesMatchWireshark. Of the messages of malcolm-enip tshark
+// decodes 51,623: it takes one conversation for another protocol, by the
+// client's port 1102 (2,270 messages, with -d tcp.port==1102,enip), and does
+// not dissect segments it marks as retransmissions (730).
+func TestLocalCapturesMatchWireshark(t *testing.T) {
+	if os.Getenv(LocalEnv) == "" {
+		t.Skipf("set %s to a directory that holds the examined captures of manifest.json", LocalEnv)
+	}
+	recs, err := Cached(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, w := range map[string]struct{ explicit, io int }{
+		"logix-discovery":       {58, 0},
+		"logix-discovery-write": {146, 0},
+		"large-forward-open":    {1, 0},
+		"malcolm-enip":          {54_623, 299_667},
+	} {
+		r, ok := Get(recs, id)
+		if !ok {
+			t.Errorf("%s not read", id)
+			continue
+		}
+		io := Count(r.Conversations, func(c Conversation, _ Message) bool { return isIO(c) })
+		explicit := Count(r.Conversations, func(Conversation, Message) bool { return true }) - io
+		if explicit != w.explicit || io != w.io {
+			t.Errorf("%s: %d explicit, %d I/O; want %+v", id, explicit, io, w)
+		}
+	}
+}
+
+func TestLoadLocal(t *testing.T) {
+	d, local := t.TempDir(), t.TempDir()
+	raw, err := os.ReadFile(filepath.Join(dir, "icsnpp-enip/unknown_logix_multiple-service-packet.pcapng"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := func(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
+	manifest := func(x ...Examined) {
+		b, err := json.Marshal(Manifest{Examined: x})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d, "manifest.json"), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := LoadLocal(d, local); err == nil {
+		t.Error("read without a manifest")
+	}
+	x := Examined{ID: "x", Path: "in/the/source/x.pcapng", SHA256: sum(raw), Class: "C"}
+	// Files without an ID and generated ones are not looked for.
+	manifest(Examined{Path: "copy.pcap"}, Examined{ID: "d", Path: "d.pcap", Class: "D"}, x)
+	if _, err := LoadLocal(d, filepath.Join(local, "none")); err == nil {
+		t.Error("read from no directory")
+	}
+	if _, err := LoadLocal(d, local); err == nil {
+		t.Error("read without the file")
+	}
+	if err := os.WriteFile(filepath.Join(local, "x.pcapng"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	recs, err := LoadLocal(d, local)
+	if err != nil || len(recs) != 1 || recs[0].File.ID != "x" || recs[0].File.OriginalName != "x.pcapng" || len(recs[0].Conversations) != 1 {
+		t.Errorf("%+v, %v", recs, err)
+	}
+	// Cached adds them to the corpus.
+	t.Setenv(LocalEnv, local)
+	if recs, err := Cached(d); err != nil || len(recs) != 1 {
+		t.Errorf("Cached: %d recordings, %v", len(recs), err)
+	}
+	if err := os.WriteFile(filepath.Join(local, "x.pcapng"), []byte("other"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadLocal(d, local); err == nil {
+		t.Error("another file read")
+	}
+	x.SHA256 = sum([]byte("other"))
+	manifest(x)
+	if _, err := LoadLocal(d, local); err == nil {
+		t.Error("a file that is no capture read")
 	}
 }
 
@@ -658,6 +758,8 @@ func TestCoverageReport(t *testing.T) {
 			RequestEncoding, ResponseDecoding, ClientReplay, ServerParity string
 			Difference                                                    string
 			Tests                                                         []string
+			// Local: the file is not committed (Manifest.Examined).
+			Local bool
 		} `json:"cases"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
@@ -666,6 +768,10 @@ func TestCoverageReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	recs, err := Cached(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := ReadManifest(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -678,8 +784,18 @@ func TestCoverageReport(t *testing.T) {
 		r, ok := Get(recs, c.File)
 		// A case is never better evidence than its file (a merged file is
 		// classed by its best part).
+		if c.Local && !ok {
+			for _, x := range m.Examined {
+				if x.ID == c.File && c.File != "" {
+					r.File, ok = File{ID: x.ID, Class: x.Class}, true
+				}
+			}
+		}
 		if !ok || c.Class < r.File.Class || c.Class > "D" {
 			t.Errorf("%s: file %s, class %s", c.ID, c.File, c.Class)
+		}
+		if len(r.Conversations) == 0 {
+			c.Frames = nil // not committed and not at hand
 		}
 		for _, f := range c.Frames {
 			if _, _, ok := r.Frame(f); !ok {

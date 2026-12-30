@@ -335,6 +335,16 @@ func TestForwardOpenReplyChecks(t *testing.T) {
 			t.Fatalf("ForwardClose = %v, want ErrProtocol", err)
 		}
 	})
+	// A recorded Logix controller answers Forward_Close with an application
+	// reply size and no application reply (testdata/captures/README.md): the
+	// connection is closed.
+	t.Run("close size without data", func(t *testing.T) {
+		f := newFakeTarget(t, reply([]byte{9, 0, 0, 0, 0, 0, 0, 0, 3, 0}, 0))
+		c := dialT(t, f.addr())
+		if err := c.ForwardClose(ctxT(t), cip.ForwardClose{Triad: cip.Triad{Serial: 9}, Path: cip.MessageRouterPath()}); err != nil {
+			t.Fatalf("ForwardClose = %v", err)
+		}
+	})
 	t.Run("close triad", func(t *testing.T) {
 		enc, _ := cip.ForwardCloseReply{Triad: cip.Triad{Serial: 1, VendorID: 2, OriginatorSerial: 3}}.Encode()
 		f := newFakeTarget(t, reply(enc, 0))

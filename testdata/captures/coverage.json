@@ -420,7 +420,7 @@
       "frames": [
         475
       ],
-      "device": "MicroLogix 1400 (1766-LEC)",
+      "device": "MicroLogix 1400 1766-L32BWAA B/15.00",
       "class": "A",
       "message": "Forward_Open whose reserved octets are non-zero; PCCC Execute",
       "requestEncoding": "differs",
@@ -431,6 +431,197 @@
       "tests": [
         "cip TestCapturesDecode",
         "server TestCaptureReplayMatchesMicro850AndMicroLogix"
+      ]
+    },
+    {
+      "id": "logix-tag-list",
+      "file": "logix-discovery",
+      "local": true,
+      "frames": [
+        34,
+        36
+      ],
+      "device": "Logix controller with 1769 I/O, not identified",
+      "class": "C",
+      "message": "Get_Instance_Attribute_List (0x55) of the controller and of a program, attributes 2, 7, 8, 1",
+      "requestEncoding": "pass",
+      "responseDecoding": "pass",
+      "clientReplay": "pass",
+      "serverParity": "differs",
+      "difference": "client: asks for attributes 1, 2 and 8, its replies are put together from the recorded values; emulation: attribute 7 is 0 and a BOOL has no bit position",
+      "tests": [
+        "cip TestCapturesDecode",
+        "logix TestLocalCaptureDiscovery",
+        "logix TestLocalCaptureTagServerLists"
+      ]
+    },
+    {
+      "id": "logix-module-templates",
+      "file": "logix-discovery",
+      "local": true,
+      "frames": [
+        38,
+        40,
+        42,
+        44,
+        46,
+        48,
+        50,
+        52
+      ],
+      "device": "Logix controller with 1769 I/O, not identified",
+      "class": "C",
+      "message": "four module-defined templates: Get_Attributes_All, Read Template",
+      "requestEncoding": "pass",
+      "responseDecoding": "pass",
+      "clientReplay": "pass",
+      "serverParity": "differs",
+      "difference": "client: Read Template as recorded, the attributes put together from Get_Attributes_All; emulation: no Get_Attributes_All of a template, the suffix of the name is \";n\"",
+      "tests": [
+        "cip TestCapturesDecode",
+        "logix TestLocalCaptureDiscovery"
+      ]
+    },
+    {
+      "id": "logix-class3-connection-point",
+      "file": "logix-discovery",
+      "local": true,
+      "frames": [
+        32,
+        56
+      ],
+      "device": "Logix controller with 1769 I/O, not identified",
+      "class": "C",
+      "message": "Class 3 Forward_Open to the Message Router with a connection point",
+      "requestEncoding": "pass",
+      "responseDecoding": "pass",
+      "clientReplay": "n/a",
+      "serverParity": "differs",
+      "difference": "the server refuses the connection point: 0x01 / 0x0315",
+      "tests": [
+        "cip TestCapturesDecode",
+        "server TestLocalCaptureReplayLogixDiscovery"
+      ]
+    },
+    {
+      "id": "logix-forward-close-size",
+      "file": "logix-discovery",
+      "local": true,
+      "frames": [
+        54
+      ],
+      "device": "Logix controller with 1769 I/O, not identified",
+      "class": "C",
+      "message": "Forward_Close whose reply names an application reply and has none",
+      "requestEncoding": "pass",
+      "responseDecoding": "pass",
+      "clientReplay": "pass",
+      "serverParity": "differs",
+      "difference": "since v0.23.0 decoded as a reply without application reply; the server names none",
+      "tests": [
+        "cip TestCapturesDecode",
+        "cip TestForwardClose",
+        "client TestForwardOpenReplyChecks",
+        "server TestLocalCaptureReplayLogixDiscovery"
+      ]
+    },
+    {
+      "id": "logix-write-fragmented-member",
+      "file": "logix-discovery-write",
+      "local": true,
+      "frames": [
+        239
+      ],
+      "device": "Logix controller with 1769 I/O, not identified",
+      "class": "C",
+      "message": "Write Tag Fragmented (0x53) by Symbol instance and member number",
+      "requestEncoding": "pass",
+      "responseDecoding": "pass",
+      "clientReplay": "n/a",
+      "serverParity": "differs",
+      "difference": "the client writes members by name; the emulation takes no member number in a structure (0x04)",
+      "tests": [
+        "cip TestCapturesDecode"
+      ]
+    },
+    {
+      "id": "identity-1756-l61",
+      "file": "malcolm-enip",
+      "local": true,
+      "frames": [
+        13546,
+        171545
+      ],
+      "device": "1756-L61/B 16.20; 1756-ENBT/A 4.3",
+      "class": "A",
+      "message": "Identity Get_Attributes_All",
+      "requestEncoding": "pass",
+      "responseDecoding": "pass",
+      "clientReplay": "n/a",
+      "serverParity": "n/a",
+      "tests": [
+        "cip TestCapturesDecode",
+        "cip TestLocalCaptureIdentity1756L61"
+      ]
+    },
+    {
+      "id": "listidentity-micrologix-1400",
+      "file": "malcolm-enip",
+      "local": true,
+      "frames": [
+        2470
+      ],
+      "device": "MicroLogix 1400 1766-L32BWAA B/15.00",
+      "class": "A",
+      "message": "ListIdentity",
+      "requestEncoding": "pass",
+      "responseDecoding": "pass",
+      "clientReplay": "n/a",
+      "serverParity": "n/a",
+      "tests": [
+        "encap TestLocalCaptureListIdentityMicroLogix1400"
+      ]
+    },
+    {
+      "id": "logix-download-templates",
+      "file": "malcolm-enip",
+      "local": true,
+      "frames": [
+        398283,
+        398285,
+        398287,
+        398289,
+        398291
+      ],
+      "device": "1756-L61/B 16.20",
+      "class": "A",
+      "message": "ten templates written in a project download (Create, Set_Attribute_List, Write Template 0x4D)",
+      "requestEncoding": "pass",
+      "responseDecoding": "pass",
+      "clientReplay": "pass",
+      "serverParity": "n/a",
+      "difference": "client: the written definitions, read back as Read Template",
+      "tests": [
+        "cip TestCapturesDecode",
+        "logix TestLocalCaptureDownloadedTemplates"
+      ]
+    },
+    {
+      "id": "large-forward-open",
+      "file": "large-forward-open",
+      "local": true,
+      "frames": [
+        1
+      ],
+      "device": "not identified",
+      "class": "C",
+      "message": "Large_Forward_Open request, Class 1, 1060 octets T->O",
+      "requestEncoding": "pass",
+      "responseDecoding": "n/a",
+      "clientReplay": "n/a",
+      "serverParity": "n/a",
+      "tests": [
+        "cip TestLocalCaptureLargeForwardOpen"
       ]
     }
   ]

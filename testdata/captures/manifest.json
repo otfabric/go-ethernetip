@@ -39,6 +39,38 @@
       "revision": "",
       "licence": "not stated",
       "redistribution": "not used: the archive's list is rendered by the browser and no EtherNet/IP file could be retrieved without it; same publisher as ICS-Pcaps"
+    },
+    {
+      "id": "ics-pcap",
+      "name": "automayt/ICS-pcap, ETHERNET_IP",
+      "url": "https://github.com/automayt/ICS-pcap/tree/master/ETHERNET_IP",
+      "revision": "13b7ae335529146b40535c2d7aa756886040d8ad",
+      "licence": "none stated (no licence file; the README credits third parties for the files)",
+      "redistribution": "not committed: no terms allow it, and the two files examined hold unrelated traffic of the network they were recorded in, with names of a person and an organisation"
+    },
+    {
+      "id": "wireshark",
+      "name": "Wireshark, test/captures",
+      "url": "https://gitlab.com/wireshark/wireshark/-/tree/master/test/captures",
+      "revision": "f5ed489aa4f34b4b7ec7d696299e392f4fad0d47",
+      "licence": "GPL-2.0-or-later (repository COPYING)",
+      "redistribution": "not committed: GPL files in a repository under MIT; generated, so no evidence of a device either"
+    },
+    {
+      "id": "wireshark-issue-7819",
+      "name": "Wireshark issue 7819, attachment",
+      "url": "https://gitlab.com/wireshark/wireshark/-/issues/7819",
+      "revision": "",
+      "licence": "none stated for the attachment",
+      "redistribution": "not committed: no terms allow it"
+    },
+    {
+      "id": "malcolm-test-artifacts",
+      "name": "idaholab/Malcolm-Test-Artifacts, pcap/protocols",
+      "url": "https://github.com/idaholab/Malcolm-Test-Artifacts/tree/main/pcap/protocols",
+      "revision": "9f6e6e3b8e3b3c0243c1faf229c0b064714c8bfe",
+      "licence": "Apache-2.0 for the repository; its README disclaims ownership of the captures, which come from others",
+      "redistribution": "not committed: the licence is not given by the owners of the captures; 45 MB, mostly files that are here already"
     }
   ],
   "files": [
@@ -486,7 +518,7 @@
       "class": "A",
       "local": "ics-pcaps/unknown_micrologix-1400_pccc-execute.pcap",
       "devices": [
-        "MicroLogix 1400 at 192.168.0.30: its PCCC diagnostic status names the processor 1766-LEC"
+        "MicroLogix 1400 at 192.168.0.30: its PCCC diagnostic status names the processor 1766-LEC; the same session in malcolm-enip holds its ListIdentity reply (frame 2470): vendor 1, product code 90, revision 2.15, serial 0x40657763, name \"1766-L32BWAA B/15.00\""
       ],
       "peers": [
         "a Rockwell Software originator (vendor 0x004D) at 192.168.0.65"
@@ -522,6 +554,203 @@
       "path": "Mergecap/kokteyl.pcap, Ultimate/TheUltimate.pcap, LocalPCAP/hmı.pcap, plc.pcap, plc1.pcap, similator.pcap",
       "sha256": "",
       "why": "no EtherNet/IP message"
+    },
+    {
+      "source": "ics-pcap",
+      "path": "ETHERNET_IP/talabor1_1/talabor1_1.pcap",
+      "sha256": "afab219e4df5db70c48af4551de21d9bd122dfe30e75d110db76baf11f2869aa",
+      "why": "no licence in the source; the file also holds unrelated traffic (SMB, NetBIOS, DHCP, SNMP) with names of a person and an organisation",
+      "id": "logix-discovery-write",
+      "url": "https://media.githubusercontent.com/media/automayt/ICS-pcap/13b7ae335529146b40535c2d7aa756886040d8ad/ETHERNET_IP/talabor1_1/talabor1_1.pcap",
+      "size": 39457,
+      "recorded": "2009-10-29",
+      "class": "C",
+      "devices": [
+        "a Logix controller, not identified: no Identity object is read. Its own answers name 1769 I/O modules (AB:1769_DI16, AB:1769_DO16) and an embedded EtherNet/IP port (Map:LocalENB); model and firmware are not in the traffic"
+      ],
+      "peers": [
+        "an originator of vendor ID 0x544C, whose serial number is its IP address; product not in the traffic"
+      ],
+      "operations": [
+        "the discovery of logix-discovery",
+        "polling of values by address (class 0x72, service 0x4C) in Multiple Service Packets with class 0xAC",
+        "Write Tag Fragmented (0x53) of an INT member of a module's output tag, by Symbol instance and member number (frame 239)"
+      ],
+      "limitations": "The device is not identified; the first 28 exchanges are those of logix-discovery, recorded in another session."
+    },
+    {
+      "source": "ics-pcap",
+      "path": "ETHERNET_IP/talabor1_2_2/talabor1_2_2.pcap",
+      "sha256": "7ae7afa4283624aa2a32a09cc8369be6dfbe6cef7f567936a4f972a1906f3e73",
+      "why": "no licence in the source; the file also holds unrelated traffic (SMB, NetBIOS, DHCP, SNMP) with names of a person and an organisation",
+      "id": "logix-discovery",
+      "url": "https://media.githubusercontent.com/media/automayt/ICS-pcap/13b7ae335529146b40535c2d7aa756886040d8ad/ETHERNET_IP/talabor1_2_2/talabor1_2_2.pcap",
+      "size": 14205,
+      "recorded": "2009-10-29",
+      "class": "C",
+      "devices": [
+        "a Logix controller, not identified: no Identity object is read. Its own answers name 1769 I/O modules (AB:1769_DI16, AB:1769_DO16) and an embedded EtherNet/IP port (Map:LocalENB); model and firmware are not in the traffic"
+      ],
+      "peers": [
+        "an originator of vendor ID 0x544C, whose serial number is its IP address; product not in the traffic"
+      ],
+      "operations": [
+        "tag list of the controller and of a program (Get_Instance_Attribute_List 0x55, attributes 2, 7, 8 and 1; frames 34 and 36)",
+        "four module-defined templates (Get_Attributes_All and Read Template; frames 38 to 53)",
+        "Get_Attribute_List of Symbol attributes 3 and 6 on a Class 3 connection"
+      ],
+      "limitations": "The device is not identified. No template of a user-defined type, no external access (Symbol attribute 10 is not asked for)."
+    },
+    {
+      "source": "malcolm-test-artifacts",
+      "path": "pcap/protocols/ENIP.pcap",
+      "sha256": "26ade81fc42b2d0c83cc307f5f8658e8cbce21b67294cea50336460ba18592c2",
+      "why": "the repository disclaims ownership of the captures its Apache-2.0 licence would cover; 45 MB",
+      "id": "malcolm-enip",
+      "url": "https://raw.githubusercontent.com/idaholab/Malcolm-Test-Artifacts/9f6e6e3b8e3b3c0243c1faf229c0b064714c8bfe/pcap/protocols/ENIP.pcap",
+      "size": 45542207,
+      "class": "A",
+      "devices": [
+        "1756-L61/B LOGIX5561 behind 192.168.10.120: vendor 1, product code 54, revision 16.20, serial 0x0051823F (Identity through Unconnected_Send, frame 13546)",
+        "1756-ENBT/A at 192.168.10.120: revision 4.3, serial 0x0051AEC3 (frame 171545)",
+        "1756-ENBT/A of unknown_mixed_list-identity-browse-io (serial 0x00524D8E)",
+        "MicroLogix 1400 1766-L32BWAA B/15.00 at 192.168.0.30: product code 90, revision 2.15, serial 0x40657763 (ListIdentity, frame 2470)",
+        "unidentified targets of the merged files"
+      ],
+      "peers": [
+        "RSLinx and RSLogix 5000 (vendor 0x004D)",
+        "the peers of the merged files"
+      ],
+      "operations": [
+        "every message of ethernetip-cip-cloudshark, icsnpp-enip-cip-example, icsnpp-msp, iti-enip-test, the single-message iti files and micrologix-pccc",
+        "two project downloads of RSLogix 5000 to the 1756-L61: Symbol and Template objects created, ten templates written (Write Template 0x4D)",
+        "Get_Attribute_List of Symbol attributes 1, 2, 3, 5, 6, 7 and 8",
+        "299,667 Class 1 datagrams"
+      ],
+      "limitations": "Merged from files of others with new time stamps: class A holds for the devices named, C for the rest. No tag list by 0x55 from the 1756-L61, no external access."
+    },
+    {
+      "source": "wireshark-issue-7819",
+      "path": "LargeFWD_Open_WS_1_6_8.pcap",
+      "sha256": "11f6cdba81a601a295f24abe4b14d3b9e18ec5c703c992712ba84e63588e933d",
+      "why": "no licence stated for the attachment",
+      "id": "large-forward-open",
+      "url": "https://gitlab.com/wireshark/wireshark/uploads/9abd72cb951c0c614312eb4c7b92522d/LargeFWD_Open_WS_1_6_8.pcap",
+      "size": 198,
+      "recorded": "2012-10-09",
+      "class": "C",
+      "devices": [
+        "not in the traffic"
+      ],
+      "peers": [
+        "an originator of vendor ID 0x4E04"
+      ],
+      "operations": [
+        "one Large_Forward_Open request: Class 1, cyclic, multicast in both directions, 9 and 1060 octets, RPI 250 ms and 1 s"
+      ],
+      "limitations": "One request without its reply."
+    },
+    {
+      "source": "wireshark",
+      "path": "test/captures/cip_coverage.pcap.gz",
+      "sha256": "cd8474cd76692a124db51725dec795c568ecb6eea0aa2db983e05eb5bbed50e2",
+      "why": "generated by the Wireshark project to cover its dissectors, under the GPL; no device",
+      "id": "wireshark-cip-coverage",
+      "url": "https://gitlab.com/wireshark/wireshark/-/raw/f5ed489aa4f34b4b7ec7d696299e392f4fad0d47/test/captures/cip_coverage.pcap.gz",
+      "size": 14106,
+      "class": "D",
+      "devices": [
+        "none: generated"
+      ],
+      "operations": [
+        "384 frames: path segments, objects and services, many malformed on purpose"
+      ],
+      "limitations": "What the library does with it says nothing about a device."
+    },
+    {
+      "source": "wireshark",
+      "path": "test/captures/enip_coverage.pcap.gz",
+      "sha256": "8b73ed2ceb080fda683b90238e8021deb57861d4ba66903bf78dff1260972651",
+      "why": "generated by the Wireshark project to cover its dissectors, under the GPL; no device",
+      "id": "wireshark-enip-coverage",
+      "url": "https://gitlab.com/wireshark/wireshark/-/raw/f5ed489aa4f34b4b7ec7d696299e392f4fad0d47/test/captures/enip_coverage.pcap.gz",
+      "size": 9068,
+      "class": "D",
+      "devices": [
+        "none: generated"
+      ],
+      "operations": [
+        "242 frames: encapsulation commands, items, DLR frames, I/O"
+      ],
+      "limitations": "What the library does with it says nothing about a device."
+    },
+    {
+      "source": "wireshark",
+      "path": "test/captures/cip_fwdopen_state.pcap.gz",
+      "sha256": "a45c484ed876c89eb13b37b406a4ffab6b704c91570e9f987c5c153c4685a440",
+      "why": "generated by the Wireshark project to cover its dissectors, under the GPL; no device",
+      "id": "wireshark-cip-fwdopen-state",
+      "url": "https://gitlab.com/wireshark/wireshark/-/raw/f5ed489aa4f34b4b7ec7d696299e392f4fad0d47/test/captures/cip_fwdopen_state.pcap.gz",
+      "size": 324,
+      "class": "D",
+      "devices": [
+        "none: generated"
+      ],
+      "operations": [
+        "5 frames: a connection opened and used"
+      ],
+      "limitations": "What the library does with it says nothing about a device."
+    },
+    {
+      "source": "wireshark",
+      "path": "test/captures/enip_fwdopen_connections.pcapng.gz",
+      "sha256": "1608208d6aa0ddcfa9434243768090ac30795d3c4b7c217bd0a758d001230371",
+      "why": "generated by the Wireshark project to cover its dissectors, under the GPL; no device",
+      "id": "wireshark-enip-fwdopen-connections",
+      "url": "https://gitlab.com/wireshark/wireshark/-/raw/f5ed489aa4f34b4b7ec7d696299e392f4fad0d47/test/captures/enip_fwdopen_connections.pcapng.gz",
+      "size": 423,
+      "class": "D",
+      "devices": [
+        "none: generated"
+      ],
+      "operations": [
+        "5 records, partly of a link type (252) the reader refuses"
+      ],
+      "limitations": "What the library does with it says nothing about a device."
+    },
+    {
+      "source": "wireshark",
+      "path": "test/captures/cipmotion_coverage.pcap.gz",
+      "sha256": "04b5010d04c1cc702e7227727ce586bc237f25725fb367bbe36653895d2834b0",
+      "why": "generated by the Wireshark project to cover its dissectors, under the GPL; no device",
+      "id": "wireshark-cipmotion-coverage",
+      "url": "https://gitlab.com/wireshark/wireshark/-/raw/f5ed489aa4f34b4b7ec7d696299e392f4fad0d47/test/captures/cipmotion_coverage.pcap.gz",
+      "size": 6763,
+      "class": "D",
+      "devices": [
+        "none: generated"
+      ],
+      "operations": [
+        "163 frames: CIP Motion"
+      ],
+      "limitations": "What the library does with it says nothing about a device."
+    },
+    {
+      "source": "wireshark",
+      "path": "test/captures/cipsafety_coverage.pcapng.gz",
+      "sha256": "0e8a1bc9cecb89ae103624f39fd0520a63e21af435788c3a4da0d09000e3b8e5",
+      "why": "generated by the Wireshark project to cover its dissectors, under the GPL; no device",
+      "id": "wireshark-cipsafety-coverage",
+      "url": "https://gitlab.com/wireshark/wireshark/-/raw/f5ed489aa4f34b4b7ec7d696299e392f4fad0d47/test/captures/cipsafety_coverage.pcapng.gz",
+      "size": 4583,
+      "class": "D",
+      "devices": [
+        "none: generated"
+      ],
+      "operations": [
+        "113 records: CIP Safety, partly of a link type (252) the reader refuses"
+      ],
+      "limitations": "What the library does with it says nothing about a device."
     }
   ]
 }

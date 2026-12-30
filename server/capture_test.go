@@ -420,6 +420,57 @@ func summary(m map[string]int) string {
 	return strings.Join(ks, "; ")
 }
 
+// The discovery of an unidentified Logix controller (not committed, see
+// testdata/captures/README.md). RegisterSession is answered as the
+// controller did. Two differences are known: the controller opens a Class 3
+// connection to the Message Router whose path ends in a connection point
+// (@2/1, point 1), which the server refuses with 0x0315; and its
+// Forward_Close reply names an application reply of 3 words, the size of
+// the request's path, and sends none.
+func TestLocalCaptureReplayLogixDiscovery(t *testing.T) {
+	const (
+		diffPoint = "Class 3 Forward_Open to @2/1 with a connection point"
+		diffClose = "Forward_Close reply: a size without an application reply"
+	)
+	recs := recordings(t)
+	mk := func(t *testing.T) *server.Server { return startServer(t) }
+	for _, id := range []string{"logix-discovery", "logix-discovery-write"} {
+		rec, ok := capture.Get(recs, id)
+		if !ok {
+			t.Skipf("%s is not committed: set %s to a directory that holds it", id, capture.LocalEnv)
+		}
+		rs := replayAll(t, rec, mk, func(capture.Conversation) bool { return true })
+		for i, r := range rs {
+			e, _ := rec.Exchange(r.frame)
+			q, err := capture.ParseExplicit(e.Request.Data)
+			if err != nil {
+				continue
+			}
+			a, _ := capture.ParseExplicit(e.Reply.Data)
+			switch req, _ := decode(q.CIP); req.Service {
+			case cip.ServiceForwardOpen:
+				fo, err := cip.DecodeForwardOpen(req.Data, false)
+				if err != nil || fo.Path.String() != "[port 1:0] [class 0x02] [instance 1] [point 1]" || a.CIP[2] != 0 {
+					t.Errorf("%s frame %d: Forward_Open %s, %v, reply % x", id, r.frame, fo.Path, err, a.CIP)
+				}
+				rs[i].diff = diffPoint
+			case cip.ServiceForwardClose:
+				if len(a.CIP) != 14 || a.CIP[12] != 3 {
+					t.Errorf("%s frame %d: Forward_Close reply % x", id, r.frame, a.CIP)
+				}
+				rs[i].diff = diffClose
+			case cip.ServiceUnconnectedSend:
+				rs[i].diff = diffPrivateObject // tag lists and templates
+			default: // connected requests: not sent
+			}
+		}
+		n := check(t, id, rs)
+		if n[""] != 1 || n[diffPoint] != 2 || n[diffClose] != 1 || n[diffPrivateObject] != 10 {
+			t.Errorf("%s: equal %d; differences: %s", id, n[""], summary(n))
+		}
+	}
+}
+
 // The 1756-ENBT/A's ListIdentity answer (unknown_mixed_list-identity-browse-io and
 // unknown_1756-enbt_list-identity): byte for byte, apart from the socket address, with the
 // module's identity and address configured.

@@ -4,9 +4,12 @@ package capture
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"sync"
 )
@@ -24,13 +27,31 @@ type Manifest struct {
 	Examined []Examined `json:"examined"`
 }
 
-// Examined is a file of a source that is not in the corpus.
+// Examined is a file of a source that is not in the corpus. One with an ID
+// was read by the tests of the library before it was left out: what it
+// holds is recorded as for a committed file, and who has the file can
+// repeat the tests (LocalEnv).
 type Examined struct {
 	Source string `json:"source"`
 	Path   string `json:"path"`
 	SHA256 string `json:"sha256"`
 	Why    string `json:"why"`
+
+	ID          string   `json:"id,omitempty"`
+	URL         string   `json:"url,omitempty"`
+	Size        int64    `json:"size,omitempty"`
+	Recorded    string   `json:"recorded,omitempty"`
+	Class       string   `json:"class,omitempty"`
+	Devices     []string `json:"devices,omitempty"`
+	Peers       []string `json:"peers,omitempty"`
+	Operations  []string `json:"operations,omitempty"`
+	Limitations string   `json:"limitations,omitempty"`
 }
+
+// LocalEnv names a directory that holds examined files under their original
+// names. With it, Cached adds the recordings among them (LoadLocal) to the
+// corpus, so that every capture test reads them too.
+const LocalEnv = "ETHERNETIP_LOCAL_CAPTURES"
 
 // Source is one origin of captures.
 type Source struct {
@@ -111,6 +132,49 @@ func Load(dir string) ([]Recording, error) {
 	return out, nil
 }
 
+// LoadLocal reads the examined recordings (an ID, class A to C) of the
+// manifest in the captures directory dir from the directory local. All must
+// be there, with the checksums of the manifest: a run that was asked to
+// read them does not pass without them. Generated files (class D) are not
+// read.
+func LoadLocal(dir, local string) ([]Recording, error) {
+	m, err := ReadManifest(dir)
+	if err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(local)
+	if err != nil {
+		return nil, fmt.Errorf("capture: %s: %w", LocalEnv, err)
+	}
+	defer func() { _ = root.Close() }()
+	var out []Recording
+	for _, x := range m.Examined {
+		if x.ID == "" || x.Class == "D" {
+			continue
+		}
+		b, err := root.ReadFile(path.Base(x.Path))
+		if err != nil {
+			return nil, fmt.Errorf("capture: %s: %w", x.ID, err)
+		}
+		if sum := sha256.Sum256(b); hex.EncodeToString(sum[:]) != x.SHA256 {
+			return nil, fmt.Errorf("capture: %s: not the file of the manifest", x.ID)
+		}
+		convs, err := Read(b)
+		if err != nil {
+			return nil, fmt.Errorf("capture: %s: %w", x.ID, err)
+		}
+		out = append(out, Recording{
+			File: File{
+				ID: x.ID, Source: x.Source, OriginalName: path.Base(x.Path), Path: x.Path, URL: x.URL,
+				SHA256: x.SHA256, Size: x.Size, Recorded: x.Recorded, Class: x.Class,
+				Devices: x.Devices, Peers: x.Peers, Operations: x.Operations, Limitations: x.Limitations,
+			},
+			Conversations: convs,
+		})
+	}
+	return out, nil
+}
+
 // Get returns the recording of the file with manifest ID id.
 func Get(recs []Recording, id string) (Recording, bool) {
 	for _, r := range recs {
@@ -156,7 +220,8 @@ var (
 
 // Cached is Load, read once per directory and process: the tests of a
 // package share the corpus instead of reading its 30 MB for each test. The
-// recordings must not be modified.
+// recordings of LocalEnv follow when it is set. The recordings must not be
+// modified.
 func Cached(dir string) ([]Recording, error) {
 	cacheMu.Lock()
 	defer cacheMu.Unlock()
@@ -164,8 +229,14 @@ func Cached(dir string) ([]Recording, error) {
 		return r, nil
 	}
 	r, err := Load(dir)
-	if err == nil {
-		cache[dir] = r
+	if local := os.Getenv(LocalEnv); err == nil && local != "" {
+		var l []Recording
+		l, err = LoadLocal(dir, local)
+		r = append(r, l...)
 	}
-	return r, err
+	if err != nil {
+		return nil, err
+	}
+	cache[dir] = r
+	return r, nil
 }

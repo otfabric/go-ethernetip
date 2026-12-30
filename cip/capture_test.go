@@ -5,6 +5,7 @@ package cip_test
 import (
 	"bytes"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -140,8 +141,9 @@ func checkRequest(t *testing.T, r capture.Recording, frame int, req cip.Request,
 		*fwd++
 		fo, err := cip.DecodeForwardOpen(req.Data, req.Service == cip.ServiceLargeForwardOpen)
 		enc, err2 := fo.Encode()
-		if err == nil && err2 == nil && !bytes.Equal(enc, req.Data) && len(req.Data) > 22 && r.File.ID == "micrologix-pccc" {
-			// The originator of the MicroLogix file (vendor 0x004D) leaves
+		if err == nil && err2 == nil && !bytes.Equal(enc, req.Data) && len(req.Data) > 22 && (r.File.ID == "micrologix-pccc" || r.File.ID == "malcolm-enip") {
+			// The originator of the MicroLogix file (vendor 0x004D; its
+			// traffic is also in malcolm-enip) leaves
 			// the three reserved octets after the timeout multiplier
 			// non-zero (3d 06 00); they are decoded as reserved and
 			// encoded as zeros.
@@ -214,7 +216,14 @@ func checkResponse(t *testing.T, r capture.Recording, frame int, req cip.Request
 	case cm && req.Service == cip.ServiceForwardClose && resp.OK():
 		fc, _ := cip.DecodeForwardClose(req.Data)
 		fr, err := cip.DecodeForwardCloseReply(resp.Data)
-		if enc, err2 := fr.Encode(); err != nil || err2 != nil || !bytes.Equal(enc, resp.Data) || fr.Triad != fc.Triad {
+		want := resp.Data
+		if len(want) == 10 && want[8] != 0 && strings.HasPrefix(r.File.ID, "logix-discovery") {
+			// This controller names an application reply and sends none; the
+			// size is that of the request's path (3 words).
+			want = append([]byte(nil), want...)
+			want[8] = 0
+		}
+		if enc, err2 := fr.Encode(); err != nil || err2 != nil || !bytes.Equal(enc, want) || fr.Triad != fc.Triad {
 			t.Errorf("%s frame %d: Forward_Close reply %+v, %v %v", r.File.ID, frame, fr, err, err2)
 		}
 	}
