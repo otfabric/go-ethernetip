@@ -5,6 +5,7 @@ package l5x
 import (
 	"errors"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -182,6 +183,67 @@ func TestTypeKinds(t *testing.T) {
 	} {
 		if got := p.TypeKind(name); got != want {
 			t.Errorf("%q: %v, want %v", name, got, want)
+		}
+	}
+}
+
+// Hidden storage is not writable, and what is in a type of a class or family
+// without a known meaning has an unknown access.
+func TestLookupHiddenAndUnrecognized(t *testing.T) {
+	members := `<Members><Member Name="H" DataType="SINT" Hidden="true" ExternalAccess="Read/Write"/><Member Name="B" DataType="BIT" Target="H" BitNumber="1" ExternalAccess="Read/Write"/><Member Name="N" DataType="DINT" ExternalAccess="Read/Write"/></Members></DataType>`
+	p := project(t, types(`<DataType Name="Good" Family="NoFamily" Class="User">`+members+`<DataType Name="Odd" Family="NoFamily" Class="Other">`+members+
+		`<DataType Name="Has" Family="NoFamily" Class="User"><Members><Member Name="O" DataType="Odd" ExternalAccess="Read/Write"/><Member Name="G" DataType="Good" ExternalAccess="Read/Write"/></Members></DataType>`)+
+		tags(`<Tag Name="Good1" TagType="Base" DataType="Good" ExternalAccess="Read/Write" Constant="false"/>`+`<Tag Name="Has1" TagType="Base" DataType="Has" ExternalAccess="Read/Write" Constant="false"/>`+`<Tag Name="A" TagType="Alias" AliasFor="Good1.H" ExternalAccess="Read/Write"/>`))
+	for name, want := range map[string]struct {
+		access, whole    Access
+		hidden, writable bool
+	}{
+		"Good1":     {AccessReadWrite, AccessReadWrite, false, true},
+		"Good1.B":   {AccessReadWrite, AccessReadWrite, false, true},
+		"Good1.H":   {AccessReadWrite, AccessReadWrite, true, false},
+		"Good1.H.1": {AccessReadWrite, AccessReadWrite, true, false},
+		"A":         {AccessReadWrite, AccessReadWrite, true, false},
+		"Has1":      {AccessReadWrite, AccessUnknown, false, false},
+		"Has1.G.N":  {AccessReadWrite, AccessReadWrite, false, true},
+		"Has1.O":    {AccessReadWrite, AccessUnknown, false, false},
+		"Has1.O.N":  {AccessUnknown, AccessUnknown, false, false},
+	} {
+		r, err := p.Lookup("", name)
+		if err != nil || r.Access != want.access || r.Whole != want.whole || r.Hidden != want.hidden || r.Writable() != want.writable {
+			t.Errorf("%s: %s, whole %s, hidden %t, writable %t, %v", name, r.Access, r.Whole, r.Hidden, r.Writable(), err)
+		}
+	}
+	if got := problems(p); len(got) != 1 || got[0] != `warning class-unknown Odd: the class "Other" with the family "NoFamily" has no known meaning` {
+		t.Errorf("%q", got)
+	}
+}
+
+// What a file or a caller writes cannot end a line of a message, nor drive a
+// terminal.
+func TestMessagesAreGraphic(t *testing.T) {
+	const bad = "X&#10;Y&#9;\u202eZ\u009b31m"
+	p := project(t, types(`<DataType Name="T" Family="`+bad+`" Class="`+bad+`"><Members><Member Name="M" DataType="`+bad+`" ExternalAccess="`+bad+`"/></Members></DataType>`)+
+		tags(`<Tag Name="A" TagType="Base" DataType="`+bad+`" ExternalAccess="`+bad+`" Usage="`+bad+`" Constant="`+bad+`"><Data Format="`+bad+`">1</Data></Tag>`+`<Tag Name="B" TagType="Alias" AliasFor="`+bad+`" ExternalAccess="Read/Write"/>`+baseTag("C", "DINT", `Class="`+bad+`"`, "")))
+	var texts []string
+	for _, x := range p.Problems {
+		texts = append(texts, x.Msg)
+	}
+	for _, x := range p.Excluded {
+		texts = append(texts, x.Reason)
+	}
+	for _, name := range []string{"A.x", "A\n\u202e", "B", "A.\x1b[2J"} {
+		_, err := p.Lookup("", name)
+		if err == nil {
+			t.Fatalf("%q was found", name)
+		}
+		texts = append(texts, err.Error())
+	}
+	if len(texts) < 12 {
+		t.Errorf("only %d messages: %q", len(texts), texts)
+	}
+	for _, s := range texts {
+		if strings.ContainsFunc(s, func(r rune) bool { return !strconv.IsGraphic(r) }) {
+			t.Errorf("%q", s)
 		}
 	}
 }

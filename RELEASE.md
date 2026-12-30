@@ -41,6 +41,9 @@ controller. In work: the second milestone of
   comes on top of the checks of `logix.Bind`: a constant, an alias and a tag
   or structure that is Read Only get a binding without a write, and what is
   hidden or unknown gets none.
+- **l5x**: the external access in a data type of a class or family without a
+  known meaning is unknown (`DataType.Recognized`, problem `class-unknown`);
+  a hidden member is marked and not writable (`Reference.Hidden`).
 - **logix**: `BindReadOnly` and `ReadBinding`, a binding that cannot write.
 
 ---

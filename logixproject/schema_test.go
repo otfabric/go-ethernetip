@@ -277,12 +277,15 @@ func TestSelection(t *testing.T) {
 	for name, want := range map[string]error{
 		"X": l5x.ErrNotFound, "Program:Main.O": l5x.ErrNotFound, "Program:None.N": l5x.ErrNotFound, "N.40": l5x.ErrNotFound, "N[1]": l5x.ErrNotFound,
 		"A.Nothing": l5x.ErrNotFound, "Program:Main.S": l5x.ErrUnresolved, "Local:1:I": l5x.ErrUnresolved, "Program:Main": l5x.ErrNotFound, "": l5x.ErrNotFound,
+		// A part that cannot be checked is not taken, whatever is written there.
+		"O.T.PRE": l5x.ErrUnresolved, "In.3": l5x.ErrUnresolved, "In.a b": l5x.ErrUnresolved, "O.T.x\nvar Evil = 1 //": l5x.ErrUnresolved, "Via[": l5x.ErrUnresolved,
+		"Program:.N": l5x.ErrNotFound, "O.": l5x.ErrNotFound, "O.I.X ": l5x.ErrNotFound, "O.I..X": l5x.ErrNotFound, " N": l5x.ErrNotFound, "N.3.0": l5x.ErrNotFound, "N.3x": l5x.ErrNotFound,
 	} {
 		if _, err := FingerprintSelection(p, []string{"N", name}); !errors.Is(err, want) {
 			t.Errorf("%q: %v, want %v", name, err, want)
 		}
 	}
-	for _, name := range []string{"O.T.PRE", "In", "In.3", "O.I.X"} {
+	for _, name := range []string{"O.T", "In", "Via", "O.I.X"} {
 		if _, err := FingerprintSelection(p, []string{name}); err != nil {
 			t.Errorf("%q: %v", name, err)
 		}

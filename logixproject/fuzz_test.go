@@ -53,7 +53,16 @@ func FuzzCompare(f *testing.F) {
 				if _, err := FingerprintSelection(p, []string{name}); err != nil {
 					t.Fatalf("%s: %v", name, err)
 				}
+				// Nothing but the declared name comes back, and what gets a
+				// write is what the file says may be written.
+				code, err := GenerateGo(p, GenerateOptions{Tags: []string{strings.ToUpper(name)}})
+				if one, err1 := GenerateGo(p, GenerateOptions{Tags: []string{name, name}}); err != nil || err1 != nil || !bytes.Equal(code, one) {
+					t.Fatalf("%s: other code in upper case, %v, %v", name, err, err1)
+				}
 				ref, err := p.Lookup(program, tags[i].Name)
+				if bytes.Contains(code, []byte("logix.Bind[")) && (err != nil || !ref.Writable() || tags[i].Kind == l5x.TagAlias) {
+					t.Fatalf("%s gets a write", name)
+				}
 				if d, ok := r.Declaration(DeclaredTag, name); !ok || d.Outcome == Compatible && (err != nil || ref.Access == l5x.AccessUnknown) {
 					t.Fatalf("%s: %+v, %v", name, d, err)
 				}

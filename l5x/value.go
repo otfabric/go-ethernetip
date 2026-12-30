@@ -126,6 +126,7 @@ func (v *Value) Member(name string) (*Value, bool) {
 // refuse makes the value one that was not understood. Nothing of it is left
 // to be used by mistake but its text.
 func (v *Value) refuse(reason string) {
+	reason = message("%s", reason)
 	v.State, v.Kind, v.Reason, v.Items = NotUnderstood, KindNone, reason, nil
 }
 

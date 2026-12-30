@@ -122,9 +122,9 @@ WriteSchema writes the canonical text of the declarations of a project: data typ
 func WriteSelection(w io.Writer, p *l5x.Project, tags []string) error
 ```
 
-WriteSelection writes the canonical text of the tags named, with all aliases on the way to their storage, that storage, and every data type they need. A target that the project excludes is written as excluded. A name is that of a tag ("Speed", "Program:Main.Speed") or of a part of one ("Pump.Speed"), of which the whole tag is taken.
+WriteSelection writes the canonical text of the tags named, with all aliases on the way to their storage, that storage, and every data type they need. A target that the project excludes is written as excluded. A name is that of a tag ("Speed", "Program:Main.Speed") or of a part of one ("Pump.Speed"), of which the whole tag is taken. The case of a name, the zeros before an index and a name given twice make no difference.
 
-It fails with ErrNoSelection without a name, and with [l5x.ErrNotFound](https://pkg.go.dev/github.com/otfabric/go-ethernetip/l5x#ErrNotFound) or [l5x.ErrUnresolved](https://pkg.go.dev/github.com/otfabric/go-ethernetip/l5x#ErrUnresolved) when the project does not declare one.
+It fails with ErrNoSelection without a name, with [l5x.ErrNotFound](https://pkg.go.dev/github.com/otfabric/go-ethernetip/l5x#ErrNotFound) when the project does not declare one, and with [l5x.ErrUnresolved](https://pkg.go.dev/github.com/otfabric/go-ethernetip/l5x#ErrUnresolved) for a part of what it does not describe, such as a member of a TIMER: select the tag.
 
 ## Types
 
@@ -133,7 +133,8 @@ It fails with ErrNoSelection without a name, and with [l5x.ErrNotFound](https://
 ```go
 type Declaration struct {
 	Kind DeclarationKind
-	// Name is the full name as the required project writes it.
+	// Name is the full name as the required project writes it. The name of a
+	// type that is not described can hold any character.
 	Name string
 	// Outcome is the worst of Reasons and of the declarations in Needs.
 	Outcome Outcome

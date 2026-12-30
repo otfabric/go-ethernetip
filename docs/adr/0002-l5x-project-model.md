@@ -281,6 +281,15 @@ section 2):
       the usage Local, by the independent implementations of the interop
       suites and against page 12 of the manual, and not for a parameter.
       `Bind` still has to find the tag in the controller's list.
+    - A hidden member has no binding, by its own name or by an alias, and
+      neither has anything in a type whose class or family has no known
+      meaning. For the latter package `l5x` already gives the access as
+      unknown.
+    - A selection is checked against the declarations and then forgotten:
+      only names of the project are written. A part that the project does
+      not describe is an error, also for the fingerprint of a selection.
+    - Text of a file or a caller is written into comments by one function,
+      which escapes all that is not printable ASCII.
 
 16. **The simulated controller** takes the model, a simulated layout and
     the values that are given. A tag whose type has no layout, an alias

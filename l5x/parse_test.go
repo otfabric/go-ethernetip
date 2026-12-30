@@ -332,6 +332,7 @@ func TestUnknownAttributes(t *testing.T) {
 			`<Tag Name="C" TagType="Consumed" DataType="FOO" ExternalAccess="Read/Write"/>`+
 			`<Tag Name="P" TagType="Produced" DataType="foo" ExternalAccess="Read/Write" Constant="false" Usage="Public"/>`))
 	want := []string{
+		"info class-unknown T: the file does not give the class and the family of the type",
 		"info access-unknown T.M: the file does not give the external access",
 		"info access-unknown A: the file does not give the external access",
 		`warning access-unknown B: the external access "read/write" has no known meaning`,

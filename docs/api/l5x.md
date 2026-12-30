@@ -34,6 +34,9 @@ const (
 	// ProblemUsage: the usage of a tag has no known meaning, or the tag is
 	// an InOut parameter, which stands for a tag that is not read.
 	ProblemUsage = "usage-unknown"
+	// ProblemClass: the class or the family of a data type is absent or has
+	// no known meaning ([DataType.Recognized]).
+	ProblemClass = "class-unknown"
 	// ProblemType: a data type is named and not described. That is so for
 	// predefined, Add-On-Defined and module-defined types, and in a part of
 	// a project.
@@ -174,6 +177,14 @@ func (t *DataType) Member(name string) (*Member, bool)
 ```
 
 Member returns the member called name, without regard to case.
+
+#### func (DataType) Recognized
+
+```go
+func (t *DataType) Recognized() bool
+```
+
+Recognized reports whether the class and the family are known: a type of the user that is a structure or a string type. What another class or family means for a client is not known, and neither is it when the file does not give them. The external access of all that is in such a type is therefore unknown ([Project.Lookup](#func-project-lookup)).
 
 ### type Error
 
@@ -520,10 +531,13 @@ type Reference struct {
 	// Whole is the least of Access and of all members in the value. Only
 	// with it may a structure be read or written as a whole
 	// (1756-PM020H, page 33). It is unknown for a structure of a type that
-	// the file does not describe.
+	// the file does not describe or that is not [DataType.Recognized].
 	Whole Access
 	// Constant is that of the tag. A constant is not to be written.
 	Constant Flag
+	// Hidden says that a member on the way is hidden ([Member.Hidden]): it is
+	// storage for BIT members, and no value for a client.
+	Hidden bool
 }
 ```
 
@@ -543,7 +557,7 @@ Name returns the full name, "Program:Main.Pump.Speed", without aliases.
 func (r *Reference) Writable() bool
 ```
 
-Writable reports whether the file says that a client may write the value as a whole: Whole is Read/Write and the tag is no constant. What the file leaves open is not writable.
+Writable reports whether the file says that a client may write the value as a whole: Whole is Read/Write, the tag is no constant and the value is not hidden. What the file leaves open is not writable.
 
 ### type Severity
 
