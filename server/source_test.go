@@ -244,11 +244,17 @@ func TestTCPShareWithoutIP(t *testing.T) {
 func TestTCPShareFromAccept(t *testing.T) {
 	entered, release := make(chan struct{}, 4), make(chan struct{})
 	var hold, asked atomic.Bool
+	var admitted atomic.Int32
 	auth := func(_ context.Context, op Operation) error {
-		if op.Kind == OpConnection && hold.Load() && remoteIP(op.Peer.Remote) == netip.MustParseAddr("192.0.2.1") {
+		if op.Kind != OpConnection || remoteIP(op.Peer.Remote) != netip.MustParseAddr("192.0.2.1") {
+			return nil
+		}
+		if hold.Load() {
 			asked.Store(true)
 			entered <- struct{}{}
 			<-release
+		} else {
+			admitted.Add(1)
 		}
 		return nil
 	}
@@ -260,6 +266,9 @@ func TestTCPShareFromAccept(t *testing.T) {
 	reg := l.dial(t, s, "192.0.2.1")
 	reg.register()
 	l.dial(t, s, "192.0.2.1")
+	// Without this the Authorizer may be asked about the second connection
+	// only when it holds, and about the third after asked is reset.
+	waitFor(t, "the first two connections admitted", func() bool { return admitted.Load() == 2 })
 	hold.Store(true)
 	l.dial(t, s, "192.0.2.1")
 	<-entered
