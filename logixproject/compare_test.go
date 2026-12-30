@@ -4,8 +4,12 @@ package logixproject
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -53,9 +57,25 @@ func TestCompareWithItself(t *testing.T) {
 		if r.Outcome != want.outcome || len(r.Additional) != 0 || len(r.Declarations) == 0 {
 			t.Errorf("%s: %s, additional %v, %v", name, r.Outcome, r.Additional, reasons(r))
 		}
-		if got := r.OutcomeAccepting(want.codes...); got != Compatible {
+		if got := r.OutcomeAccepting(accept(want.codes...)...); got != Compatible {
 			t.Errorf("%s: %s when %v is accepted: %v", name, got, want.codes, reasons(r))
 		}
+	}
+}
+
+func additions(r *Report) []string {
+	var out []string
+	for _, x := range r.Additional {
+		out = append(out, string(x.Kind)+" "+x.Name)
+	}
+	return out
+}
+
+// A type and a tag of one name are two additions.
+func TestAdditionsWithOneName(t *testing.T) {
+	r := Compare(project(t, ""), project(t, `<DataTypes>`+typeOf("Motor", "")+`</DataTypes><Tags>`+tagOf("motor", "DINT", "")+`</Tags>`))
+	if want := []string{"tag motor", "type Motor"}; !reflect.DeepEqual(additions(r), want) {
+		t.Errorf("%v", additions(r))
 	}
 }
 
@@ -72,16 +92,16 @@ func TestCompareChanges(t *testing.T) {
 	}{
 		"nothing":               {"", "", nil, nil, Compatible},
 		"value and description": {`Value="1200"`, `Value="1"`, nil, nil, Compatible},
-		"another tag":           {`</Tags>`, tagOf("New", "DINT", "") + `</Tags>`, nil, []string{"New"}, Compatible},
-		"another type":          {`</DataTypes>`, typeOf("New", "") + `</DataTypes>`, nil, []string{"New"}, Compatible},
-		"another program":       {`</Programs>`, `<Program Name="New"><Tags>` + tagOf("T", "DINT", "") + `</Tags></Program></Programs>`, nil, []string{"Program:New", "Program:New.T"}, Compatible},
+		"another tag":           {`</Tags>`, tagOf("New", "DINT", "") + `</Tags>`, nil, []string{"tag New"}, Compatible},
+		"another type":          {`</DataTypes>`, typeOf("New", "") + `</DataTypes>`, nil, []string{"type New"}, Compatible},
+		"another program":       {`</Programs>`, `<Program Name="New"><Tags>` + tagOf("T", "DINT", "") + `</Tags></Program></Programs>`, nil, []string{"program Program:New", "tag Program:New.T"}, Compatible},
 		"a part":                {`ContainsContext="false"`, `ContainsContext="true"`, nil, nil, Compatible},
-		"tag gone":              {`<Tag Name="MaxSpeed"`, `<Tag Name="MinSpeed"`, []string{"tag MaxSpeed incompatible missing"}, []string{"MinSpeed"}, Incompatible},
+		"tag gone":              {`<Tag Name="MaxSpeed"`, `<Tag Name="MinSpeed"`, []string{"tag MaxSpeed incompatible missing"}, []string{"tag MinSpeed"}, Incompatible},
 		"tag is safety now":     {`<Tag Name="MaxSpeed"`, `<Tag Class="Safety" Name="MaxSpeed"`, []string{"tag MaxSpeed indeterminate excluded"}, nil, Indeterminate},
 		"program gone": {`<Program Name="Main"`, `<Program Name="Other"`, []string{
 			"program Program:Main incompatible missing", "tag Program:Main.LineSpeed incompatible missing", "tag Program:Main.Step incompatible missing",
 			"tag Program:Main.Hidden incompatible missing", "tag Program:Main.Speed incompatible missing",
-		}, []string{"Program:Other", "Program:Other.Hidden", "Program:Other.LineSpeed", "Program:Other.Speed", "Program:Other.Step"}, Incompatible},
+		}, []string{"program Program:Other", "tag Program:Other.Hidden", "tag Program:Other.LineSpeed", "tag Program:Other.Speed", "tag Program:Other.Step"}, Incompatible},
 		"type of a tag":     {`<Tag Name="MaxSpeed" TagType="Base" DataType="DINT"`, `<Tag Name="MaxSpeed" TagType="Base" DataType="REAL"`, []string{"tag MaxSpeed incompatible type"}, nil, Incompatible},
 		"dimensions":        {`Dimensions="3" Radix`, `Dimensions="4" Radix`, []string{"tag Totals incompatible dimensions"}, nil, Incompatible},
 		"kind":              {`<Tag Name="MaxSpeed" TagType="Base"`, `<Tag Name="MaxSpeed" TagType="Produced"`, []string{"tag MaxSpeed incompatible kind"}, nil, Incompatible},
@@ -105,8 +125,8 @@ func TestCompareChanges(t *testing.T) {
 		"tag is an open alias": {`TagType="Base" DataType="DINT" Radix="Decimal" Constant="true"`, `TagType="Alias" AliasFor="Local:1:I"`, []string{"tag MaxSpeed incompatible kind", "tag MaxSpeed indeterminate alias-target"}, nil, Incompatible},
 		"family":               {`Name="Limits" Family="NoFamily"`, `Name="Limits" Family="StringFamily"`, []string{"type Limits incompatible family"}, nil, Incompatible},
 		"family not told":      {`Name="Limits" Family="NoFamily"`, `Name="Limits"`, []string{"type Limits indeterminate family"}, nil, Indeterminate},
-		"class":                {`Name="Limits" Family="NoFamily" Class="User"`, `Name="Limits" Family="NoFamily" Class="IO"`, []string{"type Limits incompatible family"}, nil, Incompatible},
-		"class not told":       {`Name="Limits" Family="NoFamily" Class="User"`, `Name="Limits" Family="NoFamily"`, []string{"type Limits indeterminate family"}, nil, Indeterminate},
+		"class":                {`Name="Limits" Family="NoFamily" Class="User"`, `Name="Limits" Family="NoFamily" Class="IO"`, []string{"type Limits incompatible class"}, nil, Incompatible},
+		"class not told":       {`Name="Limits" Family="NoFamily" Class="User"`, `Name="Limits" Family="NoFamily"`, []string{"type Limits indeterminate class"}, nil, Indeterminate},
 		"member type":          {memberLow, strings.Replace(memberLow, "REAL", "DINT", 1), []string{"type Limits incompatible members"}, nil, Incompatible},
 		"member dimension":     {memberLow, strings.Replace(memberLow, `"0"`, `"2"`, 1), []string{"type Limits incompatible members"}, nil, Incompatible},
 		"member hidden":        {memberLow, strings.Replace(memberLow, "false", "true", 1), []string{"type Limits incompatible members"}, nil, Incompatible},
@@ -122,15 +142,15 @@ func TestCompareChanges(t *testing.T) {
 			s = strings.Replace(s, "$0", `<Member Name="High" DataType="REAL" Dimension="0" Radix="Float" Hidden="false" ExternalAccess="Read/Write"/>`, 1)
 		}
 		r := Compare(base, parse(t, s))
-		if got := reasons(r); !reflect.DeepEqual(got, tc.want) || r.Outcome != tc.outcome || !reflect.DeepEqual(r.Additional, tc.additional) {
+		if got := reasons(r); !reflect.DeepEqual(got, tc.want) || r.Outcome != tc.outcome || !reflect.DeepEqual(additions(r), tc.additional) {
 			t.Errorf("%s: %s, additional %v\n%s", name, r.Outcome, r.Additional, strings.Join(got, "\n"))
 		}
 		// Nothing makes a certain difference acceptable.
-		if tc.outcome == Incompatible && r.OutcomeAccepting(allCodes...) != Incompatible {
+		if tc.outcome == Incompatible && r.OutcomeAccepting(accept(allCodes...)...) != Incompatible {
 			t.Errorf("%s: a certain difference was accepted", name)
 		}
-		if tc.outcome == Indeterminate && (r.OutcomeAccepting(allCodes...) != Compatible || r.OutcomeAccepting("other") != Indeterminate) {
-			t.Errorf("%s: accepted: %s", name, r.OutcomeAccepting(allCodes...))
+		if tc.outcome == Indeterminate && (r.OutcomeAccepting(accept(allCodes...)...) != Compatible || r.OutcomeAccepting(accept("other")...) != Indeterminate) {
+			t.Errorf("%s: accepted: %s", name, r.OutcomeAccepting(accept(allCodes...)...))
 		}
 		// The other way round, a difference that is certain is certain.
 		if back := Compare(parse(t, s), base); len(tc.additional) == 0 && back.Outcome != tc.outcome && name != "tag is safety now" {
@@ -139,9 +159,15 @@ func TestCompareChanges(t *testing.T) {
 	}
 }
 
-var allCodes = []string{
-	CodeMissing, CodeExcluded, CodeKind, CodeUsage, CodeType, CodeDimensions, CodeAccess, CodeEffectiveAccess, CodeConstant, CodeAlias,
-	CodeMembers, CodeMemberAccess, CodeFamily, CodeNotDescribed, CodeNotSeen, CodeChange,
+var allCodes = ReasonCodes()
+
+// accept accepts codes for every declaration.
+func accept(codes ...string) []Acceptance {
+	out := make([]Acceptance, len(codes))
+	for i, c := range codes {
+		out[i].Code = c
+	}
+	return out
 }
 
 // What a part does not have is not known to be missing; what a whole project
@@ -239,11 +265,11 @@ func TestCompareExcluded(t *testing.T) {
 	if want := []string{"tag S excluded excluded", "program Program:P excluded excluded"}; r.Outcome != Excluded || !reflect.DeepEqual(reasons(r), want) {
 		t.Errorf("%s, %v", r.Outcome, reasons(r))
 	}
-	if r.OutcomeAccepting(allCodes...) != Excluded {
+	if r.OutcomeAccepting(accept(allCodes...)...) != Excluded {
 		t.Error("accepted")
 	}
 	r = Compare(project(t, safety), project(t, `<Tags>`+tagOf("S", "DINT", "")+tagOf("N", "DINT", "")+`</Tags><Programs><Program Name="P"><Tags>`+tagOf("X", "DINT", "")+`</Tags></Program></Programs>`))
-	if want := []string{"N"}; r.Outcome != Excluded || !reflect.DeepEqual(r.Additional, want) {
+	if want := []string{"tag N"}; r.Outcome != Excluded || !reflect.DeepEqual(additions(r), want) {
 		t.Errorf("%s, additional %v", r.Outcome, r.Additional)
 	}
 	r = Compare(project(t, strings.Replace(safety, "<Tags>", "<Tags>"+tagOf("N", "DINT", ""), 1)), project(t, `<Tags>`+tagOf("N", "DINT", "")+`</Tags>`))
@@ -288,5 +314,178 @@ func TestReasonsAreGraphic(t *testing.T) {
 	}
 	if n < 6 {
 		t.Errorf("only %d reasons", n)
+	}
+}
+
+// A reason about a member names it, apart from the message.
+func TestReasonNamesTheMember(t *testing.T) {
+	const low = `<Member Name="Low" DataType="REAL" Dimension="0" Radix="Float" Hidden="false" ExternalAccess="Read/Write"`
+	base := parse(t, readDemo(t))
+	for name, tc := range map[string]struct {
+		to   string
+		want []string
+	}{
+		"type":   {strings.Replace(low, "REAL", "DINT", 1), []string{"members Low"}},
+		"access": {strings.Replace(low, "Read/Write", "None", 1), []string{"member-access Low"}},
+		"name":   {strings.Replace(low, "Low", "Lowest", 1), []string{"members Low", "members Lowest"}},
+	} {
+		d, _ := Compare(base, parse(t, with(t, low, tc.to))).Declaration(DeclaredType, "Limits")
+		var got []string
+		for _, x := range d.Reasons {
+			got = append(got, x.Code+" "+x.Member)
+			if !strings.Contains(x.Msg, x.Member) {
+				t.Errorf("%s: %q is not in %q", name, x.Member, x.Msg)
+			}
+		}
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+	r := Compare(base, parse(t, with(t, `<Tag Name="MaxSpeed"`, `<Tag Name="MinSpeed"`)))
+	if d, _ := r.Declaration(DeclaredTag, "MaxSpeed"); d.Reasons[0].Member != "" {
+		t.Errorf("a tag: %+v", d.Reasons)
+	}
+}
+
+// The inventory has every constant, sorted.
+func TestReasonCodes(t *testing.T) {
+	f, err := parser.ParseFile(token.NewFileSet(), "report.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []string
+	ast.Inspect(f, func(n ast.Node) bool {
+		if v, ok := n.(*ast.ValueSpec); ok && strings.HasPrefix(v.Names[0].Name, "Code") && len(v.Values) == 1 {
+			s, err := strconv.Unquote(v.Values[0].(*ast.BasicLit).Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want = append(want, s)
+		}
+		return true
+	})
+	slices.Sort(want)
+	if got := ReasonCodes(); !slices.Equal(got, want) || len(want) == 0 {
+		t.Errorf("%v, want %v", got, want)
+	}
+}
+
+// Why a declaration is excluded can be told without its text, whichever
+// project excludes it.
+func TestExclusionInReport(t *testing.T) {
+	const program = `<Programs><Program Name="Main" %s><Tags>%s</Tags></Program></Programs>`
+	plain := project(t, `<Tags>`+tagOf("A", "DINT", "")+tagOf("B", "DINT", "")+tagOf("C", "DINT", "")+`</Tags>`+fmt.Sprintf(program, "", tagOf("T", "DINT", "")))
+	left := project(t, `<Tags>`+tagOf("A", "DINT", `Class="Safety"`)+tagOf("B", "DINT", `Class="Other"`)+
+		`<Tag Name="C" TagType="Odd" DataType="DINT"/></Tags>`+fmt.Sprintf(program, `Class="Safety"`, tagOf("T", "DINT", "")))
+	want := map[string]string{"A": l5x.ExcludedSafety, "B": l5x.ExcludedClass, "C": l5x.ExcludedTagType, "Program:Main": l5x.ExcludedSafety, "Program:Main.T": l5x.ExcludedSafety}
+	for name, r := range map[string]*Report{"the other project": Compare(plain, left), "the required one": Compare(left, plain)} {
+		outcome, n := Indeterminate, 5
+		if name == "the required one" {
+			outcome, n = Excluded, 4 // a program that is excluded stands for its tags
+		}
+		got := 0
+		for _, d := range r.Declarations {
+			for _, x := range d.Reasons {
+				if x.Code != CodeExcluded || x.Outcome != outcome || x.Exclusion != want[d.Name] {
+					t.Errorf("%s: %s: %+v, want %s", name, d.Name, x, want[d.Name])
+				}
+				got++
+			}
+		}
+		if got != n {
+			t.Errorf("%s: %d reasons: %v", name, got, reasons(r))
+		}
+	}
+	for _, d := range Compare(plain, project(t, "")).Declarations {
+		for _, x := range d.Reasons {
+			if x.Exclusion != "" {
+				t.Errorf("%s: %+v", d.Name, x)
+			}
+		}
+	}
+}
+
+// What the two sides have is in fields.
+func TestReasonValues(t *testing.T) {
+	value := func(r *Report, code string) string {
+		var out []string
+		for _, d := range r.Declarations {
+			for _, x := range d.Reasons {
+				if x.Code == code {
+					out = append(out, x.Required+" | "+x.Actual)
+				}
+			}
+		}
+		return strings.Join(out, "; ")
+	}
+	const low = `<Member Name="Low" DataType="REAL" Dimension="0"`
+	const maxSpeed = `<Tag Name="MaxSpeed" TagType="Base" DataType="DINT"`
+	base := parse(t, readDemo(t))
+	for name, tc := range map[string]struct{ from, to, code, want string }{
+		"type":             {maxSpeed, strings.Replace(maxSpeed, "DINT", "REAL", 1), CodeType, "DINT | REAL"},
+		"dimensions":       {`Dimensions="3" Radix`, `Dimensions="4 2" Radix`, CodeDimensions, "[3] | [4,2]"},
+		"scalar":           {`Dimensions="3" Radix`, `Radix`, CodeDimensions, "[3] | []"},
+		"access":           {`Constant="true" ExternalAccess="Read/Write"`, `Constant="true" ExternalAccess="Read Only"`, CodeAccess, "Read/Write | Read Only"},
+		"effective access": {`Constant="true" ExternalAccess="Read/Write"`, `Constant="true" ExternalAccess="None"`, CodeEffectiveAccess, "Read/Write | None"},
+		"access open":      {`Constant="true" ExternalAccess="Read/Write"`, `Constant="true"`, CodeAccess, "Read/Write | unknown"},
+		"constant":         {`Constant="true"`, `Constant="false"`, CodeConstant, "yes | no"},
+		"constant open":    {`Constant="true"`, ``, CodeConstant, "yes | unknown"},
+		"kind":             {`<Tag Name="MaxSpeed" TagType="Base"`, `<Tag Name="MaxSpeed" TagType="Produced"`, CodeKind, "base | produced"},
+		"usage":            {`<Tag Name="Step"`, `<Tag Usage="Input" Name="Step"`, CodeUsage, "Local | Input"},
+		"alias":            {`AliasFor="Totals[0]"`, `AliasFor="Totals[1]"`, CodeAlias, "Totals[0] | Totals[1]"},
+		"alias open":       {`AliasFor="Totals[0]"`, `AliasFor="Local:1:I.Data"`, CodeAlias, "Totals[0] | Local:1:I.Data"},
+		"alias, not one":   {maxSpeed, `<Tag Name="MaxSpeed" TagType="Alias" AliasFor="Local:1:I"`, CodeAlias, "MaxSpeed | Local:1:I"},
+		"family":           {`Name="Limits" Family="NoFamily"`, `Name="Limits" Family="StringFamily"`, CodeFamily, "NoFamily | StringFamily"},
+		"class":            {`Name="Limits" Family="NoFamily" Class="User"`, `Name="Limits" Family="NoFamily" Class="IO"`, CodeClass, "User | IO"},
+		"member":           {low, strings.Replace(low, `"0"`, `"2"`, 1), CodeMembers, "REAL | REAL[2]"},
+		"member renamed":   {low, strings.Replace(low, "Low", "Least", 1), CodeMembers, "REAL | ;  | REAL"},
+		"missing":          {maxSpeed, strings.Replace(maxSpeed, "MaxSpeed", "Other", 1), CodeMissing, " | "},
+	} {
+		if got := value(Compare(base, parse(t, with(t, tc.from, tc.to))), tc.code); got != tc.want {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+// An acceptance can be for one declaration: that of a predefined type leaves a
+// type that is missing by mistake open.
+func TestAcceptOneDeclaration(t *testing.T) {
+	p := project(t, `<Tags>`+tagOf("Delay", "TIMER", "")+tagOf("Count", "DINT", "")+tagOf("Lost", "Recipe", "")+`</Tags>`)
+	r := Compare(p, p)
+	all := func(names ...string) []Acceptance {
+		var out []Acceptance
+		for _, n := range names {
+			out = append(out, Acceptance{Code: CodeNotDescribed, Name: n})
+		}
+		return out
+	}
+	for name, tc := range map[string]struct {
+		by   []Acceptance
+		want Outcome
+	}{
+		"nothing":           {nil, Indeterminate},
+		"one of two":        {all("TIMER"), Indeterminate},
+		"both":              {all("timer", "Recipe"), Compatible},
+		"every one":         {accept(CodeNotDescribed), Compatible},
+		"the tag's name":    {all("Delay", "Lost"), Indeterminate},
+		"another code":      {[]Acceptance{{Code: CodeMissing, Name: "TIMER"}, {Code: CodeNotDescribed, Name: "Recipe"}}, Indeterminate},
+		"no code":           {[]Acceptance{{}, {Name: "TIMER"}}, Indeterminate},
+		"kind":              {[]Acceptance{{Code: CodeNotDescribed, Kind: DeclaredType}}, Compatible},
+		"kind and name":     {[]Acceptance{{CodeNotDescribed, DeclaredType, "TIMER"}, {CodeNotDescribed, DeclaredType, "Recipe"}}, Compatible},
+		"kind of another":   {[]Acceptance{{Code: CodeNotDescribed, Kind: DeclaredTag}}, Indeterminate},
+		"an empty codelist": {[]Acceptance{}, Indeterminate},
+	} {
+		if got := r.OutcomeAccepting(tc.by...); got != tc.want || r.Outcome != Indeterminate {
+			t.Errorf("%s: %s, want %s", name, got, tc.want)
+		}
+	}
+	// Not a certain difference, nor what is excluded.
+	gone := Compare(p, project(t, `<Tags>`+tagOf("Delay", "TIMER", "")+`</Tags>`))
+	if got := gone.OutcomeAccepting(Acceptance{Code: CodeMissing, Kind: DeclaredTag, Name: "Count"}, Acceptance{Code: CodeNotDescribed}); got != Incompatible {
+		t.Errorf("a missing tag was accepted: %s", got)
+	}
+	safe := project(t, `<Tags>`+tagOf("Stop", "DINT", `Class="Safety"`)+`</Tags>`)
+	if got := Compare(safe, safe).OutcomeAccepting(Acceptance{Code: CodeExcluded, Name: "Stop"}); got != Excluded {
+		t.Errorf("only excluded: %s", got)
 	}
 }

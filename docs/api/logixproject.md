@@ -39,11 +39,13 @@ const (
 	// CodeAlias: what an alias stands for.
 	CodeAlias = "alias-target"
 	// CodeMembers: the members of a type, with type, size and place of a
-	// bit; CodeMemberAccess: their external access; CodeFamily: whether it
-	// is a string type, and its class.
+	// bit; CodeMemberAccess: their external access.
 	CodeMembers      = "members"
 	CodeMemberAccess = "member-access"
-	CodeFamily       = "family"
+	// CodeFamily: whether a type is a string type; CodeClass: whose type it
+	// is, as the file says it ("User").
+	CodeFamily = "family"
+	CodeClass  = "class"
 	// CodeNotDescribed: a type that the file names and does not describe.
 	CodeNotDescribed = "type-not-described"
 	// CodeNotSeen: a type that no tag of the controller shows.
@@ -108,6 +110,14 @@ The generated functions have the defaults of Bind, which compares the types, not
 
 The output is formatted and deterministic: the same declarations give the same source, in whatever order the file has them.
 
+### func ReasonCodes
+
+```go
+func ReasonCodes() []string
+```
+
+ReasonCodes returns all codes of a [Reason](#type-reason), sorted. Which outcome comes with a code depends on what the two sides tell: [Reason](#type-reason) has it.
+
 ### func WriteSchema
 
 ```go
@@ -127,6 +137,34 @@ WriteSelection writes the canonical text of the tags named, with all aliases on 
 It fails with ErrNoSelection without a name, with [l5x.ErrNotFound](https://pkg.go.dev/github.com/otfabric/go-ethernetip/l5x#ErrNotFound) when the project does not declare one, and with [l5x.ErrUnresolved](https://pkg.go.dev/github.com/otfabric/go-ethernetip/l5x#ErrUnresolved) for a part of what it does not describe, such as a member of a TIMER: select the tag.
 
 ## Types
+
+### type Acceptance
+
+```go
+type Acceptance struct {
+	// Code is that of the reasons ([ReasonCodes]).
+	Code string
+	// Kind and Name limit it to the reasons of one declaration, or of all
+	// with the name when Kind is empty. Without a name it is for every
+	// declaration: [CodeNotDescribed] then also covers a data type that is
+	// missing by mistake, and with the name TIMER only the predefined one.
+	Kind DeclarationKind
+	Name string
+}
+```
+
+Acceptance is something that cannot be verified and that a caller answers for ([Report.OutcomeAccepting](#func-report-outcomeaccepting)).
+
+### type Addition
+
+```go
+type Addition struct {
+	Kind DeclarationKind
+	Name string
+}
+```
+
+Addition is a declaration that is not required and is there. A type and a tag can have the same name.
 
 ### type Declaration
 
@@ -222,9 +260,24 @@ String returns the outcome in lower case.
 ```go
 type Reason struct {
 	Outcome Outcome
-	// Code is one of the Code constants.
+	// Code is one of the Code constants; [ReasonCodes] has them all.
 	Code string
-	Msg  string
+	// Member is the member of the data type that it is about, empty when it
+	// is about the declaration as a whole.
+	Member string
+	// Exclusion is the code of the exclusion ([l5x.Exclusion]) for
+	// [CodeExcluded], whichever side leaves the declaration out.
+	Exclusion string
+	// Required and Actual are what the two sides have, where the reason is
+	// about something that both can have: a type ("DINT"), dimensions
+	// ("[10,2]", "[]" for a single value), an access ("Read/Write",
+	// "unknown"), a constant ("yes", "no", "unknown"), a kind, a usage, a
+	// class or family, the storage of an alias, or what a member is ("DINT[4]").
+	// Empty: that side has or tells nothing. They are as the file or the
+	// controller writes them and can hold any character.
+	Required, Actual string
+	// Msg says it all in words, for people.
+	Msg string
 }
 ```
 
@@ -241,9 +294,9 @@ type Report struct {
 	// Declarations are the declarations that are required: data types by
 	// name, then programs and tags in the order of the file.
 	Declarations []*Declaration
-	// Additional are the names of programs, tags and types that only the
-	// other side has. They are not required and change no outcome.
-	Additional []string
+	// Additional are the programs, tags and types that only the other side
+	// has. They are not required and change no outcome.
+	Additional []Addition
 }
 ```
 
@@ -284,9 +337,9 @@ Declaration returns the result for a declaration, with its name as written.
 #### func (Report) OutcomeAccepting
 
 ```go
-func (r *Report) OutcomeAccepting(codes ...string) Outcome
+func (r *Report) OutcomeAccepting(accepted ...Acceptance) Outcome
 ```
 
-OutcomeAccepting returns what the outcome of the report would be if the caller answered for what could not be verified for the codes given: for example CodeConstant and CodeMemberAccess, which no controller tells. A difference that is certain cannot be accepted.
+OutcomeAccepting returns what the outcome of the report would be if the caller answered for some of what could not be verified: for example CodeConstant and CodeMemberAccess, which no controller tells. A difference that is certain cannot be accepted.
 
 What is accepted is an assumption of the caller and no verified fact. The report does not change and keeps every reason. The result permits nothing: it is no ground for a write, and does not replace the checks of [logix.Bind](https://pkg.go.dev/github.com/otfabric/go-ethernetip/logix#Bind).

@@ -73,7 +73,9 @@ func WriteSchema(w io.Writer, p *l5x.Project) error {
 			s.addTag(pr.Name, &pr.Tags[j])
 		}
 	}
-	s.needed = s.excluded
+	for name := range s.excluded {
+		s.needed[name] = true
+	}
 	return s.write(w, nil)
 }
 
@@ -181,7 +183,7 @@ type schema struct {
 	undescribed map[string]l5x.TypeKind
 	tags        map[string]scopedTag
 	programs    map[string]bool
-	excluded    map[string]bool
+	excluded    map[string]*l5x.Exclusion
 	// needed are the excluded names that are to be written.
 	needed map[string]bool
 }
@@ -194,15 +196,15 @@ type scopedTag struct {
 func newSchema(p *l5x.Project) *schema {
 	return &schema{
 		p: p, types: map[string]*l5x.DataType{}, undescribed: map[string]l5x.TypeKind{},
-		tags: map[string]scopedTag{}, programs: map[string]bool{}, excluded: excludedNames(p), needed: map[string]bool{},
+		tags: map[string]scopedTag{}, programs: map[string]bool{}, excluded: exclusions(p), needed: map[string]bool{},
 	}
 }
 
-// excludedNames returns the names a project leaves out, in lower case.
-func excludedNames(p *l5x.Project) map[string]bool {
-	names := make(map[string]bool, len(p.Excluded))
+// exclusions returns what a project leaves out, by name in lower case.
+func exclusions(p *l5x.Project) map[string]*l5x.Exclusion {
+	names := make(map[string]*l5x.Exclusion, len(p.Excluded))
 	for i := range p.Excluded {
-		names[lower(p.Excluded[i].Name)] = true
+		names[lower(p.Excluded[i].Name)] = &p.Excluded[i]
 	}
 	return names
 }
@@ -275,7 +277,7 @@ func (s *schema) follow(program, name string) {
 // notes that the selection needs what is excluded.
 func (s *schema) leftOut(program, tag string) bool {
 	for _, full := range []string{lower(fullName(program, tag)), lower(fullName(program, ""))} {
-		if s.excluded[full] {
+		if s.excluded[full] != nil {
 			s.needed[full] = true
 			return true
 		}

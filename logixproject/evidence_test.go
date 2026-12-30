@@ -29,8 +29,8 @@ func TestNothingComparedIsNotCompatible(t *testing.T) {
 	} {
 		p := project(t, tc.content)
 		for side, r := range map[string]*Report{"controller": compareWith(t, c, p), "project": Compare(p, project(t, ""))} {
-			if r.Outcome != tc.want || r.OutcomeAccepting(allCodes...) != tc.want {
-				t.Errorf("%s, %s: %s, and %s when all is accepted", name, side, r.Outcome, r.OutcomeAccepting(allCodes...))
+			if r.Outcome != tc.want || r.OutcomeAccepting(accept(allCodes...)...) != tc.want {
+				t.Errorf("%s, %s: %s, and %s when all is accepted", name, side, r.Outcome, r.OutcomeAccepting(accept(allCodes...)...))
 			}
 		}
 	}

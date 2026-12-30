@@ -633,8 +633,8 @@ func (d *reader) program(el xml.StartElement, u Use) error {
 	if pr.Name, err = d.required(el, ""); err != nil {
 		return err
 	}
-	if why := class(el, "program"); why != "" {
-		return d.exclude(pr.Name, "", why)
+	if code, why := class(el, "program"); code != "" {
+		return d.exclude(pr.Name, "", code, why)
 	}
 	err = d.children(nil, func(el xml.StartElement) error {
 		switch name(el) {
@@ -657,27 +657,27 @@ func (d *reader) program(el xml.StartElement, u Use) error {
 	return nil
 }
 
-// class returns why a tag or program is left out because of its class, "" if
-// it is not. A project without safety does not write the attribute.
-func class(el xml.StartElement, what string) string {
+// class returns the code and the reason of a tag or program that is left out
+// because of its class, "" if it is not. A project without safety does not write the attribute.
+func class(el xml.StartElement, what string) (code, why string) {
 	switch s, ok := lookupAttr(el, "Class"); {
 	case !ok || s == "Standard":
-		return ""
+		return "", ""
 	case s == "Safety":
-		return "a safety " + what
+		return ExcludedSafety, "a safety " + what
 	default:
-		return fmt.Sprintf("the class %.64q has no known meaning", s)
+		return ExcludedClass, fmt.Sprintf("the class %.64q has no known meaning", s)
 	}
 }
 
 // exclude lists a tag or program that is left out and reads past it. Its name
 // stays taken: link compares it with those that are kept.
-func (d *reader) exclude(program, tag, reason string) error {
+func (d *reader) exclude(program, tag, code, reason string) error {
 	full := scoped(program, tag)
 	if _, ok := d.p.excluded[fold(full)]; ok {
 		return d.fail(ErrInvalid, full, "the name is used twice in its scope")
 	}
-	d.p.Excluded = append(d.p.Excluded, Exclusion{Name: full, Reason: reason, Line: d.line()})
+	d.p.Excluded = append(d.p.Excluded, Exclusion{Name: full, Code: code, Reason: reason, Line: d.line()})
 	d.p.excluded[fold(full)] = reason
 	return d.discard()
 }
@@ -692,8 +692,8 @@ func (d *reader) tag(el xml.StartElement, program string, u Use, to *[]Tag) erro
 		return err
 	}
 	where := scoped(program, t.Name)
-	if why := class(el, "tag"); why != "" {
-		return d.exclude(program, t.Name, why)
+	if code, why := class(el, "tag"); code != "" {
+		return d.exclude(program, t.Name, code, why)
 	}
 	switch kind := attr(el, "TagType"); kind {
 	case "Base":
@@ -704,7 +704,7 @@ func (d *reader) tag(el xml.StartElement, program string, u Use, to *[]Tag) erro
 	case "Consumed":
 		t.Kind = TagConsumed
 	default:
-		return d.exclude(program, t.Name, fmt.Sprintf("the tag type %.64q has no known meaning", kind))
+		return d.exclude(program, t.Name, ExcludedTagType, fmt.Sprintf("the tag type %.64q has no known meaning", kind))
 	}
 	for _, a := range []struct {
 		to  *string

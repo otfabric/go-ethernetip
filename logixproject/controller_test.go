@@ -112,20 +112,25 @@ func compareWith(t testing.TB, d client.Doer, p *l5x.Project) *Report {
 	return r
 }
 
-// What a type of an unknown class is cannot be accepted with the rest that a
-// controller does not tell.
+// What a type of an unknown class or family is cannot be accepted with the
+// rest that a controller does not tell, and each has its own code.
 func TestControllerUnknownClass(t *testing.T) {
-	p := parse(t, strings.ReplaceAll(readDemo(t), `<DataType Name="Limits" Family="NoFamily" Class="User">`, `<DataType Name="Limits" Family="NoFamily" Class="X&#10;Y">`))
 	_, d := serve(t, demoTemplates(), demoTags())
-	r := compareWith(t, d, p)
-	limits, ok := r.Declaration(DeclaredType, "Limits")
-	if !ok || !slices.ContainsFunc(limits.Reasons, func(x Reason) bool {
-		return x.Outcome == Indeterminate && x.Code == CodeFamily && x.Msg == `the class "X\nY" with the family "NoFamily" has no known meaning`
-	}) {
-		t.Errorf("%+v", limits)
-	}
-	if got := r.OutcomeAccepting(append([]string{CodeMissing}, untold...)...); got != Indeterminate {
-		t.Errorf("accepted: %s", got)
+	for _, tc := range []struct{ family, class, code, other, value, msg string }{
+		{"NoFamily", "X&#10;Y", CodeClass, CodeFamily, "X\nY", `the class "X\nY" has no known meaning`},
+		{"Odd", "User", CodeFamily, CodeClass, "Odd", `the family "Odd" has no known meaning`},
+	} {
+		p := parse(t, strings.ReplaceAll(readDemo(t), `<DataType Name="Limits" Family="NoFamily" Class="User">`, `<DataType Name="Limits" Family="`+tc.family+`" Class="`+tc.class+`">`))
+		r := compareWith(t, d, p)
+		limits, ok := r.Declaration(DeclaredType, "Limits")
+		if !ok || !slices.ContainsFunc(limits.Reasons, func(x Reason) bool {
+			return x.Outcome == Indeterminate && x.Code == tc.code && x.Required == tc.value && x.Msg == tc.msg
+		}) || slices.ContainsFunc(limits.Reasons, func(x Reason) bool { return x.Code == tc.other }) {
+			t.Errorf("%s: %+v", tc.code, limits)
+		}
+		if got := r.OutcomeAccepting(accept(append([]string{CodeMissing}, untold...)...)...); got != Indeterminate {
+			t.Errorf("%s: accepted: %s", tc.code, got)
+		}
 	}
 }
 
@@ -156,10 +161,10 @@ func TestCompareControllerThatFits(t *testing.T) {
 	if got := reasons(r); r.Outcome != Indeterminate || !reflect.DeepEqual(got, demoReasons()) || len(r.Additional) != 0 {
 		t.Errorf("%s, additional %v\n%s", r.Outcome, r.Additional, strings.Join(got, "\n"))
 	}
-	if got := r.OutcomeAccepting(untold...); got != Indeterminate { // Secret and Hidden
+	if got := r.OutcomeAccepting(accept(untold...)...); got != Indeterminate { // Secret and Hidden
 		t.Errorf("accepting what no controller tells: %s", got)
 	}
-	if got := r.OutcomeAccepting(append([]string{CodeMissing}, untold...)...); got != Compatible {
+	if got := r.OutcomeAccepting(accept(append([]string{CodeMissing}, untold...)...)...); got != Compatible {
 		t.Errorf("accepting the hidden tags as well: %s", got)
 	}
 	if got := outcomeOf(t, r, DeclaredController, ""); got != Compatible {
@@ -185,6 +190,27 @@ func TestCompareControllerDifferences(t *testing.T) {
 			return tm, tags
 		}
 	}
+	values := map[string]string{ // what the project requires | what the controller has
+		"type":             "DINT | REAL",
+		"alias type":       "DINT | INT",
+		"structure":        "DINT | Limits",
+		"no structure":     "Motor | DINT",
+		"other structure":  "Motor | Limits",
+		"no string":        "STRING | Limits",
+		"dimensions":       "[3] | [4]",
+		"no dimensions":    "[3] | []",
+		"more dimensions":  "[3] | [3,1]",
+		"access":           "Read/Write | Read Only",
+		"tag gone":         "|",
+		"member type":      "Current REAL | DINT",
+		"member structure": "Limit Limits | DINT",
+		"member name":      "Amps  | REAL; Current REAL |",
+		"member size":      "Hours INT[4] | INT[3]",
+		"member no array":  "Hours INT[4] | INT",
+		"bit":              "Faulted BIT at bit 1 of ZZZZZZZZZZMotor1 | BIT at bit 2 of ZZZZZZZZZZMotor1",
+		"bit of another":   "Faulted BIT at bit 1 of ZZZZZZZZZZMotor1 | BIT at bit 1 of another member",
+		"inner type":       "High REAL | DINT",
+	}
 	for name, tc := range map[string]struct {
 		change     func([]logix.Template, []demoTag) ([]logix.Template, []demoTag)
 		want       []string
@@ -201,8 +227,8 @@ func TestCompareControllerDifferences(t *testing.T) {
 		"access":           {tag("LineSpeed", func(x *demoTag) { x.access = logix.AccessReadOnly }), []string{"tag LineSpeed incompatible access"}, nil},
 		"more access":      {tag("Produced", func(x *demoTag) { x.access = logix.AccessReadWrite }), []string{"tag Produced incompatible access"}, nil},
 		"hidden is listed": {tag("Secret", func(x *demoTag) { x.access = logix.AccessReadOnly }), []string{"tag Secret incompatible access", "tag Secret indeterminate constant"}, nil},
-		"program tag gone": {tag("Program:Main.Step", func(x *demoTag) { x.name = "Program:Main.Stop" }), []string{"tag Program:Main.Step incompatible missing"}, []string{"Program:Main.Stop"}},
-		"tag gone":         {tag("Setpoint", func(x *demoTag) { x.name = "Setpoint2" }), []string{"tag Setpoint incompatible missing"}, []string{"Setpoint2"}},
+		"program tag gone": {tag("Program:Main.Step", func(x *demoTag) { x.name = "Program:Main.Stop" }), []string{"tag Program:Main.Step incompatible missing"}, []string{"tag Program:Main.Stop"}},
+		"tag gone":         {tag("Setpoint", func(x *demoTag) { x.name = "Setpoint2" }), []string{"tag Setpoint incompatible missing"}, []string{"tag Setpoint2"}},
 		"tag hidden":       {tag("Setpoint", func(x *demoTag) { x.access = logix.AccessNone }), []string{"tag Setpoint incompatible missing"}, nil},
 		// What the list says about an alias is not documented: no difference is certain.
 		"alias type":       {tag("PumpSpeed", func(x *demoTag) { x.typ = cip.TypeINT }), []string{"tag PumpSpeed indeterminate type"}, nil},
@@ -225,7 +251,7 @@ func TestCompareControllerDifferences(t *testing.T) {
 		"additional": {func(tm []logix.Template, tags []demoTag) ([]logix.Template, []demoTag) {
 			rw := logix.AccessReadWrite
 			return tm, append(tags, demoTag{"New", cip.TypeDINT, 0, nil, rw}, demoTag{"Local:1:I", cip.TypeDINT, 0, nil, rw}, demoTag{"Program:Other.X", cip.TypeDINT, 0, nil, rw})
-		}, nil, []string{"New", "Program:Other", "Program:Other.X"}},
+		}, nil, []string{"tag New", "program Program:Other", "tag Program:Other.X"}},
 	} {
 		tm, tags := tc.change(demoTemplates(), demoTags())
 		_, c := serve(t, tm, tags)
@@ -237,10 +263,20 @@ func TestCompareControllerDifferences(t *testing.T) {
 				got = append(got, x)
 			}
 		}
-		slices.Sort(r.Additional)
+		var sides []string
+		for _, d := range r.Declarations {
+			for _, x := range d.Reasons {
+				if x.Outcome == Incompatible || x.Code == CodeType {
+					sides = append(sides, strings.TrimSpace(x.Member+" "+x.Required+" | "+x.Actual))
+				}
+			}
+		}
+		if want, ok := values[name]; ok && strings.Join(sides, "; ") != want {
+			t.Errorf("%s: %q, want %q", name, strings.Join(sides, "; "), want)
+		}
 		want := slices.Clone(tc.want)
 		want = slices.DeleteFunc(want, func(x string) bool { return slices.Contains(old, x) })
-		if !reflect.DeepEqual(got, want) || !reflect.DeepEqual(r.Additional, tc.additional) {
+		if !reflect.DeepEqual(got, want) || !reflect.DeepEqual(additions(r), tc.additional) {
 			t.Errorf("%s: additional %v\n%s", name, r.Additional, strings.Join(got, "\n"))
 		}
 		outcome := Indeterminate
@@ -343,7 +379,7 @@ func TestCompareControllerReadsAgain(t *testing.T) {
 	must(t, ts.AddTag("B", cip.TypeDINT))
 	r, err := CompareController(testContext(t), lc, project(t, `<Tags>`+tagOf("B", "DINT", "")+`</Tags>`))
 	must(t, err)
-	if want := []string{"A"}; r.Outcome != Indeterminate || !reflect.DeepEqual(r.Additional, want) {
+	if want := []string{"tag A"}; r.Outcome != Indeterminate || !reflect.DeepEqual(additions(r), want) {
 		t.Errorf("%s, %v, additional %v", r.Outcome, reasons(r), r.Additional)
 	}
 
@@ -396,7 +432,7 @@ func TestCompareControllerChanges(t *testing.T) {
 	if want := []string{"controller  indeterminate change-mark"}; !reflect.DeepEqual(reasons(r), want) || r.Outcome != Indeterminate {
 		t.Errorf("no mark: %s %v", r.Outcome, reasons(r))
 	}
-	if r.OutcomeAccepting(CodeChange) != Indeterminate {
+	if r.OutcomeAccepting(accept(CodeChange)...) != Indeterminate {
 		t.Error("nothing compared, and the missing mark accepted")
 	}
 	// Errors are not results.
@@ -476,7 +512,85 @@ func TestCompareControllerOddities(t *testing.T) {
 		return resp, err
 	}}
 	r := compareWith(t, member, parse(t, readDemo(t)))
-	if d, _ := r.Declaration(DeclaredType, "Motor"); d.Outcome != Incompatible || !strings.Contains(d.Reasons[1].Msg, "Faulted twice") {
+	if d, _ := r.Declaration(DeclaredType, "Motor"); d.Outcome != Incompatible || d.Reasons[1].Member != "Faulted" || !strings.Contains(d.Reasons[1].Msg, "Faulted is twice") {
 		t.Errorf("a member twice: %+v", d.Reasons)
+	}
+}
+
+// A template that the comparison needs and cannot read is an error and no
+// result. One that would only name what differs is not read at all: the
+// difference is reported, with the number of the template.
+func TestCompareControllerTemplateFails(t *testing.T) {
+	tm := demoTemplates()
+	// With the STRING first, the tag list needs no other type in Motor.
+	tm[1].Members[6], tm[1].Members[7] = tm[1].Members[7], tm[1].Members[6]
+	timer := logix.Template{ID: 0xF83, Name: "TIMER", Handle: 0x0F83, Size: 4, Members: []logix.Member{atom("PRE", cip.TypeDINT, 0, 0)}}
+	rw := logix.AccessReadWrite
+	_, c := serve(t, append(tm, timer), append(demoTags(), demoTag{"T1", 0, 0xF83, nil, rw}, demoTag{"T2", 0, 0xF83, nil, rw}))
+	broken := errors.New("broken")
+	reads := 0
+	with := doer{c, func(req cip.Request, resp cip.Response, err error) (cip.Response, error) {
+		// Limits, a member of Motor, and TIMER.
+		if reflect.DeepEqual(req.Path, cip.ObjectPath(0x6C, 0x200)) || reflect.DeepEqual(req.Path, cip.ObjectPath(cip.ClassTemplate, 0xF83)) {
+			reads++
+			return cip.Response{}, broken
+		}
+		return resp, err
+	}}
+	motor := func(member string) string {
+		return `<DataTypes>` + typeOf("Limits", "") + typeOf("Motor", member) + `</DataTypes><Tags>` + tagOf("Fans", "Motor", `Dimensions="2"`) + `</Tags>`
+	}
+	for name, content := range map[string]string{
+		"additional member": motor(""), "type of a member": motor(memberOf("Limit", "DINT", "")),
+		"tags": `<Tags>` + tagOf("T1", "DINT", "") + tagOf("T2", "REAL", "") + `</Tags>`,
+	} {
+		reads = 0
+		r, err := CompareController(testContext(t), logix.NewClient(with), project(t, content))
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		differences := 0
+		for _, d := range r.Declarations {
+			for _, x := range d.Reasons {
+				if x.Outcome == Incompatible && strings.HasPrefix(x.Actual, "structure 0x0") {
+					differences++
+				}
+			}
+		}
+		want := 1
+		if name == "tags" {
+			want = 2
+		}
+		if r.Outcome != Incompatible || differences != want || reads != 0 {
+			t.Errorf("%s: %s, %d differences with a number, %d reads", name, r.Outcome, differences, reads)
+		}
+	}
+	p := project(t, motor(memberOf("Limit", "Limits", "")))
+	if r, err := CompareController(testContext(t), logix.NewClient(with), p); r != nil || !errors.Is(err, broken) || strings.Contains(err.Error(), "tag ") {
+		t.Errorf("needed: %v, %v", r, err)
+	}
+}
+
+// What a member is that only the controller has.
+func TestCompareControllerAdditionalMembers(t *testing.T) {
+	tm, tags := demoTemplates(), demoTags()
+	tm[1].Members[5].Type = logix.NewAtomicType(cip.TypeDWORD, 1, 0) // Hours: an array of BOOL is listed as DWORDs
+	p := project(t, `<DataTypes>`+typeOf("Motor", memberOf("Current", "INT", `Dimension="2"`))+`</DataTypes><Tags>`+tagOf("Fans", "Motor", `Dimensions="2"`)+`</Tags>`)
+	_, c := serve(t, tm, tags)
+	d, ok := compareWith(t, c, p).Declaration(DeclaredType, "Motor")
+	if !ok {
+		t.Fatal("no type Motor")
+	}
+	got := map[string]string{}
+	for _, x := range d.Reasons {
+		if x.Code == CodeMembers {
+			got[x.Member] = x.Required + " | " + x.Actual
+		}
+	}
+	for name, want := range map[string]string{"Running": " | BOOL at bit 0", "Hours": " | BOOL[128]", "Limit": " | Limits", "Current": "INT[2] | REAL"} {
+		if got[name] != want {
+			t.Errorf("%s: %q, want %q (%v)", name, got[name], want, got)
+		}
 	}
 }

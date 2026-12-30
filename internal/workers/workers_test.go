@@ -314,12 +314,19 @@ func TestAbandonAfterWait(t *testing.T) {
 // hook it reports nothing.
 func TestOverrunReported(t *testing.T) {
 	got := make(chan time.Duration, 4)
-	previous := SetOverrunHook(func(d time.Duration) { got <- d })
+	reported := make(chan struct{}, 4)
+	previous := SetOverrunHook(func(d time.Duration) { got <- d; reported <- struct{}{} })
 	t.Cleanup(func() { SetOverrunHook(previous) })
 	var g Group
 	w := g.Add()
 	go func() {
-		time.Sleep(OverrunAfter + 50*time.Millisecond)
+		// The worker ends after the report, however late a slow machine lets
+		// Wait look, and stays for some more looks: they report nothing.
+		select {
+		case <-reported:
+			time.Sleep(20 * pollInterval)
+		case <-time.After(30 * time.Second):
+		}
 		g.Done(w)
 	}()
 	if n := g.Wait(expired()); n != 0 {

@@ -20,6 +20,20 @@ The format is described by Rockwell Automation publication 1756-RM014. The eleme
 
 ```go
 const (
+	// ExcludedSafety: a safety tag or program.
+	ExcludedSafety = "safety"
+	// ExcludedClass: the class of a tag or program has no known meaning, so
+	// it is not known not to be a safety part.
+	ExcludedClass = "class-unknown"
+	// ExcludedTagType: the kind of a tag has no known meaning.
+	ExcludedTagType = "tag-type-unknown"
+)
+```
+
+Codes of an [Exclusion](#type-exclusion).
+
+```go
+const (
 	// ProblemRevision: no export of this software revision is among the
 	// tests of the package.
 	ProblemRevision = "untested-revision"
@@ -80,6 +94,16 @@ var (
 	ErrUnresolved = errors.New("l5x: not described by the file")
 )
 ```
+
+## Functions
+
+### func ExclusionCodes
+
+```go
+func ExclusionCodes() []string
+```
+
+ExclusionCodes returns all codes of an [Exclusion](#type-exclusion), sorted.
 
 ## Types
 
@@ -223,7 +247,10 @@ Unwrap returns the sentinel error.
 type Exclusion struct {
 	// Name is the full name, "Program:Main.Speed" for a tag of a program and
 	// "Program:Main" for a program.
-	Name   string
+	Name string
+	// Code is one of the Excluded constants, and Reason says it in words;
+	// [ExclusionCodes] has them all.
+	Code   string
 	Reason string
 	Line   int
 }
@@ -381,8 +408,11 @@ WithLimits replaces the limits. A field that is not positive keeps its default.
 ```go
 type Problem struct {
 	Severity Severity
-	// Code is one of the Problem constants.
+	// Code is one of the Problem constants; [ProblemCodes] has them all.
 	Code string
+	// Type is the data type that is not described, for [ProblemType]. A type
+	// is listed once, where the file names it first.
+	Type string
 	// Where is the full name of the tag, type or member it is about.
 	Where string
 	Msg   string
@@ -391,6 +421,35 @@ type Problem struct {
 ```
 
 Problem is something the project does not tell, or tells in a way that is not understood.
+
+#### func (Problem) Unresolved
+
+```go
+func (p *Problem) Unresolved() bool
+```
+
+Unresolved reports whether the problem leaves a declaration open ([ProblemCode](#type-problemcode)). A code that is not known does.
+
+### type ProblemCode
+
+```go
+type ProblemCode struct {
+	Code string
+	// Unresolved: a declaration is left open by such a problem. The others
+	// are notes, which leave every declaration as it is.
+	Unresolved bool
+}
+```
+
+ProblemCode is a code of a [Problem](#type-problem) with what it means for the project.
+
+#### func ProblemCodes
+
+```go
+func ProblemCodes() []ProblemCode
+```
+
+ProblemCodes returns all codes of a [Problem](#type-problem), sorted.
 
 ### type Program
 

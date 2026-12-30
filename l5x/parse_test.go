@@ -278,10 +278,10 @@ func TestLeftOut(t *testing.T) {
 		t.Errorf("descriptions %q, %q", p.Controller.Description, p.Programs[0].Description)
 	}
 	want := []Exclusion{
-		{"S", "a safety tag", 1},
-		{"N", `the tag type "" has no known meaning`, 1},
-		{"G", `the tag type "Ghost" has no known meaning`, 1},
-		{"Program:Safe", "a safety program", 1},
+		{"S", ExcludedSafety, "a safety tag", 1},
+		{"N", ExcludedTagType, `the tag type "" has no known meaning`, 1},
+		{"G", ExcludedTagType, `the tag type "Ghost" has no known meaning`, 1},
+		{"Program:Safe", ExcludedSafety, "a safety program", 1},
 	}
 	if !reflect.DeepEqual(p.Excluded, want) {
 		t.Errorf("excluded %v", p.Excluded)
@@ -447,8 +447,8 @@ func TestUnknownClass(t *testing.T) {
 	p := project(t, tags(baseTag("A", "DINT", `Class="safety"`, "")+baseTag("B", "DINT", `Class=""`, "")+baseTag("C", "DINT", `Class="Standard"`, ""))+
 		`<Programs><Program Name="M" Class="Other"/></Programs>`)
 	want := []Exclusion{
-		{"A", `the class "safety" has no known meaning`, 1}, {"B", `the class "" has no known meaning`, 1},
-		{"Program:M", `the class "Other" has no known meaning`, 1},
+		{"A", ExcludedClass, `the class "safety" has no known meaning`, 1}, {"B", ExcludedClass, `the class "" has no known meaning`, 1},
+		{"Program:M", ExcludedClass, `the class "Other" has no known meaning`, 1},
 	}
 	if !reflect.DeepEqual(p.Excluded, want) || len(p.Tags) != 1 || len(p.Programs) != 0 {
 		t.Errorf("%+v", p.Excluded)

@@ -152,7 +152,8 @@ types `Timer`, `Counter` and `Control` for the predefined structures; the errors
 `Parse(reader, WithLimits)` → `Project` (`Complete`, `Type`, `TypeKind`,
 `Program`, `Tag`, `Lookup`) with its `Source`, `Controller`, `DataType`,
 `Member`, `Program`, `Tag` (`TagKind`, `Usage`, `Access`, `Flag`),
-`Component`, `Exclusion`, `Skipped` and `Problem`; `Reference` (`Name`,
+`Component`, `Exclusion` (with the `Excluded...` codes, all in `ExclusionCodes`), `Skipped` and `Problem`
+(`ProblemCodes` has all codes and says which leave a declaration open, `Problem.Unresolved` one of them); `Reference` (`Name`,
 `Writable`); `Value` (`Bool`, `Int`, `Uint`, `Real`, `Str`, `Member`) with
 its `State` (`NotGiven`, `Given`, `Partial`, `NotUnderstood`) and `Item`;
 `Limits`, `DefaultLimits`; the errors `ErrSyntax`, `ErrUnsupported`,
@@ -164,8 +165,10 @@ reads are safe while nobody changes it. See [docs/L5X.md](docs/L5X.md).
 
 `Compare(required, actual)` and `CompareController(ctx, logixClient,
 required)` → `Report` (`Outcome`, `Declarations`, `Additional`;
-`Declaration`, `OutcomeAccepting`) with its `Declaration` (`DeclarationKind`,
-`Needs`), `Reason` and the `Code...` constants; `Outcome` (`Indeterminate`,
+`Declaration`, `OutcomeAccepting` with an `Acceptance` each) with its
+`Declaration` (`DeclarationKind`, `Needs`), `Addition`, `Reason` (`Member`,
+`Exclusion`, `Required`, `Actual`) and the `Code...` constants, all in
+`ReasonCodes`; `Outcome` (`Indeterminate`,
 `Compatible`, `Incompatible`, `Excluded`). `Fingerprint`,
 `FingerprintSelection`, `WriteSchema`, `WriteSelection`, `SchemaVersion`;
 `ErrNoSelection`. `GenerateGo(project, GenerateOptions)` → Go source with

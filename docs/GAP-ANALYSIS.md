@@ -242,7 +242,7 @@ an independent engine in the harness, **doc** a vector from 1756-PM020H,
 
 | ID | Gap | Size | Milestone |
 |---|---|---|---|
-| C1 | `project inspect`, `validate`, `diff` | M | M2 |
+| C1 | `project inspect`, `validate`, `compare` | M | M2 |
 | C2 | `generate go --project` | S | M2 |
 | C3 | Several tags in one command, with one outcome each | S | M1 |
 | C4 | `adapter --project --scenario --check` | M | M3 |
