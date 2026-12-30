@@ -83,6 +83,20 @@ func TestTypedAccessToServers(t *testing.T) {
 				if v, err := b.Read(ctx); err != nil || v != 42 {
 					t.Fatalf("%d %v", v, err)
 				}
+				if name == "libplctag" {
+					// ab_server has no attribute 10: the binding reads,
+					// and writes only when told to leave it to the server.
+					record(t, "Logix write to a tag of unknown access: refused before it is sent", "go->ref", name, "ab_server answers 0x14 for the external access; written WithoutAccessCheck")
+					if err := b.Write(ctx, -77); !errors.Is(err, logix.ErrAccess) || logix.OutcomeOf(err) != logix.OutcomeNotSent {
+						t.Fatalf("a write to a tag of unknown access: %v", err)
+					}
+					if v, err := b.Read(ctx); err != nil || v != 42 {
+						t.Fatalf("%d %v after the refused write", v, err)
+					}
+					if b, err = logix.Bind[int32](ctx, c, "Counter", logix.WithoutChangeCheck(), logix.WithoutAccessCheck()); err != nil {
+						t.Fatal(err)
+					}
+				}
 				if err := b.Write(ctx, -77); err != nil {
 					t.Fatal(err)
 				}

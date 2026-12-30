@@ -2,8 +2,7 @@
 
 ## v0.22.0
 
-**Status:** draft
-
+**Date:** 2026-12-30
 **Previous release:** v0.21.0
 
 ## Summary
@@ -23,7 +22,11 @@ one outcome each. The first milestone of
   layout comes from the controller's template; an ambiguous one is refused,
   and so are the structures 1756-PM020H does not allow to be accessed as a
   whole, unless they are bound `ByMember`. `WriteMembers` writes the
-  members named. `Timer`, `Counter` and `Control` for the predefined
+  members named. A binding writes only a tag whose external access the
+  controller gives as Read/Write; any other, unknown included, is refused
+  before anything is sent (`WithoutAccessCheck` for a target that does not
+  tell it). The low-level writes are unchanged: the controller enforces the
+  access. `Timer`, `Counter` and `Control` for the predefined
   structures. New errors: `ErrMismatch` (`MismatchError`), `ErrAccess`,
   `ErrChanged`.
 - **logix**: change detection with class 0xAC (`ReadChangeMark`,
@@ -35,9 +38,8 @@ one outcome each. The first milestone of
   sent and one whose fate is unknown (`ErrOutcomeUnknown`), which is never
   repeated; `Poll`.
 - **logix**: `Browse` lists the tags of the controller and all programs with
-  their kind; `WithExternalAccess` adds the external access. A `Binding` of
-  such a client writes only a tag that is Read/Write, not one whose access
-  has a value of unknown meaning.
+  their kind; `WithExternalAccess` adds the external access to it and to
+  `ListTags`.
 - **logix**: the emulation serves class 0xAC (`ChangeMark`) and an external
   access per tag (`SetAccess`).
 
@@ -56,10 +58,13 @@ one outcome each. The first milestone of
   against the emulation, and this client against cB-Sigma's enip, with
   members of nested structures, structures as a whole, program tags and a
   read-only tag; Go types and several tags against the four Logix servers;
-  a write that gologix leaves without an answer is reported as unknown.
-- Not tested against an independent server: change detection. cpppo 6.1.0
-  has class 0xAC but leaves the number of attributes (1756-PM020H, page 52)
-  out of its answer, which is refused; the others have no such object.
+  a write that gologix leaves without an answer is reported as unknown, and
+  one to ab_server, which does not tell the access of a tag, is not sent.
+- Change detection rests on the manual, the recorded answers of a 1756-L63
+  and the emulation. No live run against an independent implementation: cpppo
+  6.1.0 has class 0xAC but leaves the number of attributes (1756-PM020H,
+  page 52) out of its answer, which is refused; the others have no such
+  object.
 - enip v0.2.1 answers a member of an array element from another element, with
   success ([cB-Sigma/enip#11](https://github.com/cB-Sigma/enip/issues/11)).
   The test holds that wrong answer apart from the passes and fails

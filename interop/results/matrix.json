@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-30T12:52:16Z",
+  "generated": "2026-12-30T14:49:05Z",
   "images": {
     "cbsigma": "{\"adapter\":\"cbsigma\",\"adapterVersion\":\"v0.11.0\",\"contract\":\"1.1\",\"upstream\":\"cB-Sigma/enip\",\"upstreamRevision\":\"49d9fb246a82c8d3cd2d54e31a93b9b12ed642ef\",\"upstreamVersion\":\"0.2.1\"}",
     "cpppo": "{\"adapter\": \"cpppo\", \"adapterVersion\": \"v0.11.0\", \"contract\": \"1.1\", \"upstream\": \"cpppo\", \"upstreamRevision\": \"88b20c22c9fed40cc19ef8e8d88534906348f06a\", \"upstreamVersion\": \"6.1.0\"}",
@@ -2195,6 +2195,14 @@
       "reference": "libplctag",
       "status": "pass",
       "test": "TestGoClientToReferenceServers/libplctag/logix/Logix_tag_list_(0x55)"
+    },
+    {
+      "feature": "Logix write to a tag of unknown access: refused before it is sent",
+      "direction": "go-\u003eref",
+      "reference": "libplctag",
+      "status": "pass",
+      "test": "TestTypedAccessToServers/libplctag/Bind",
+      "note": "ab_server answers 0x14 for the external access; written WithoutAccessCheck"
     },
     {
       "feature": "Multiple Service Packet",

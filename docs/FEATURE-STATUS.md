@@ -42,8 +42,8 @@ Status words, as in INTEROPERABILITY.md:
 | Logix tags: read, write, fragmented, read-modify-write, tag list, templates | Interop verified | client and emulation; the emulation holds tags and templates only |
 | Logix Go types by member (`Bind` with `ByMember`), several tags with one outcome each (`ReadTags`, `WriteTags`) | Interop verified | against cB-Sigma's enip |
 | Logix Go types, whole structure (`Bind`) | Tested | the octets of the examples of 1756-PM020H (pages 48 to 50, 61, 62) and the emulation; cB-Sigma's enip with the `logix-engineering` fixture |
-| Logix change detection (class 0xAC) | Tested | the recorded answers of a 1756-L63 and the emulation; no reference has a usable one (cpppo 6.1.0 leaves the number of attributes out of its answer) |
-| Logix external access in the tag list (`WithExternalAccess`) | Interop verified | read/write only: no fixture has a read-only tag |
+| Logix change detection (class 0xAC) | Tested | specification, recorded answers of a 1756-L63 and the emulation; **no live run against an independent implementation** ([evidence](LOGIX.md#changes-of-the-controller)) |
+| Logix external access in the tag list (`WithExternalAccess`), and the check before a binding's write | Interop verified | read/write, read-only (cB-Sigma's enip) and a server that does not tell it (ab_server); no reference has a value of unknown meaning |
 | Logix polling (`Poll`) | Tested | |
 | Instance addressing (Symbol object) | Implemented | emulation only |
 | Logix I/O module tag names (`Local:1:I.Data[0]`) | Implemented | sent as one symbol, as pycomm3 and libplctag do; no controller recording or interop peer with module tags |

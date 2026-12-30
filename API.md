@@ -127,7 +127,7 @@ WithMaxTagListReplies, WithMaxTagListData, WithMaxTemplateReplies)` with `Read`,
 `WriteResult`), `Outcome` and `OutcomeOf` (`OutcomeWritten`,
 `OutcomeRefused`, `OutcomeNotSent`, `OutcomeUnknown`), `Poll` → `Round`;
 `Bind[T]` → `*Binding[T]` (`Tag`, `Read`, `Write`, `WriteMembers`) with the
-`BindOption`s `ByMember` and `WithoutChangeCheck`, and the
+`BindOption`s `ByMember`, `WithoutChangeCheck` and `WithoutAccessCheck`, and the
 types `Timer`, `Counter` and `Control` for the predefined structures; the errors `ErrTagName`,
 `ErrType`, `ErrMismatch` (`MismatchError`), `ErrAccess`, `ErrChanged`,
 `ErrNoChangeMark` and `ErrOutcomeUnknown`;

@@ -105,7 +105,10 @@ Deferred out of M1, open and not covered by any figure:
    (L9).
 8. Comparison of two projects and of a project with a controller;
    schema fingerprint (L9).
-9. Go code from a project (L10).
+9. Go code from a project (L10). It binds with the defaults of `Bind`: the
+   checks of the type, of changes and of the external access. Doing without
+   one of them is a choice of the caller, visible in the caller's code, and
+   never generated.
 10. ethernetipctl: `project` commands, `generate go` (C1, C2).
 
 **M3**
