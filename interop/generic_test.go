@@ -689,6 +689,7 @@ func serverCases(t *testing.T, name, dir, host string, c *caps, fx fixtureDoc) {
 		}
 	})
 	step("Logix bit write (Read Modify Write Tag)", "readModifyWrite", func(t *testing.T) {
+		hasTag(t, "Flags")
 		if r := nodeClient(t, "write-bit", "--host", host, "--tag", "Flags.4", "--type", "DINT", "--values", "1", "--route", "1/0"); !r.ok() || r.num("status") != 0 {
 			t.Fatalf("%v", r)
 		}
