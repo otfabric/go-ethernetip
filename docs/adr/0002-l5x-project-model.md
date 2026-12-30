@@ -1,6 +1,8 @@
 # ADR 0002: A controller project from an L5X file, as declarations
 
-- **Status:** Proposed. Nothing in this record is implemented.
+- **Status:** Accepted on 2026-12-30, with the maintainer's amendments, which
+  are part of the text below. Points 1 to 12 are implemented by package `l5x`
+  but for the simulated layout; 13 to 16 are not implemented.
 - **Date:** 2026-12-30
 - **Deciders:** the maintainer
 - **Supersedes:** nothing.
@@ -22,19 +24,33 @@ controller.
 What is known, and from where ([GAP-ANALYSIS.md](../GAP-ANALYSIS.md),
 section 2):
 
-- The reference manual of the format, 1756-RM014, **was not read**:
-  Rockwell's literature site refuses automated downloads. This record is
-  built on three exports of Studio 5000 34, 35 and 36
-  ([testdata/l5x](../../testdata/l5x/README.md)) and on 1756-PM020H for
-  the side of the controller. Points that need the manual are marked
-  **open**.
+- The reference manual of the format is 1756-RM014, revision D of September
+  2025. Rockwell's literature site refuses automated downloads, so **it was
+  not read as a whole here**. The maintainer read two of its pages in an
+  index of the document and gave their content: the order in which the forms
+  of a value count (page 42), and when the decorated form is left out and
+  how forces appear in it (page 46). The extracts of a search engine say the
+  same of the order. What is built on these pages says so.
+- The rest rests on exports of Studio 5000: three are fixtures
+  ([testdata/l5x](../../testdata/l5x/README.md)), ten more in public
+  repositories (revisions 30 to 38) were read once. For the side of the
+  controller it is 1756-PM020H, accepted by the maintainer as the working
+  source. Whether revision I of that manual changes something used here is
+  not assessed: it could not be obtained either.
 - An export says which members a data type has, in which order, and which
   BOOLs share which hidden SINT. It has **no offsets**, no size and no
   structure handle. 1756-PM020H has examples of layouts and no general
   rule ([L5X-MAPPING.md](../L5X-MAPPING.md)).
-- A tag in an export has up to three forms of its value. In the export of
-  version 35 one REAL is `2.09999990e+000` in the form L5K and `2.1` in
-  the decorated form: the forms are not always the same text.
+- A tag in an export has up to three forms of its value: raw, L5K and
+  decorated, in this order. On import each replaces what the one before it
+  said, so the decorated form counts most (1756-RM014, page 42). It can be
+  absent: a tag with more than 100 KB of decorated data may be exported
+  without it (page 46). In the export of version 35 one REAL is
+  `2.09999990e+000` in the form L5K and `2.1` in the decorated form.
+- A program has local tags and parameters (Input, Output, InOut, Public).
+  They differ in who reaches them and in storage: an InOut parameter is
+  passed by reference and has no external access of its own (1756-RM094 and
+  1756-PM021, by the extracts of a search engine; not read as a whole).
 - A value in an export is the value of the project at the time of the
   export. It is no measurement, and no proof of what a controller holds.
 - The exports differ: a controller export (`TargetType="Controller"`,
@@ -51,6 +67,11 @@ section 2):
    `server`, and they do not import it. A file is data: the package does
    no I/O beyond the reader it is given. EDS stays in `eds`: an EDS file
    describes a device, an L5X file a controller project.
+
+   What needs both a project and a controller (points 14 to 16) lives in
+   **packages above both**, which import `l5x` and `logix`. Neither of these
+   two imports the other, directly or through a third. The name of the first
+   such package is decided with its implementation.
 2. **It reads, and never writes, an L5X file.**
 
 ### What is accepted
@@ -61,21 +82,29 @@ section 2):
    34.01, 35.00, 36.00) is read and reported as **not tested**.
 4. **A controller export is a project. Any other export is a part.** The
    kind is taken from `TargetType` and `ContainsContext`, and each
-   element keeps whether it was the target or context. A part is never
+   element keeps whether it was the target or context. A file is a whole
+   project only when it **says so**: its target is a controller,
+   `ContainsContext` is `false`, and nothing in it is marked otherwise.
+   When one of these is absent or has no known meaning, the file is a part,
+   and that is reported. A part is never
    presented as a project: a type or a tag that it names and does not
-   contain is listed as unresolved, with the place in the file. *Open:*
-   the complete list of target types and what each may leave out.
+   contain is listed as unresolved, with the place in the file. The list of
+   target types is open, and nothing depends on it: a type of export that is
+   not known is a part.
 5. Read are: the name, processor type and revision of the controller;
    user-defined data types with all members, the hidden ones too;
    controller tags and program tags of the kinds Base and Alias, with
-   data type, dimensions, radix, external access, constant and
-   description; the values of point 9; the names of programs, Add-On
-   Instructions and modules.
+   data type, dimensions, radix, usage, external access, constant and
+   description; the declarations of produced and consumed tags, which have
+   the same form in an export; the values of point 9; the names of
+   programs, Add-On Instructions and modules.
 6. **Not read, and counted in the result:** routines, rungs and any
-   logic; forces; safety parts (`Class="Safety"`), which are listed as
-   excluded; produced and consumed tags beyond their name; encoded
-   (source-protected) content; trends, tasks and the configuration of
-   modules. Nothing is executed and nothing is guessed from logic.
+   logic; forces, those written beside a decorated value included; safety
+   parts (`Class="Safety"`) and parts of a class or kind with no known
+   meaning, which are listed as excluded; what a produced
+   or consumed tag is connected with; encoded (source-protected) content;
+   trends, tasks and the configuration of modules. Nothing is executed and
+   nothing is guessed from logic.
 7. **Limits**, each with a default, an error of its own and a test at
    and over it: the size of the file, the depth of elements, the number
    of types, members, tags, array elements and bytes of values, the
@@ -87,25 +116,41 @@ section 2):
 8. **One model of declarations.** A project has data types and scopes
    (the controller and each program). A scope has tags. A name is kept as
    written; lookups ignore case, as a controller does. The same name in
-   the controller scope and in a program is two tags.
-9. **A value has one of three states: given, not given, not
-   understood.** Only the decorated form (`Format="Decorated"`) and, for
-   string types, the string form are read. A tag with only another form
-   is "not understood", with the form as the reason. A tag without data
-   is "not given". Neither is ever a zero. *Open:* which form counts when
-   two disagree; until 1756-RM014 is read, the other forms are not
-   compared and the result says so.
+   the controller scope and in a program is two tags. The same name twice
+   in one scope is a contradiction, and the file is refused; **a tag or
+   program that is excluded keeps its name taken**. The **usage** of a
+   program tag is kept, and a tag of a program is not taken for a parameter
+   or the reverse. That a program tag is declared does not say that a client
+   reaches it: 1756-PM020H says no (page 12), the references do.
+9. **A value has a state: given, not given, not understood, or partial**
+   for a structure or an array of which something is known and something is
+   not. Only the decorated form and, for string types, the string form are
+   read. Raw and L5K are recognised and not read: a tag that has only these
+   is "not understood", with their names as the reason. A decorated value
+   counts over the other forms, as the format says; a file in which another
+   form follows it is not understood. What is absent or not understood is
+   **never a zero**, and a partial value never initialises the whole: each
+   part keeps its own state. A value of a type that the file does not
+   describe is at most partial, because nobody can say what is missing.
 10. **Access is the most restrictive one on the way.** A tag and each
     member have Read/Write, Read Only or None. What a path may do is the
     least of the tag and every member on it. A constant is never written.
     A whole structure cannot be read when a member is None, and cannot be
     written when a member is Read Only or None (1756-PM020H, page 33).
+    An access that is absent or has no known meaning is **unknown**, never
+    Read/Write, and unknown permits nothing. The same holds for the constant.
+    The access of an InOut parameter is unknown whatever the file says, and
+    so is that of a tag whose usage has no known meaning. This holds along
+    the whole way: for a member of it, for an alias of it, and for an alias
+    that has such a usage itself.
 11. **An alias is another name for a piece of storage.** `AliasFor` is
     resolved to a tag, a member, an element or a bit. An alias of an
     alias is followed up to the limit; a circle is an error. The access
     of an alias is the least of its own and of its target. An alias of a
     tag of a module (`Local:1:I.Data.0`) is kept as unresolved, since the
-    file does not have that storage.
+    file does not have that storage. A controller lists an alias as a tag;
+    that its name and type fit **does not show that it shares the storage**
+    the file says, and nothing reports it as verified.
 12. **Declarations and layout are two things.** The model has no
     offsets. A layout is a separate value that says where it comes from:
     - **device**: the templates that a controller gave;
@@ -116,29 +161,90 @@ section 2):
     A type with a member that no rule covers has no simulated layout, and
     says which member. No offset is derived in silence, and a simulated
     layout is never called the layout of a controller.
-13. **A schema fingerprint**: SHA-256 over a canonical form of the
-    declarations that a binding depends on (types with all members and
-    bit hosts, tags with scope, type, dimensions, access, constant and
-    alias target). Values, descriptions and dates are not in it. It tells
-    whether two projects declare the same; it is **no identity of a
-    build** of a controller, and no document calls it one.
+13. **A schema fingerprint**: SHA-256 over a canonical text of the
+    declarations, written `l5x1:` and the digest in hexadecimal. `1` is the
+    version of the canonical text. Any change of the text for the same
+    declarations is a new version, and fingerprints of different versions
+    are not comparable, which is not the same as different. The text of
+    version 1:
+
+    - UTF-8, one declaration in a line that ends with LF, fields separated
+      by a tab, every field that comes from the file quoted as a Go string.
+      The first line is `otfabric-l5x-schema`, `1`, `complete` or `part`,
+      and `all` or `selection`: a part never has the fingerprint of a whole
+      project.
+    - Names are in lower case, because a controller ignores case. Two names
+      that are then equal in one scope are refused by the reader, so none
+      are lost.
+    - First the types, sorted by name, each with its family and class, since
+      a string type and a structure with the same members are not the same;
+      after each, its members **in the
+      order of the file**, the hidden ones too, with type, dimension, access,
+      hidden, host and bit. The order of the members is a part of a type; the
+      order of types, programs and tags in the file is not.
+    - Then the tags of the controller, then those of each program sorted by
+      its name; in a scope sorted by name, with kind, usage, type,
+      dimensions, access and constant **as declared**, and for an alias the
+      full name of its target. The access that is left on the way through
+      aliases and members is not written: it follows from these.
+    - What is not known is written as `unknown`, and an alias that is not
+      resolved with its target as written and the word `unresolved`. A type
+      that is named and not described has a line `undescribed`; an excluded
+      tag or program a line `excluded`. So a file that says less has another
+      fingerprint than one that says more.
+    - A **selection** of tags has these tags, the targets of its aliases and
+      all types they need, directly or not, and the names selected. Its
+      fingerprint is never compared with that of a whole project.
+    - Not in it: values, descriptions, radix, the name of the controller,
+      its processor and revisions, dates, the role in the export, anything
+      about the file.
+
+    It tells whether two projects declare the same; it is **no identity of a
+    build** of a controller, and no document calls it one. What is unknown,
+    undescribed or excluded in two projects with the same fingerprint is
+    equally unknown in both, and **not shown to be the same**: the comparison
+    of point 14 still reports it as indeterminate or excluded. Fixed vectors
+    and a change of each kind of declaration are part of its tests.
 
 ### What uses the model
 
-14. **Comparison with a controller** takes the model and what the
-    controller says (tag list, templates), and gives differences by tag
-    and member: missing, another type, other dimensions, another member
-    list, another bit host. A project that changed and still fits is
-    accepted. The result says "fits", never "the same build".
+14. **Comparison**, of two projects or of a project with what a controller
+    says (tag list, templates), gives an outcome for each declaration and one
+    for the whole:
+
+    | Outcome | Meaning |
+    |---|---|
+    | compatible | what is declared and can be compared agrees |
+    | incompatible | a difference is certain: missing in a whole project or in a complete list, another type, other dimensions, another member list, another bit host, a hidden tag that is listed |
+    | indeterminate | it cannot be verified: the target of an alias, the access of a single member, a constant, an access that is unknown on one side, a type that is not described, a declaration that is missing where one side is a part |
+    | excluded | outside what is compared: safety parts, tags of modules |
+
+    Declared and effective access are compared and reported apart: the first
+    is what stands beside a name, the second what is left through aliases
+    and members.
+
+    One incompatible declaration makes the whole incompatible; without one,
+    an indeterminate declaration makes it indeterminate. **Indeterminate is
+    never reported as compatible**, and what was not compared is listed. A
+    project that changed and still fits is compatible: the result never says
+    "the same build".
 15. **Generated Go code** has the declarations and typed names, and uses
-    the same checked binding as hand-written code. It has no offsets and
-    no codec of its own: before the first value it is compared with the
-    templates of the device. A name that the project makes read-only gets
-    a type without a write.
+    the same checked binding as hand-written code (`logix.Bind`) with its
+    defaults: the checks of the type, of changes and of the external access.
+    It never opts out of one. It has no offsets and no codec of its own. The
+    access in the project comes on top: a name without Read/Write, or with an
+    access that is unknown, gets a type without a write, and so does a
+    constant. **An alias gets no write** until it can be established that it
+    is safe. A tag of a program gets a binding only where the access to it is
+    established; else its declaration alone is generated.
 16. **The simulated controller** takes the model, a simulated layout and
     the values that are given. A tag whose type has no layout, an alias
     without storage and a value that was not understood are left out and
-    listed. Its identity says that it is simulated.
+    listed. Its identity says that it is simulated. With a project it admits
+    only the clients that are named; `ethernetipctl adapter` without one
+    keeps its behaviour. The layout rules start from the examples of
+    1756-PM020H and the recorded templates, in M3; a member kind without
+    evidence is refused.
 
 ## Consequences
 
@@ -151,8 +257,12 @@ section 2):
   work; the documents have to say that it is a simulation.
 - Types with members outside the rules cannot be simulated at first. The
   list of such members is the worklist for more evidence.
-- The open points need 1756-RM014. Until then the package reports what
-  it did not compare.
+- A comparison often ends as indeterminate, because a controller does not
+  tell what an alias stands for or what a member permits. That is less
+  pleasant than "fits", and true.
+- Without the whole of 1756-RM014, an element or attribute that no export
+  showed is not known. The package counts what it skips, so that this is
+  seen.
 
 ## Alternatives
 
@@ -169,13 +279,17 @@ section 2):
 - **Everything in `logix`.** `logix` speaks to controllers. A file
   reader in it would give every user of tag services an XML parser.
 
-## Open, for the maintainer
+## Decided by the maintainer on 2026-12-30
 
-1. The manuals 1756-RM014, 1756-PM004 and 1756-RM094, and
-   `TypeEncode_CIPRW.pdf`, as files: this record is amended once they are
-   read (points 4 and 9).
-2. Whether the three exports may be committed as fixtures, with their
-   notices (two MIT, one Apache-2.0).
-3. Whether the rules of a simulated layout may start from the examples
-   of 1756-PM020H and the recorded templates alone, with every other
-   member kind refused until evidence is added.
+1. 1756-PM020H from the pinned module is accepted as the working source.
+2. The three exports are committed after a check of their licences, notices
+   and content ([testdata/l5x](../../testdata/l5x/README.md)). The schema file
+   with a Rockwell copyright notice is not copied.
+3. Simulated layouts start from the evidence there is, in M3, and refuse what
+   it does not cover.
+4. M2 is four pull requests: the reader; comparison and fingerprint; Go code;
+   the commands of ethernetipctl. Simulation and layouts are not in it.
+
+Open: 1756-RM014, 1756-PM021, 1756-RM094, revision I of 1756-PM020 and
+`TypeEncode_CIPRW.pdf` as files, to check the points above against the whole
+text.

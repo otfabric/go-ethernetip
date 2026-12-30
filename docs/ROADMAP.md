@@ -1,8 +1,8 @@
 # Roadmap: engineering workflows for Rockwell Logix
 
-Proposed on 2026-12-30; the maintainer started M1 the same day. ADR 0002 is
-reviewed before M2; the [decisions](#decisions-for-the-maintainer) below are
-open unless marked.
+Proposed on 2026-12-30. The maintainer accepted M1 as closed and approved
+ADR 0002 with amendments the same day; M2 is in work. The
+[decisions](#decisions-for-the-maintainer) are answered below.
 The baseline behind it is
 [GAP-ANALYSIS.md](GAP-ANALYSIS.md); the first design is
 [ADR 0002](adr/0002-l5x-project-model.md).
@@ -45,7 +45,7 @@ exact commit, the independent evidence, what differs and what is left.
 |---|---|---|---|
 | M0 (done) | Baseline | — | [go-ethernetip#88](https://github.com/otfabric/go-ethernetip/pull/88) |
 | M1 (done on 2026-12-30, see [acceptance](#acceptance-of-m1)) | Checked access to tags | L1 to L8, C3, H1 to H7 | A Go type is compared with the controller before the first value, a change is noticed before a write, several tags have one outcome each |
-| M2 | Project from L5X, Go code | L9, L10, C1, C2 | `inspect`, `validate`, `diff` and generated Go code from a project |
+| M2 (in work) | Project from L5X, Go code | L9, L10, C1, C2 | `inspect`, `validate`, `compare` and generated Go code from a project |
 | M3 | Simulated controller, image | L11, L12, C4 to C7, H8 | A controller from a project and a scenario; the same simulated controller read by independent clients and by generated code |
 | M4 | Snapshots, guides | L13, C8 | Data of chosen tags saved, compared and checked against a project; three guides |
 | M5 | Gaps with evidence, hardening, freeze | From the list of that time | A hardening round over the three repositories; then the API is frozen |
@@ -124,14 +124,17 @@ Deferred out of M1, open and not covered by any figure:
 
 **M2**
 
-7. `l5x`: reader, limits, the three states of a value, aliases, access
-   (L9).
-8. Comparison of two projects and of a project with a controller;
-   schema fingerprint (L9).
+7. `l5x`: reader, limits, the states of a value, aliases, access (L9).
+   Done with its pull request; [L5X.md](L5X.md).
+8. Comparison of two projects and of a project with a controller, with the
+   outcomes compatible, incompatible, indeterminate and excluded; schema
+   fingerprint (L9). It decides the name of the package above `l5x` and
+   `logix`.
 9. Go code from a project (L10). It binds with the defaults of `Bind`: the
    checks of the type, of changes and of the external access. Doing without
    one of them is a choice of the caller, visible in the caller's code, and
-   never generated.
+   never generated. The access in the project comes on top, and an alias
+   gets no write.
 10. ethernetipctl: `project` commands, `generate go` (C1, C2).
 
 **M3**
@@ -186,25 +189,25 @@ an explicit decision.
 
 ## Decisions for the maintainer
 
-1. **Sources.** Rockwell's literature site refuses automated downloads.
-   Needed as files: 1756-RM014 (import/export), 1756-PM004 (external
-   access), 1756-RM094 (design considerations) and
-   `TypeEncode_CIPRW.pdf` (structure handle). 1756-PM020H was read from
-   the copy in a pinned module; is that copy accepted as the working
-   source?
-2. **ADR 0002**: the project model, with "no offsets from a file" and a
-   layout that is named simulated.
-3. **Fixtures**: may the three exports of Studio 5000 (two MIT, one
-   Apache-2.0) be committed with their notices? The schema file with a
-   Rockwell copyright notice is not copied in any case.
-4. **Order**: M1 first, as above, or the reader of M2 (point 7) beside
-   it, since it depends on nothing.
-5. **Admission in the simulator** (C5): `ethernetipctl adapter` lets
-   every client in today. With a project it would admit named clients
-   only. That changes the default of an existing command.
-6. **Program scope**: 1756-PM020H says that program tags cannot be
-   accessed directly; the references access them. Keep it, named "as
-   the references do", or leave it out of generated code?
+Points 1 to 6 were answered on 2026-12-30.
+
+1. **Sources.** The copy of 1756-PM020H in a pinned module is accepted as
+   the working source. Rockwell's literature site refuses automated
+   downloads; still useful as files: 1756-RM014 (import/export), revision I
+   of 1756-PM020, 1756-PM021 and 1756-RM094 (parameters), 1756-PM004
+   (external access) and `TypeEncode_CIPRW.pdf` (structure handle). What
+   rests on a part of a manual says so.
+2. **ADR 0002** is approved with amendments, which are in
+   [its text](adr/0002-l5x-project-model.md).
+3. **Fixtures**: the three exports of Studio 5000 are committed after a
+   check of licence, notices and content. The schema file with a Rockwell
+   copyright notice is not copied.
+4. **Order**: M1 first; M2 in four pull requests (points 7 to 10), without
+   simulation and layouts, which are M3.
+5. **Admission in the simulator** (C5): with a project, restrictive by
+   default. `ethernetipctl adapter` as it is keeps its behaviour.
+6. **Program scope**: declarations are included. A binding for a program tag
+   is generated only where the access to it is established.
 7. **Upstream reports** from the harness work are drafted after a real
    run and sent only with an explicit agreement. Given for the wrong
    element of enip v0.2.1: cB-Sigma/enip#11, tracked as

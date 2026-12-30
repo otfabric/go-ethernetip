@@ -87,11 +87,11 @@ known, 971 not applicable. No run of our stack on v0.10.6 is recorded.
 | Source | State | Used for |
 |---|---|---|
 | Logix 5000 Controllers Data Access, **1756-PM020H-EN-P**, March 2022, 82 pages | **Read.** The copy is the one in the module of go-ethernet-ip that the harness pins (`loki-os/go-ethernet-ip@535f7975`, SHA-256 `403b0596f11810d24104aba8683d927b1e029b8edd4004ed93a9afa9ed562fcf`). It was not compared with a download from Rockwell | Tag services, Symbol and Template objects, layout examples, change detection |
-| Logix 5000 Controllers Import/Export, 1756-RM014 | **Not read.** literature.rockwellautomation.com refuses automated downloads (HTTP 403) | L5X elements, data forms and which one counts |
+| Logix 5000 Controllers Import/Export, 1756-RM014 | **Not read as a whole.** literature.rockwellautomation.com refuses automated downloads (HTTP 403). Pages 42 and 46 of revision D (September 2025) as the maintainer read them in an index | L5X elements, data forms and which one counts |
 | Logix 5000 Controllers I/O and Tag Data, 1756-PM004 | Not read, same reason | External access |
 | Logix 5000 Controllers Design Considerations, 1756-RM094 | Not read, same reason | Data types, alignment advice |
 | `TypeEncode_CIPRW.pdf` (named on page 34 of 1756-PM020H) | Not read, same reason | How the structure handle is calculated |
-| Three L5X exports, see [testdata/l5x](../testdata/l5x/README.md) | Read, not committed | What Studio 5000 34, 35 and 36 write |
+| Three L5X exports, see [testdata/l5x](../testdata/l5x/README.md) | In the repository | What Studio 5000 34, 35 and 36 write |
 | Recordings | In the repository | TIMER and COUNTER templates of a 1756-L63 (class A); class 0xAC answered by Logix-like targets (class C) |
 
 What 1756-PM020H says and the library does not use yet:

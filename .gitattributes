@@ -1,3 +1,8 @@
 # Generated files, golden files and EDS fixtures are compared byte for byte:
 # keep LF endings on every platform.
 * text=auto eol=lf
+
+# L5X exports of Studio 5000, kept byte for byte (byte order mark, CRLF).
+testdata/l5x/acd_controller_v34.L5X -text
+testdata/l5x/gologix_program_v35.L5X -text
+testdata/l5x/ra_logix_cicd_controller_v36.L5X -text

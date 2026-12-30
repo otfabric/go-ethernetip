@@ -1,5 +1,34 @@
 # go-ethernetip Releases
 
+## v0.23.0
+
+**Status:** draft
+**Date:** 2026-12-30
+**Previous release:** v0.22.0
+
+## Summary
+
+Logix projects from L5X files. In work: the second milestone of
+[docs/ROADMAP.md](docs/ROADMAP.md). Additions only.
+
+## Changes
+
+### Added
+
+- **l5x**: a new package that reads an L5X export of Studio 5000 Logix
+  Designer as declarations: data types with their members, the tags of the
+  controller and of programs with usage, external access and constant, and
+  the values as exported. An alias leads to its storage with the least
+  access on the way. A value has a state (not given, given, partial, not
+  understood) and is never a zero for want of one; an access that the file
+  does not say is unknown and permits nothing. Safety parts are listed as
+  excluded, and what is not read is counted. Every record is bounded by
+  `Limits`. No offsets, no comparison with a controller. See
+  [docs/L5X.md](docs/L5X.md) and
+  [ADR 0002](docs/adr/0002-l5x-project-model.md).
+
+---
+
 ## v0.22.0
 
 **Date:** 2026-12-30
