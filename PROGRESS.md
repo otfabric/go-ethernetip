@@ -6,13 +6,15 @@ ethernetip-interop and ethernetipctl. Updated at every milestone.
 Closed on 2026-12-30: M1 of the roadmap for Rockwell Logix engineering workflows
 ([docs/ROADMAP.md](docs/ROADMAP.md)), whose baseline is
 [docs/GAP-ANALYSIS.md](docs/GAP-ANALYSIS.md). Versions, commits and results:
-[acceptance](docs/ROADMAP.md#acceptance-of-m1). M2, a project from an
-L5X file, is in work after [ADR 0002](docs/adr/0002-l5x-project-model.md).
+[acceptance](docs/ROADMAP.md#acceptance-of-m1). Closed on 2026-12-31: M2, a
+project from an L5X file, after
+[ADR 0002](docs/adr/0002-l5x-project-model.md);
+[acceptance](docs/ROADMAP.md#acceptance-of-m2).
 
 The table under Status ends on 2026-12-11. The releases since then are
 in [RELEASE.md](RELEASE.md) and in the release notes of ethernetip-interop
-and ethernetipctl; on 2026-12-30 they are go-ethernetip v0.22.0,
-ethernetipctl v0.14.0 and ethernetip-interop v0.11.0.
+and ethernetipctl; on 2026-12-31 they are go-ethernetip v0.23.0,
+ethernetipctl v0.15.0 and ethernetip-interop v0.11.0.
 
 ## Decisions
 
@@ -105,8 +107,6 @@ These wait for a decision of the project owner; nothing is in progress.
 
 ## Next actions
 
-M2 of [docs/ROADMAP.md](docs/ROADMAP.md), a project from an L5X file, in four
-pull requests: the reader `l5x` (point 7, merged as #91), comparison and fingerprint
-(`logixproject`, point 8, #92), Go code (`GenerateGo`, point 9, #93; reports for programs, #97), and the commands of ethernetipctl
-(point 10), written, which need v0.23.0 of this library. See also
-[Open issues](#open-issues-owner-decisions).
+M3 of [docs/ROADMAP.md](docs/ROADMAP.md), a simulated controller from a
+project (points 11 to 15), when the maintainer starts it. M1 and M2 are
+closed. See also [Open issues](#open-issues-owner-decisions).
