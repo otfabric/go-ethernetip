@@ -153,15 +153,15 @@ func (c *controller) compare(ctx context.Context) (*Report, error) {
 // additional lists the programs and tags of the user that the project does
 // not declare.
 func (c *controller) additional(tags []logix.BrowsedTag) []Addition {
-	left := excludedNames(c.p)
+	left := exclusions(c.p)
 	var out []Addition
 	for i := range tags {
 		t := &tags[i]
-		if t.Kind == logix.KindSystem || t.Kind == logix.KindModule || left[lower(t.Name)] {
+		if t.Kind == logix.KindSystem || t.Kind == logix.KindModule || left[lower(t.Name)] != nil {
 			continue
 		}
 		program, tag := splitProgram(t.Name)
-		if left[lower(fullName(program, ""))] {
+		if left[lower(fullName(program, ""))] != nil {
 			continue
 		}
 		var declared bool
@@ -235,18 +235,18 @@ func (c *controller) compareTag(ctx context.Context, d *Declaration, program str
 	switch t.Kind {
 	case l5x.TagAlias:
 		if !described {
-			d.add(Indeterminate, CodeAlias, "the project does not describe the target "+t.AliasFor)
+			d.differ(Indeterminate, CodeAlias, t.AliasFor, "", "the project does not describe the target "+t.AliasFor)
 			return nil
 		}
-		d.add(Indeterminate, CodeAlias, "a controller lists an alias as a tag and does not tell that it stands for "+ref.Name())
+		d.differ(Indeterminate, CodeAlias, ref.Name(), "", "a controller lists an alias as a tag and does not tell that it stands for "+ref.Name())
 	case l5x.TagProduced, l5x.TagConsumed:
-		d.add(Indeterminate, CodeKind, "a controller does not tell that a tag is "+kindOfTag(t.Kind))
+		d.differ(Indeterminate, CodeKind, kindOfTag(t.Kind), "", "a controller does not tell that a tag is "+kindOfTag(t.Kind))
 	default:
 	}
 	if t.Usage != l5x.UsageNone && t.Usage != l5x.UsageLocal {
-		d.add(Indeterminate, CodeUsage, fmt.Sprintf("a controller does not tell the usage %q", t.Usage))
+		d.differ(Indeterminate, CodeUsage, string(t.Usage), "", fmt.Sprintf("a controller does not tell the usage %q", t.Usage))
 	}
-	d.add(Indeterminate, CodeConstant, fmt.Sprintf("a controller does not tell whether a tag is a constant; the project says %s", ref.Constant))
+	d.differ(Indeterminate, CodeConstant, ref.Constant.String(), "", fmt.Sprintf("a controller does not tell whether a tag is a constant; the project says %s", ref.Constant))
 	return c.data(ctx, d, ref.Type, ref.Dims, got, listingDocumented(t))
 }
 
@@ -274,9 +274,9 @@ func compareListedAccess(d *Declaration, want l5x.Access, got logix.ExternalAcce
 	}[got]
 	switch {
 	case want == l5x.AccessUnknown || listed == l5x.AccessUnknown:
-		d.add(Indeterminate, CodeAccess, fmt.Sprintf("the external access is %s, and %s in the controller", want, listed))
+		d.differ(Indeterminate, CodeAccess, want.String(), listed.String(), fmt.Sprintf("the external access is %s, and %s in the controller", want, listed))
 	case want != listed:
-		d.add(Incompatible, CodeAccess, fmt.Sprintf("the external access is %s, and %s in the controller", want, listed))
+		d.differ(Incompatible, CodeAccess, want.String(), listed.String(), fmt.Sprintf("the external access is %s, and %s in the controller", want, listed))
 	}
 }
 
@@ -292,11 +292,12 @@ func (c *controller) data(ctx context.Context, d *Declaration, typ string, dims 
 		same = int64(dims[i]) == int64(listed[i])
 	}
 	if !same {
-		d.add(Incompatible, CodeDimensions, fmt.Sprintf("the dimensions are %v, and %v in the controller", dims, listed))
+		x, y := dimsText(dims), dimsText(listed)
+		d.differ(Incompatible, CodeDimensions, x, y, fmt.Sprintf("the dimensions are %s, and %s in the controller", x, y))
 	}
-	why, o, err := c.compareType(ctx, typ, len(dims) > 0, got.Type, certain)
-	if why != "" {
-		d.add(o, CodeType, why)
+	r, err := c.compareType(ctx, typ, len(dims) > 0, got.Type, certain)
+	if r != nil {
+		d.addReason(*r)
 	}
 	return err
 }
@@ -309,11 +310,14 @@ var codes = map[string]cip.DataType{
 	"REAL": cip.TypeREAL, "LREAL": cip.TypeLREAL,
 }
 
-// compareType says why a type of the project is not that of the controller,
-// "" when it is. For a structure it compares the members as well, in the
+// compareType gives the reason why a type of the project is not that of the
+// controller, nil when it is. For a structure it compares the members as well, in the
 // declaration of the type: a difference there is certain when the tag that
 // shows the type is.
-func (c *controller) compareType(ctx context.Context, typ string, array bool, got logix.SymbolType, certain bool) (string, Outcome, error) {
+func (c *controller) compareType(ctx context.Context, typ string, array bool, got logix.SymbolType, certain bool) (*Reason, error) {
+	differ := func(o Outcome, actual, format string, args ...any) *Reason {
+		return &Reason{Outcome: o, Code: CodeType, Required: typ, Actual: actual, Msg: "the type is " + typ + fmt.Sprintf(format, args...)}
+	}
 	switch c.p.TypeKind(typ) {
 	case l5x.TypeAtomic:
 		want, known := codes[strings.ToUpper(typ)]
@@ -322,40 +326,86 @@ func (c *controller) compareType(ctx context.Context, typ string, array bool, go
 		}
 		switch {
 		case got.IsStruct():
-			return fmt.Sprintf("the type is %s, and a structure in the controller", typ), Incompatible, nil
+			name, err := c.typeName(ctx, got)
+			return differ(Incompatible, name, ", and the structure %s in the controller", name), err
 		case !known:
-			return fmt.Sprintf("the type is %s, whose type code is not known, and 0x%02X in the controller", typ, uint16(got.Atomic())), Indeterminate, nil
+			return differ(Indeterminate, got.Atomic().String(), ", whose type code is not known, and 0x%02X in the controller", uint16(got.Atomic())), nil
 		case got.Atomic() != want:
-			return fmt.Sprintf("the type is %s, and %s in the controller", typ, got.Atomic()), Incompatible, nil
+			return differ(Incompatible, got.Atomic().String(), ", and %s in the controller", got.Atomic()), nil
 		}
-		return "", Compatible, nil
+		return nil, nil
 	case l5x.TypeUser, l5x.TypeString:
 		if !got.IsStruct() {
-			return fmt.Sprintf("the type is %s, and %s in the controller", typ, got.Atomic()), Incompatible, nil
+			return differ(Incompatible, got.Atomic().String(), ", and %s in the controller", got.Atomic()), nil
 		}
 	default:
 		// The type is not described, which its own declaration says.
-		return "", Compatible, nil
+		return nil, nil
 	}
 	t, described := c.p.Type(typ)
 	if !described && got.Template() == logix.StringTemplate.ID {
-		return "", Compatible, nil
+		return nil, nil
 	}
 	tmpl, err := c.lc.Template(ctx, got.Template())
 	if err != nil {
-		return "", Indeterminate, fmt.Errorf("template of the type %q: %w", typ, err)
+		return nil, fmt.Errorf("template of the type %q: %w", typ, err)
 	}
-	name := tmpl.Name
-	if name == logix.StringTemplate.Name {
-		name = "STRING" // as a project calls it
-	}
-	switch {
+	switch name := templateName(tmpl); {
 	case lower(name) != lower(typ):
-		return fmt.Sprintf("the type is %s, and %s in the controller", typ, tmpl.Name), Incompatible, nil
+		return differ(Incompatible, name, ", and %s in the controller", tmpl.Name), nil
 	case !described:
-		return "", Compatible, nil
+		return nil, nil
 	}
-	return "", Compatible, c.members(ctx, t, tmpl, certain)
+	return nil, c.members(ctx, t, tmpl, certain)
+}
+
+// typeName returns the name of a type of the controller.
+func (c *controller) typeName(ctx context.Context, got logix.SymbolType) (string, error) {
+	if !got.IsStruct() {
+		return got.Atomic().String(), nil
+	}
+	tmpl, err := c.lc.Template(ctx, got.Template())
+	if err != nil {
+		return "", fmt.Errorf("template of a structure: %w", err)
+	}
+	return templateName(tmpl), nil
+}
+
+// listedText writes what a member of the controller is, as [memberText] does.
+func (c *controller) listedText(ctx context.Context, m *logix.Member) (string, error) {
+	name, err := c.typeName(ctx, m.Type)
+	switch {
+	case err != nil:
+		return "", err
+	case m.Type.Dims() > 0:
+		if !m.Type.IsStruct() && m.Type.Atomic() == cip.TypeDWORD {
+			name = "BOOL" // as a project calls it, and elements counts them
+		}
+		return fmt.Sprintf("%s[%d]", name, elements(m)), nil
+	case !m.Type.IsStruct() && m.Type.Atomic() == cip.TypeBOOL:
+		return fmt.Sprintf("%s at bit %d", name, m.Info), nil
+	}
+	return name, nil
+}
+
+// elements returns the number of elements of a member, 0 for a single value.
+func elements(m *logix.Member) int {
+	switch {
+	case m.Type.Dims() == 0:
+		return 0
+	case !m.Type.IsStruct() && m.Type.Atomic() == cip.TypeDWORD:
+		return int(m.Info) * 32 // the array counts DWORDs, as pycomm3 reads it
+	default:
+		return int(m.Info)
+	}
+}
+
+// templateName returns the name of a structure as a project calls it.
+func templateName(t *logix.Template) string {
+	if t.Name == logix.StringTemplate.Name {
+		return "STRING"
+	}
+	return t.Name
 }
 
 // members compares a data type with a template, once. The order of the
@@ -372,18 +422,27 @@ func (c *controller) members(ctx context.Context, t *l5x.DataType, tmpl *logix.T
 	if !certain {
 		worst = Indeterminate
 	}
-	differ := func(member, format string, args ...any) {
-		d.addMember(member, worst, CodeMembers, fmt.Sprintf(format, args...))
+	differ := func(member, required, actual, format string, args ...any) {
+		d.addReason(Reason{Outcome: worst, Code: CodeMembers, Member: member, Required: required, Actual: actual, Msg: "the member " + member + " " + fmt.Sprintf(format, args...)})
 	}
 	listed := make(map[string]*logix.Member, len(tmpl.Members))
 	for i := range tmpl.Members {
 		m := &tmpl.Members[i]
-		if listed[lower(m.Name)] != nil {
-			differ(m.Name, "the controller has the member %s twice", m.Name)
-		}
+		_, declared := t.Member(m.Name)
+		twice := listed[lower(m.Name)] != nil
 		listed[lower(m.Name)] = m
-		if _, ok := t.Member(m.Name); !ok {
-			differ(m.Name, "the member %s is only in the controller", m.Name)
+		if !twice && declared {
+			continue
+		}
+		text, err := c.listedText(ctx, m)
+		if err != nil {
+			return err
+		}
+		if twice {
+			differ(m.Name, "", text, "is twice in the controller")
+		}
+		if !declared {
+			differ(m.Name, "", text, "is only in the controller")
 		}
 	}
 	for i := range t.Members {
@@ -391,49 +450,51 @@ func (c *controller) members(ctx context.Context, t *l5x.DataType, tmpl *logix.T
 		got := listed[lower(m.Name)]
 		if got == nil {
 			if m.Access == l5x.AccessReadWrite || m.Access == l5x.AccessReadOnly {
-				differ(m.Name, "the controller does not have the member %s", m.Name)
+				differ(m.Name, memberText(m), "", "is not in the controller")
 			} else {
-				d.addMember(m.Name, Indeterminate, CodeMembers, fmt.Sprintf("the controller does not list the member %s, whose external access is %s", m.Name, m.Access))
+				d.addReason(Reason{Outcome: Indeterminate, Code: CodeMembers, Member: m.Name, Required: memberText(m), Msg: fmt.Sprintf("the controller does not list the member %s, whose external access is %s", m.Name, m.Access)})
 			}
 			continue
 		}
-		why, o, err := c.compareType(ctx, m.Type, m.Dimension > 0, got.Type, certain)
+		r, err := c.compareType(ctx, m.Type, m.Dimension > 0, got.Type, certain)
 		if err != nil {
 			return err
 		}
-		if why != "" {
-			if o == Incompatible {
-				o = worst
+		if r != nil {
+			if r.Outcome == Incompatible {
+				r.Outcome = worst
 			}
-			d.addMember(m.Name, o, CodeMembers, fmt.Sprintf("the member %s: %s", m.Name, why))
+			if r.Actual, err = c.listedText(ctx, got); err != nil {
+				return err
+			}
+			r.Code, r.Member, r.Required, r.Msg = CodeMembers, m.Name, memberText(m), fmt.Sprintf("the member %s: %s", m.Name, r.Msg)
+			d.addReason(*r)
 			continue
 		}
-		if why := place(m, got, listed[lower(m.Host)]); why != "" {
-			differ(m.Name, "the member %s %s", m.Name, why)
+		if actual, why := place(m, got, listed[lower(m.Host)]); why != "" {
+			differ(m.Name, memberText(m), actual, "%s", why)
 		}
 	}
 	return nil
 }
 
-// place compares the size of an array and the place of a bit.
-func place(m *l5x.Member, got, host *logix.Member) string {
+// place compares the size of an array and the place of a bit. It returns what
+// the controller has when that is something else, and why it is.
+func place(m *l5x.Member, got, host *logix.Member) (actual, why string) {
 	if m.Host != "" {
 		switch {
 		case host == nil || host.Offset != got.Offset:
-			return fmt.Sprintf("is a bit of %s, and of another member in the controller", m.Host)
+			return fmt.Sprintf("%s at bit %d of another member", m.Type, got.Info), fmt.Sprintf("is a bit of %s, and of another member in the controller", m.Host)
 		case int(got.Info) != m.Bit:
-			return fmt.Sprintf("is bit %d of its host, and bit %d in the controller", m.Bit, got.Info)
+			return fmt.Sprintf("%s at bit %d of %s", m.Type, got.Info, m.Host), fmt.Sprintf("is bit %d of its host, and bit %d in the controller", m.Bit, got.Info)
 		}
-		return ""
+		return "", ""
 	}
-	n := int(got.Info)
-	if got.Type.Dims() == 0 {
-		n = 0
-	} else if !got.Type.IsStruct() && got.Type.Atomic() == cip.TypeDWORD {
-		n *= 32 // the array counts DWORDs, as pycomm3 reads it
+	if n := elements(got); n != m.Dimension {
+		if actual = m.Type; n > 0 {
+			actual = fmt.Sprintf("%s[%d]", m.Type, n)
+		}
+		return actual, fmt.Sprintf("has %d elements, and %d in the controller", m.Dimension, n)
 	}
-	if n != m.Dimension {
-		return fmt.Sprintf("has %d elements, and %d in the controller", m.Dimension, n)
-	}
-	return ""
+	return "", ""
 }

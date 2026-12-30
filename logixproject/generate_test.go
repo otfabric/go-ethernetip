@@ -374,7 +374,7 @@ func TestGenerateUnknownClasses(t *testing.T) {
 			t.Errorf("%s: %v in\n%s", attrs, binds, src)
 		}
 		r := Compare(p, p)
-		if r.OutcomeAccepting(CodeMemberAccess, CodeEffectiveAccess) != Indeterminate {
+		if r.OutcomeAccepting(accept(CodeMemberAccess, CodeEffectiveAccess)...) != Indeterminate {
 			t.Errorf("%s: compared with itself %v", attrs, reasons(r))
 		}
 	}

@@ -128,6 +128,11 @@ the whole: one `Incompatible` makes it that, else one `Indeterminate` does. A
 tag also has the outcome of the types it is made of (`Needs`). What only the
 other side has is in `Additional`, each with its kind, and changes nothing.
 
+A `Reason` can be used without its text: `Code`, the `Member` it is about,
+what each side has (`Required`, `Actual`: a type, dimensions, an access and so
+on), and for something excluded the code of the exclusion (`Exclusion`).
+`ReasonCodes`, `l5x.ProblemCodes` and `l5x.ExclusionCodes` list all codes.
+
 Between two projects, a declaration that a **whole** project does not have is
 missing for certain. One that a part does not have is `Indeterminate`, and so
 is everything in a program that the other project excludes. The
@@ -150,11 +155,21 @@ A controller does not tell everything a project declares. Always
 | `change-mark` | whether the tags changed meanwhile, for a controller without class 0xAC |
 
 So a comparison with a controller is hardly ever `Compatible`. A caller who
-answers for some of these says so, by code:
+answers for some of these says so, by code, for every declaration or for one:
 
 ```go
-o := r.OutcomeAccepting(logixproject.CodeConstant, logixproject.CodeMemberAccess)
+o := r.OutcomeAccepting(
+	logixproject.Acceptance{Code: logixproject.CodeConstant},
+	logixproject.Acceptance{Code: logixproject.CodeMemberAccess},
+	logixproject.Acceptance{Code: logixproject.CodeNotDescribed, Name: "TIMER"},
+)
 ```
+
+`type-not-described` is better accepted by name. The file describes a
+predefined type such as `TIMER` as little as a type that is missing by
+mistake, and there is no list of predefined types here that would tell the
+two apart. `Problem.Type` names the type for the same problem of a single
+file.
 
 A certain difference cannot be accepted, and the report keeps every reason.
 **What is accepted is an assumption, not a verified fact.** It permits no

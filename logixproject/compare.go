@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/otfabric/go-ethernetip/l5x"
 )
@@ -20,7 +21,7 @@ import (
 // out. Values, descriptions and the radix are not compared.
 func Compare(required, actual *l5x.Project) *Report {
 	c := &projects{
-		a: required, b: actual, excludedA: excludedNames(required), excludedB: excludedNames(actual),
+		a: required, b: actual, excludedA: exclusions(required), excludedB: exclusions(actual),
 		namedB: namedTypes(actual), types: map[string]*Declaration{},
 	}
 	for i := range actual.Skipped {
@@ -61,14 +62,14 @@ func excluded(x *l5x.Exclusion) *Declaration {
 	if program, tag := splitProgram(x.Name); program != "" && tag == "" {
 		d.Kind = DeclaredProgram
 	}
-	d.add(Excluded, CodeExcluded, x.Reason)
+	d.addReason(Reason{Outcome: Excluded, Code: CodeExcluded, Exclusion: x.Code, Msg: x.Reason})
 	return d
 }
 
 // projects compares project b with a, which is required.
 type projects struct {
 	a, b                 *l5x.Project
-	excludedA, excludedB map[string]bool
+	excludedA, excludedB map[string]*l5x.Exclusion
 	// encodedB: b has data types whose content, name included, is not read.
 	encodedB bool
 	// namedB are the data types that b uses.
@@ -78,16 +79,16 @@ type projects struct {
 
 // missing adds the reason for a declaration that b does not have.
 func (c *projects) missing(d *Declaration) {
-	program, _ := splitProgram(d.Name)
-	switch {
-	case d.Kind == DeclaredType:
-		// Only programs and tags are excluded.
-	case c.excludedB[lower(d.Name)]:
-		d.add(Indeterminate, CodeExcluded, "the other project has the name and leaves it out")
-		return
-	case program != "" && c.excludedB[lower(fullName(program, ""))]:
-		d.add(Indeterminate, CodeExcluded, "the other project leaves the program out")
-		return
+	if d.Kind != DeclaredType { // only programs and tags are excluded
+		program, _ := splitProgram(d.Name)
+		if x := c.excludedB[lower(d.Name)]; x != nil {
+			d.addReason(Reason{Outcome: Indeterminate, Code: CodeExcluded, Exclusion: x.Code, Msg: "the other project has the name and leaves it out: " + x.Reason})
+			return
+		}
+		if x := c.excludedB[lower(fullName(program, ""))]; program != "" && x != nil {
+			d.addReason(Reason{Outcome: Indeterminate, Code: CodeExcluded, Exclusion: x.Code, Msg: "the other project leaves the program out: " + x.Reason})
+			return
+		}
 	}
 	switch {
 	case !c.b.Complete():
@@ -169,18 +170,19 @@ func compareTypes(d *Declaration, a, b *l5x.DataType) {
 		n, ok := b.Member(m.Name)
 		if !ok {
 			sameNames = false
-			d.addMember(m.Name, Incompatible, CodeMembers, fmt.Sprintf("the member %s is not in the other type", m.Name))
+			d.addReason(Reason{Outcome: Incompatible, Code: CodeMembers, Member: m.Name, Required: memberText(m), Msg: fmt.Sprintf("the member %s is not in the other type", m.Name)})
 			continue
 		}
 		if x, y := memberText(m), memberText(n); lower(x) != lower(y) {
-			d.addMember(m.Name, Incompatible, CodeMembers, fmt.Sprintf("the member %s is %s, and %s in the other type", m.Name, x, y))
+			d.addReason(Reason{Outcome: Incompatible, Code: CodeMembers, Member: m.Name, Required: x, Actual: y, Msg: fmt.Sprintf("the member %s is %s, and %s in the other type", m.Name, x, y)})
 		}
 		compareAccess(d, m.Name, CodeMemberAccess, "the external access of the member "+m.Name, m.Access, n.Access)
 	}
 	for i := range b.Members {
-		if _, ok := a.Member(b.Members[i].Name); !ok {
+		m := &b.Members[i]
+		if _, ok := a.Member(m.Name); !ok {
 			sameNames = false
-			d.addMember(b.Members[i].Name, Incompatible, CodeMembers, fmt.Sprintf("the member %s is only in the other type", b.Members[i].Name))
+			d.addReason(Reason{Outcome: Incompatible, Code: CodeMembers, Member: m.Name, Actual: memberText(m), Msg: fmt.Sprintf("the member %s is only in the other type", m.Name)})
 		}
 	}
 	if !sameNames {
@@ -211,14 +213,19 @@ func memberText(m *l5x.Member) string {
 	return s
 }
 
+// differ adds a reason with what both sides have.
+func (d *Declaration) differ(o Outcome, code, required, actual, msg string) {
+	d.addReason(Reason{Outcome: o, Code: code, Required: required, Actual: actual, Msg: msg})
+}
+
 // differs adds a reason when two words are not equal, or are not known to
 // mean the same because one has no known meaning.
 func differs(d *Declaration, code, what, a, b string, known bool) {
 	switch {
 	case !known:
-		d.add(Indeterminate, code, fmt.Sprintf("the %s is %s, and %s in the other project: not all is known", what, orNone(a), orNone(b)))
+		d.differ(Indeterminate, code, a, b, fmt.Sprintf("the %s is %s, and %s in the other project: not all is known", what, orNone(a), orNone(b)))
 	case a != b:
-		d.add(Incompatible, code, fmt.Sprintf("the %s is %s, and %s in the other project", what, orNone(a), orNone(b)))
+		d.differ(Incompatible, code, a, b, fmt.Sprintf("the %s is %s, and %s in the other project", what, orNone(a), orNone(b)))
 	}
 }
 
@@ -231,12 +238,13 @@ func orNone(s string) string {
 
 // compareAccess reports whether both are known.
 func compareAccess(d *Declaration, member, code, what string, a, b l5x.Access) bool {
+	r := Reason{Outcome: Incompatible, Code: code, Member: member, Required: a.String(), Actual: b.String(), Msg: fmt.Sprintf("%s is %s, and %s in the other project", what, a, b)}
 	known := a != l5x.AccessUnknown && b != l5x.AccessUnknown
-	switch {
-	case !known:
-		d.addMember(member, Indeterminate, code, fmt.Sprintf("%s is %s, and %s in the other project", what, a, b))
-	case a != b:
-		d.addMember(member, Incompatible, code, fmt.Sprintf("%s is %s, and %s in the other project", what, a, b))
+	if !known {
+		r.Outcome = Indeterminate
+	}
+	if !known || a != b {
+		d.addReason(r)
 	}
 	return known
 }
@@ -270,30 +278,33 @@ func (c *projects) tag(program string, a *l5x.Tag) *Declaration {
 		c.missing(d)
 		return d
 	}
-	if a.Kind != b.Kind {
-		d.add(Incompatible, CodeKind, fmt.Sprintf("the tag is %s, and %s in the other project", kindOfTag(a.Kind), kindOfTag(b.Kind)))
+	if x, y := kindOfTag(a.Kind), kindOfTag(b.Kind); a.Kind != b.Kind {
+		d.differ(Incompatible, CodeKind, x, y, fmt.Sprintf("the tag is %s, and %s in the other project", x, y))
 	}
 	differs(d, CodeUsage, "usage", usageOf(a.Usage), usageOf(b.Usage), knownUsage(a.Usage) && knownUsage(b.Usage))
 	known := compareAccess(d, "", CodeAccess, "the declared external access", a.Access, b.Access)
 
 	rb, errB := c.b.Lookup(program, a.Name)
 	if errA != nil || errB != nil {
-		d.add(Indeterminate, CodeAlias, fmt.Sprintf("the target is %s, and %s in the other project: not both are described", target(a), target(b)))
+		x, noteA := target(a, d.Name)
+		y, noteB := target(b, d.Name)
+		d.differ(Indeterminate, CodeAlias, x, y, fmt.Sprintf("the storage is that of %s%s, and of %s%s in the other project: not both are described", x, noteA, y, noteB))
 		return d
 	}
 	if x, y := ra.Name(), rb.Name(); lower(x) != lower(y) {
-		d.add(Incompatible, CodeAlias, fmt.Sprintf("the storage is that of %s, and of %s in the other project", x, y))
+		d.differ(Incompatible, CodeAlias, x, y, fmt.Sprintf("the storage is that of %s, and of %s in the other project", x, y))
 	}
 	if lower(ra.Type) != lower(rb.Type) {
-		d.add(Incompatible, CodeType, fmt.Sprintf("the type is %s, and %s in the other project", ra.Type, rb.Type))
+		d.differ(Incompatible, CodeType, ra.Type, rb.Type, fmt.Sprintf("the type is %s, and %s in the other project", ra.Type, rb.Type))
 	}
 	if !slices.Equal(ra.Dims, rb.Dims) {
-		d.add(Incompatible, CodeDimensions, fmt.Sprintf("the dimensions are %s, and %s in the other project", dimsWord(ra.Dims), dimsWord(rb.Dims)))
+		x, y := dimsText(ra.Dims), dimsText(rb.Dims)
+		d.differ(Incompatible, CodeDimensions, x, y, fmt.Sprintf("the dimensions are %s, and %s in the other project", x, y))
 	}
 	if x, y := ra.Constant, rb.Constant; x == l5x.Unknown || y == l5x.Unknown {
-		d.add(Indeterminate, CodeConstant, fmt.Sprintf("constant is %s, and %s in the other project", x, y))
+		d.differ(Indeterminate, CodeConstant, x.String(), y.String(), fmt.Sprintf("constant is %s, and %s in the other project", x, y))
 	} else if x != y {
-		d.add(Incompatible, CodeConstant, fmt.Sprintf("constant is %s, and %s in the other project", x, y))
+		d.differ(Incompatible, CodeConstant, x.String(), y.String(), fmt.Sprintf("constant is %s, and %s in the other project", x, y))
 	}
 	if known {
 		compareAccess(d, "", CodeEffectiveAccess, "the effective external access", ra.Access, rb.Access)
@@ -301,15 +312,26 @@ func (c *projects) tag(program string, a *l5x.Tag) *Declaration {
 	return d
 }
 
-func target(t *l5x.Tag) string {
+// target returns the name of the storage of a tag, as far as it is known, with
+// a note for people when it is not described.
+func target(t *l5x.Tag, name string) (storage, note string) {
 	switch {
 	case t.Kind != l5x.TagAlias:
-		return "the tag itself"
+		return name, ""
 	case t.Target == nil:
-		return t.AliasFor + " (not described)"
+		return t.AliasFor, " (not described)"
 	default:
-		return t.Target.Name()
+		return t.Target.Name(), ""
 	}
+}
+
+// dimsText writes dimensions as in "[10,2]", "[]" for a single value.
+func dimsText[T int | uint32](dims []T) string {
+	s := make([]string, len(dims))
+	for i, d := range dims {
+		s[i] = fmt.Sprint(d)
+	}
+	return "[" + strings.Join(s, ",") + "]"
 }
 
 // additional lists what only b has.
@@ -323,7 +345,7 @@ func (c *projects) additional() []Addition {
 	add := func(program string, tags []l5x.Tag) {
 		for i := range tags {
 			full := fullName(program, tags[i].Name)
-			if _, ok := c.a.Tag(program, tags[i].Name); !ok && !c.excludedA[lower(full)] {
+			if _, ok := c.a.Tag(program, tags[i].Name); !ok && c.excludedA[lower(full)] == nil {
 				out = append(out, Addition{DeclaredTag, full})
 			}
 		}
@@ -332,7 +354,7 @@ func (c *projects) additional() []Addition {
 	for i := range c.b.Programs {
 		pr := &c.b.Programs[i]
 		full := fullName(pr.Name, "")
-		if c.excludedA[lower(full)] {
+		if c.excludedA[lower(full)] != nil {
 			continue
 		}
 		if _, ok := c.a.Program(pr.Name); !ok {

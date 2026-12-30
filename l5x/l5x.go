@@ -371,7 +371,8 @@ type Exclusion struct {
 	// Name is the full name, "Program:Main.Speed" for a tag of a program and
 	// "Program:Main" for a program.
 	Name string
-	// Code is one of the Excluded constants, and Reason says it in words.
+	// Code is one of the Excluded constants, and Reason says it in words;
+	// [ExclusionCodes] has them all.
 	Code   string
 	Reason string
 	Line   int
@@ -433,16 +434,58 @@ const (
 	ProblemValue = "value-not-understood"
 )
 
+// ProblemCode is a code of a [Problem] with what it means for the project.
+type ProblemCode struct {
+	Code string
+	// Unresolved: a declaration is left open by such a problem. The others
+	// are notes, which leave every declaration as it is.
+	Unresolved bool
+}
+
+// ProblemCodes returns all codes of a [Problem], sorted.
+func ProblemCodes() []ProblemCode {
+	return []ProblemCode{
+		{ProblemAccess, true},
+		{ProblemAlias, true},
+		{ProblemClass, true},
+		{ProblemConstant, true},
+		{ProblemContext, true},
+		{ProblemType, true},
+		{ProblemRevision, false},
+		{ProblemUsage, true},
+		{ProblemValue, false},
+	}
+}
+
+// ExclusionCodes returns all codes of an [Exclusion], sorted.
+func ExclusionCodes() []string {
+	return []string{ExcludedClass, ExcludedSafety, ExcludedTagType}
+}
+
 // Problem is something the project does not tell, or tells in a way that is
 // not understood.
 type Problem struct {
 	Severity Severity
-	// Code is one of the Problem constants.
+	// Code is one of the Problem constants; [ProblemCodes] has them all.
 	Code string
+	// Type is the data type that is not described, for [ProblemType]. A type
+	// is listed once, where the file names it first.
+	Type string
 	// Where is the full name of the tag, type or member it is about.
 	Where string
 	Msg   string
 	Line  int
+}
+
+// Unresolved reports whether the problem leaves a declaration open
+// ([ProblemCode]). A code that is not known does.
+func (p *Problem) Unresolved() bool {
+	for _, c := range ProblemCodes() {
+		if c.Code == p.Code {
+			return c.Unresolved
+		}
+	}
+	return true
 }
 
 // Type returns the user-defined data type called name, without regard to

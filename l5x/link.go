@@ -385,7 +385,7 @@ func (p *Project) nameType(named map[string]bool, typ, where string, line int) {
 	}
 	named[fold(typ)] = true
 	p.Problems = append(p.Problems, Problem{
-		Severity: Info, Code: ProblemType, Where: where, Line: line,
+		Severity: Info, Code: ProblemType, Type: typ, Where: where, Line: line,
 		Msg: message("the file does not describe the data type %s", typ),
 	})
 }

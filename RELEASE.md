@@ -24,8 +24,9 @@ controller. In work: the second milestone of
   understood) and is never a zero for want of one; an access that the file
   does not say is unknown and permits nothing. Safety parts are listed as
   excluded, with a stable code (`Exclusion.Code`), and what is not read is
-  counted. Every record is bounded by
-  `Limits`. No offsets. See
+  counted. `ProblemCodes` and `ExclusionCodes` list the codes and say which
+  leave a declaration open. Every record is bounded by `Limits`. No offsets.
+  See
   [docs/L5X.md](docs/L5X.md) and
   [ADR 0002](docs/adr/0002-l5x-project-model.md).
 - **logixproject**: a new package above `l5x` and `logix`. `Compare` and
@@ -35,9 +36,10 @@ controller. In work: the second milestone of
   verified is indeterminate and never compatible, which includes what no
   controller tells (constants, the access of members, aliases);
   `Report.OutcomeAccepting` is for a caller who answers for it.
-  Each reason has a stable code and names the member it is about
-  (`Reason.Member`), and what only the other side has is listed with its
-  kind (`Report.Additional`).
+  Each reason has a stable code, the member it is about, what the two sides
+  have (`Required`, `Actual`) and the code of an exclusion, and what only the
+  other side has is listed with its kind (`Report.Additional`). An
+  `Acceptance` is for one declaration or for all.
   `Fingerprint` and `FingerprintSelection` identify the declarations of a
   file, not the project a controller runs.
 - **logixproject**: `GenerateGo` writes a Go package for a project: a struct

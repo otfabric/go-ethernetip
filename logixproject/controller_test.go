@@ -124,7 +124,7 @@ func TestControllerUnknownClass(t *testing.T) {
 	}) {
 		t.Errorf("%+v", limits)
 	}
-	if got := r.OutcomeAccepting(append([]string{CodeMissing}, untold...)...); got != Indeterminate {
+	if got := r.OutcomeAccepting(accept(append([]string{CodeMissing}, untold...)...)...); got != Indeterminate {
 		t.Errorf("accepted: %s", got)
 	}
 }
@@ -156,10 +156,10 @@ func TestCompareControllerThatFits(t *testing.T) {
 	if got := reasons(r); r.Outcome != Indeterminate || !reflect.DeepEqual(got, demoReasons()) || len(r.Additional) != 0 {
 		t.Errorf("%s, additional %v\n%s", r.Outcome, r.Additional, strings.Join(got, "\n"))
 	}
-	if got := r.OutcomeAccepting(untold...); got != Indeterminate { // Secret and Hidden
+	if got := r.OutcomeAccepting(accept(untold...)...); got != Indeterminate { // Secret and Hidden
 		t.Errorf("accepting what no controller tells: %s", got)
 	}
-	if got := r.OutcomeAccepting(append([]string{CodeMissing}, untold...)...); got != Compatible {
+	if got := r.OutcomeAccepting(accept(append([]string{CodeMissing}, untold...)...)...); got != Compatible {
 		t.Errorf("accepting the hidden tags as well: %s", got)
 	}
 	if got := outcomeOf(t, r, DeclaredController, ""); got != Compatible {
@@ -184,6 +184,27 @@ func TestCompareControllerDifferences(t *testing.T) {
 			change(&tm[1].Members[i])
 			return tm, tags
 		}
+	}
+	values := map[string]string{ // what the project requires | what the controller has
+		"type":             "DINT | REAL",
+		"alias type":       "DINT | INT",
+		"structure":        "DINT | Limits",
+		"no structure":     "Motor | DINT",
+		"other structure":  "Motor | Limits",
+		"no string":        "STRING | Limits",
+		"dimensions":       "[3] | [4]",
+		"no dimensions":    "[3] | []",
+		"more dimensions":  "[3] | [3,1]",
+		"access":           "Read/Write | Read Only",
+		"tag gone":         "|",
+		"member type":      "Current REAL | DINT",
+		"member structure": "Limit Limits | DINT",
+		"member name":      "Amps  | REAL; Current REAL |",
+		"member size":      "Hours INT[4] | INT[3]",
+		"member no array":  "Hours INT[4] | INT",
+		"bit":              "Faulted BIT at bit 1 of ZZZZZZZZZZMotor1 | BIT at bit 2 of ZZZZZZZZZZMotor1",
+		"bit of another":   "Faulted BIT at bit 1 of ZZZZZZZZZZMotor1 | BIT at bit 1 of another member",
+		"inner type":       "High REAL | DINT",
 	}
 	for name, tc := range map[string]struct {
 		change     func([]logix.Template, []demoTag) ([]logix.Template, []demoTag)
@@ -236,6 +257,17 @@ func TestCompareControllerDifferences(t *testing.T) {
 			if !slices.Contains(old, x) {
 				got = append(got, x)
 			}
+		}
+		var sides []string
+		for _, d := range r.Declarations {
+			for _, x := range d.Reasons {
+				if x.Outcome == Incompatible || x.Code == CodeType {
+					sides = append(sides, strings.TrimSpace(x.Member+" "+x.Required+" | "+x.Actual))
+				}
+			}
+		}
+		if want, ok := values[name]; ok && strings.Join(sides, "; ") != want {
+			t.Errorf("%s: %q, want %q", name, strings.Join(sides, "; "), want)
 		}
 		want := slices.Clone(tc.want)
 		want = slices.DeleteFunc(want, func(x string) bool { return slices.Contains(old, x) })
@@ -395,7 +427,7 @@ func TestCompareControllerChanges(t *testing.T) {
 	if want := []string{"controller  indeterminate change-mark"}; !reflect.DeepEqual(reasons(r), want) || r.Outcome != Indeterminate {
 		t.Errorf("no mark: %s %v", r.Outcome, reasons(r))
 	}
-	if r.OutcomeAccepting(CodeChange) != Indeterminate {
+	if r.OutcomeAccepting(accept(CodeChange)...) != Indeterminate {
 		t.Error("nothing compared, and the missing mark accepted")
 	}
 	// Errors are not results.
@@ -475,7 +507,48 @@ func TestCompareControllerOddities(t *testing.T) {
 		return resp, err
 	}}
 	r := compareWith(t, member, parse(t, readDemo(t)))
-	if d, _ := r.Declaration(DeclaredType, "Motor"); d.Outcome != Incompatible || d.Reasons[1].Member != "Faulted" || !strings.Contains(d.Reasons[1].Msg, "Faulted twice") {
+	if d, _ := r.Declaration(DeclaredType, "Motor"); d.Outcome != Incompatible || d.Reasons[1].Member != "Faulted" || !strings.Contains(d.Reasons[1].Msg, "Faulted is twice") {
 		t.Errorf("a member twice: %+v", d.Reasons)
+	}
+}
+
+// A template that cannot be read is an error and no result.
+func TestCompareControllerTemplateFails(t *testing.T) {
+	_, c := serve(t, demoTemplates(), demoTags())
+	broken := errors.New("broken")
+	with := doer{c, func(req cip.Request, resp cip.Response, err error) (cip.Response, error) {
+		if reflect.DeepEqual(req.Path, cip.ObjectPath(0x6C, 0x200)) { // Limits, a member of Motor
+			return cip.Response{}, broken
+		}
+		return resp, err
+	}}
+	for name, member := range map[string]string{"additional member": "", "type of a member": memberOf("Limit", "DINT", ""), "the same": memberOf("Limit", "Limits", "")} {
+		p := project(t, `<DataTypes>`+typeOf("Limits", "")+typeOf("Motor", member)+`</DataTypes><Tags>`+tagOf("Fans", "Motor", `Dimensions="2"`)+`</Tags>`)
+		if r, err := CompareController(testContext(t), logix.NewClient(with), p); r != nil || !errors.Is(err, broken) {
+			t.Errorf("%s: %v, %v", name, r, err)
+		}
+	}
+}
+
+// What a member is that only the controller has.
+func TestCompareControllerAdditionalMembers(t *testing.T) {
+	tm, tags := demoTemplates(), demoTags()
+	tm[1].Members[5].Type = logix.NewAtomicType(cip.TypeDWORD, 1, 0) // Hours: an array of BOOL is listed as DWORDs
+	p := project(t, `<DataTypes>`+typeOf("Motor", memberOf("Current", "INT", `Dimension="2"`))+`</DataTypes><Tags>`+tagOf("Fans", "Motor", `Dimensions="2"`)+`</Tags>`)
+	_, c := serve(t, tm, tags)
+	d, ok := compareWith(t, c, p).Declaration(DeclaredType, "Motor")
+	if !ok {
+		t.Fatal("no type Motor")
+	}
+	got := map[string]string{}
+	for _, x := range d.Reasons {
+		if x.Code == CodeMembers {
+			got[x.Member] = x.Required + " | " + x.Actual
+		}
+	}
+	for name, want := range map[string]string{"Running": " | BOOL at bit 0", "Hours": " | BOOL[128]", "Limit": " | Limits", "Current": "INT[2] | REAL"} {
+		if got[name] != want {
+			t.Errorf("%s: %q, want %q (%v)", name, got[name], want, got)
+		}
 	}
 }

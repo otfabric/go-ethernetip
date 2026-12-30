@@ -89,15 +89,36 @@ const (
 	CodeChange = "change-mark"
 )
 
+// ReasonCodes returns all codes of a [Reason], sorted. Which outcome comes
+// with a code depends on what the two sides tell: [Reason] has it.
+func ReasonCodes() []string {
+	return []string{
+		CodeAccess, CodeAlias, CodeChange, CodeConstant, CodeDimensions, CodeEffectiveAccess, CodeExcluded, CodeFamily,
+		CodeKind, CodeMemberAccess, CodeMembers, CodeMissing, CodeType, CodeNotDescribed, CodeNotSeen, CodeUsage,
+	}
+}
+
 // Reason is why a declaration is not [Compatible].
 type Reason struct {
 	Outcome Outcome
-	// Code is one of the Code constants.
+	// Code is one of the Code constants; [ReasonCodes] has them all.
 	Code string
 	// Member is the member of the data type that it is about, empty when it
 	// is about the declaration as a whole.
 	Member string
-	Msg    string
+	// Exclusion is the code of the exclusion ([l5x.Exclusion]) for
+	// [CodeExcluded], whichever side leaves the declaration out.
+	Exclusion string
+	// Required and Actual are what the two sides have, where the reason is
+	// about something that both can have: a type ("DINT"), dimensions
+	// ("[10,2]", "[]" for a single value), an access ("Read/Write",
+	// "unknown"), a constant ("yes", "no", "unknown"), a kind, a usage, a
+	// class or family, the storage of an alias, or what a member is ("DINT[4]").
+	// Empty: that side has or tells nothing. They are as the file or the
+	// controller writes them and can hold any character.
+	Required, Actual string
+	// Msg says it all in words, for people.
+	Msg string
 }
 
 // Declaration is the result for one declaration that is required.
@@ -131,11 +152,12 @@ func graphic(s string) string {
 }
 
 func (d *Declaration) add(o Outcome, code, msg string) {
-	d.addMember("", o, code, msg)
+	d.addReason(Reason{Outcome: o, Code: code, Msg: msg})
 }
 
-func (d *Declaration) addMember(member string, o Outcome, code, msg string) {
-	d.Reasons = append(d.Reasons, Reason{Outcome: o, Code: code, Member: member, Msg: graphic(msg)})
+func (d *Declaration) addReason(r Reason) {
+	r.Msg = graphic(r.Msg)
+	d.Reasons = append(d.Reasons, r)
 }
 
 func (d *Declaration) need(t *Declaration) {
@@ -187,22 +209,41 @@ func (r *Report) Declaration(kind DeclarationKind, name string) (*Declaration, b
 	return nil, false
 }
 
+// Acceptance is something that cannot be verified and that a caller answers
+// for ([Report.OutcomeAccepting]).
+type Acceptance struct {
+	// Code is that of the reasons ([ReasonCodes]).
+	Code string
+	// Kind and Name limit it to the reasons of one declaration, or of all
+	// with the name when Kind is empty. Without a name it is for every
+	// declaration: [CodeNotDescribed] then also covers a data type that is
+	// missing by mistake, and with the name TIMER only the predefined one.
+	Kind DeclarationKind
+	Name string
+}
+
+// covers reports whether a accepts the reason r of declaration d.
+func (a *Acceptance) covers(d *Declaration, r *Reason) bool {
+	return r.Outcome == Indeterminate && a.Code == r.Code &&
+		(a.Kind == "" || a.Kind == d.Kind) && (a.Name == "" || lower(a.Name) == lower(d.Name))
+}
+
 // OutcomeAccepting returns what the outcome of the report would be if the
-// caller answered for what could not be verified for the codes given: for
-// example [CodeConstant] and [CodeMemberAccess], which no controller tells. A
+// caller answered for some of what could not be verified: for example
+// [CodeConstant] and [CodeMemberAccess], which no controller tells. A
 // difference that is certain cannot be accepted.
 //
 // What is accepted is an assumption of the caller and no verified fact. The
 // report does not change and keeps every reason. The result permits nothing:
 // it is no ground for a write, and does not replace the checks of
 // [logix.Bind].
-func (r *Report) OutcomeAccepting(codes ...string) Outcome {
-	return r.outcome(codes, map[*Declaration]Outcome{})
+func (r *Report) OutcomeAccepting(accepted ...Acceptance) Outcome {
+	return r.outcome(accepted, map[*Declaration]Outcome{})
 }
 
 // outcome returns the outcome of the report and leaves that of each
 // declaration in done.
-func (r *Report) outcome(accept []string, done map[*Declaration]Outcome) Outcome {
+func (r *Report) outcome(accept []Acceptance, done map[*Declaration]Outcome) Outcome {
 	all := make([]Outcome, 0, len(r.Declarations))
 	for _, d := range r.Declarations {
 		o := d.outcome(accept, done)
@@ -224,17 +265,18 @@ func (r *Report) finish() *Report {
 	return r
 }
 
-func (d *Declaration) outcome(accept []string, done map[*Declaration]Outcome) Outcome {
+func (d *Declaration) outcome(accept []Acceptance, done map[*Declaration]Outcome) Outcome {
 	if o, ok := done[d]; ok {
 		return o
 	}
 	all := []Outcome{Compatible}
-	for _, r := range d.Reasons {
+	for i := range d.Reasons {
+		r := &d.Reasons[i]
 		if r.Outcome == Excluded {
 			done[d] = Excluded
 			return Excluded
 		}
-		if r.Outcome != Indeterminate || !slices.Contains(accept, r.Code) {
+		if !slices.ContainsFunc(accept, func(a Acceptance) bool { return a.covers(d, r) }) {
 			all = append(all, r.Outcome)
 		}
 	}
