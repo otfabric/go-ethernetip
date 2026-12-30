@@ -39,7 +39,7 @@ states.
 
 | Source | Revision | Terms stated by the source |
 |---|---|---|
-| [EmreEkin/ICS-Pcaps](https://github.com/EmreEkin/ICS-Pcaps) (`Ethernet_IP/`, `CIP/`, `LocalPCAP/`) | `0ffbf023afb4e39373228b54851bb4a1f33a3ab8` | no licence file |
+| [EmreEkin/ICS-Pcaps](https://github.com/EmreEkin/ICS-Pcaps) (`Ethernet_IP/`, `CIP/`, `LocalPCAP/`) | `0ffbf023afb4e39373228b54851bb4a1f33a3ab8` | no licence file; here with the permission the maintainer has |
 | [cisagov/icsnpp-enip](https://github.com/cisagov/icsnpp-enip), `testing/traces/` | `3fbd32e3d2838d5e2bcd6c9ed79f036d23a0642e` | BSD-3-Clause, © 2023 Battelle Energy Alliance, LLC ([THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md)) |
 | [ITI/ICS-Security-Tools](https://github.com/ITI/ICS-Security-Tools), `pcaps/EthernetIP/` | `bcb93ee1cdf395a457cc08f639cf29aab5975f01` | CC-BY-4.0 (repository licence); `EthernetIP-CIP.pcap` names CloudShark capture 76038eaa4a3b as its origin |
 | [automayt/ICS-pcap](https://github.com/automayt/ICS-pcap) (`ETHERNET_IP/`) | `13b7ae335529146b40535c2d7aa756886040d8ad` | no licence file; here with the permission the maintainer has |

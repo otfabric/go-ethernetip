@@ -2,14 +2,14 @@
 
 ## v0.23.0
 
-**Status:** draft
 **Date:** 2026-12-30
 **Previous release:** v0.22.0
 
 ## Summary
 
-Logix projects from L5X files, compared with each other and with a
-controller. In work: the second milestone of
+Logix projects from L5X files: read as declarations, compared with each
+other and with a controller, and turned into Go code with checked bindings.
+The library part of the second milestone of
 [docs/ROADMAP.md](docs/ROADMAP.md). Additions only.
 
 ## Changes

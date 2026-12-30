@@ -14,7 +14,7 @@
       "url": "https://github.com/EmreEkin/ICS-Pcaps",
       "revision": "0ffbf023afb4e39373228b54851bb4a1f33a3ab8",
       "licence": "none stated (no licence file; the README describes the files as samples for studying ICS protocols)",
-      "redistribution": "committed byte-identical; the owner decided that these captures raise no licensing concern"
+      "redistribution": "committed byte-identical with the permission the maintainer has (stated on 2026-12-30)"
     },
     {
       "id": "icsnpp-enip",

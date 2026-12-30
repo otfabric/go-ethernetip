@@ -79,7 +79,8 @@ built library.
   repository's licence, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 - `testdata/captures/ics-pcaps/`: nine files of
   [EmreEkin/ICS-Pcaps](https://github.com/EmreEkin/ICS-Pcaps) (revision
-  0ffbf02), renamed, contents unchanged. The repository states no licence.
+  0ffbf02), renamed, contents unchanged. The repository states no licence;
+  they are used with permission, as the maintainer states.
 - `testdata/captures/ics-pcap/`: two files of
   [automayt/ICS-pcap](https://github.com/automayt/ICS-pcap) (revision
   13b7ae3), renamed. The repository states no licence; they are used with
