@@ -140,7 +140,11 @@ Deferred out of M1, open and not covered by any figure:
 **M3**
 
 11. Emulation: aliases, access by member, constants, several values
-    together, a database replaced (L11).
+    together, a database replaced (L11). Also the octets of an element in
+    the tag list (Symbol attribute 7), which recorded controllers give and
+    the emulation answers with 0. The bit position of a BOOL tag and a
+    member by its number only if a client needs them
+    ([recorded gaps](GAP-ANALYSIS.md#7-what-wireshark-dissects-and-the-library-does-not)).
 12. Twin: project, simulated layout, scenarios, clock (L12).
 13. Faults: refused, late, lost answer, connection lost, restart, a
     second project (L12).
@@ -151,6 +155,12 @@ Deferred out of M1, open and not covered by any figure:
 **M4** 16. Snapshots in the library. 17. ethernetipctl `snapshot` and
 watch. 18. Guides: test without a controller; Go code from L5X; compare
 a running controller with a project.
+
+**M5** Candidates that a recording shows, to be decided then: the server
+refuses a Class 3 Forward_Open to the Message Router with a connection
+point (0x0315), which a recorded Logix controller accepts. The external
+access of a tag has no recording; what would settle it is
+[a project with its recording](../testdata/captures/README.md#a-project-with-its-recording).
 
 A restore of data is not in this list. It needs a record of its own and
 an explicit decision.
