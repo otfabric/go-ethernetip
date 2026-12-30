@@ -90,7 +90,9 @@ func WithMaxTemplateReplies(n int) ClientOption {
 // WithExternalAccess makes ListTags ask for each tag's external access
 // (attribute 10 of the Symbol object) and set Tag.Access. Controllers have it
 // since firmware revision 18, as pycomm3 knows it; what an older one answers
-// to the request is not known here, so it is off by default.
+// to the request is not known here, so it is off by default. A [Binding]
+// then writes only a tag whose access is Read/Write: one with an access of
+// unknown meaning is refused with [ErrAccess], as a read-only one is.
 func WithExternalAccess() ClientOption {
 	return func(c *Client) { c.externalAccess = true }
 }

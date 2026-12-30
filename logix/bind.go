@@ -309,8 +309,12 @@ func (b *Binding[T]) WriteMembers(ctx context.Context, v T, names ...string) ([]
 	return rs, nil
 }
 
+// writable refuses a tag that is not known to be writable. A client without
+// WithExternalAccess did not ask, and leaves it to the controller; one that
+// asked writes only on the answer Read/Write, not on a value whose meaning
+// is not known.
 func (b *Binding[T]) writable() error {
-	if b.access == AccessReadOnly || b.access == AccessNone {
+	if b.c.externalAccess && b.access != AccessReadWrite {
 		return fmt.Errorf("%w: the external access of %s is %s", ErrAccess, b.tag, b.access)
 	}
 	return nil

@@ -308,6 +308,28 @@ func TestBindByMember(t *testing.T) {
 	}
 }
 
+// An external access whose value has no known meaning permits no write; a
+// client that did not ask for it leaves the tag to the controller.
+func TestBindUnknownAccess(t *testing.T) {
+	ts, c, cl := boundServer(t)
+	var n atomic.Int32
+	ts.OnWrite(func(string) { n.Add(1) })
+	b := bound[int32](t, c, "Count")
+	b.access = externalAccess(1)
+	if err := b.Write(ctx, 1); !errors.Is(err, ErrAccess) || OutcomeOf(err) != OutcomeNotSent || !strings.Contains(err.Error(), "unknown") {
+		t.Errorf("unknown access: %v", err)
+	}
+	if n.Load() != 0 {
+		t.Error("written")
+	}
+	if _, err := b.Read(ctx); err != nil {
+		t.Error(err)
+	}
+	if err := bound[int32](t, NewClient(cl), "Count").Write(ctx, 1); err != nil || n.Load() != 1 {
+		t.Errorf("access not asked for: %v, %d writes", err, n.Load())
+	}
+}
+
 func TestBindAccess(t *testing.T) {
 	ts, c, _ := boundServer(t)
 	must(t, ts.SetAccess("Count", AccessReadOnly))
