@@ -1,7 +1,7 @@
 # Roadmap: engineering workflows for Rockwell Logix
 
 Proposed on 2026-12-30. The maintainer accepted M1 as closed and approved
-ADR 0002 with amendments the same day; M2 is in work. The
+ADR 0002 with amendments the same day. M2 was closed on 2026-12-31. The
 [decisions](#decisions-for-the-maintainer) are answered below.
 The baseline behind it is
 [GAP-ANALYSIS.md](GAP-ANALYSIS.md); the first design is
@@ -45,7 +45,7 @@ exact commit, the independent evidence, what differs and what is left.
 |---|---|---|---|
 | M0 (done) | Baseline | — | [go-ethernetip#88](https://github.com/otfabric/go-ethernetip/pull/88) |
 | M1 (done on 2026-12-30, see [acceptance](#acceptance-of-m1)) | Checked access to tags | L1 to L8, C3, H1 to H7 | A Go type is compared with the controller before the first value, a change is noticed before a write, several tags have one outcome each |
-| M2 (in work) | Project from L5X, Go code | L9, L10, C1, C2 | `inspect`, `validate`, `compare` and generated Go code from a project |
+| M2 (done on 2026-12-31, see [acceptance](#acceptance-of-m2)) | Project from L5X, Go code | L9, L10, C1, C2 | `inspect`, `validate`, `compare` and generated Go code from a project |
 | M3 | Simulated controller, image | L11, L12, C4 to C7, H8 | A controller from a project and a scenario; the same simulated controller read by independent clients and by generated code |
 | M4 | Snapshots, guides | L13, C8 | Data of chosen tags saved, compared and checked against a project; three guides |
 | M5 | Gaps with evidence, hardening, freeze | From the list of that time | A hardening round over the three repositories; then the API is frozen |
@@ -135,7 +135,61 @@ Deferred out of M1, open and not covered by any figure:
    one of them is a choice of the caller, visible in the caller's code, and
    never generated. The access in the project comes on top, and an alias
    gets no write. Done with its pull request; [L5X.md](L5X.md#go-code).
-10. ethernetipctl: `project` commands, `generate go` (C1, C2).
+10. ethernetipctl: `project` commands, `generate go` (C1, C2). Done with
+    ethernetipctl#61 and #62.
+
+#### Acceptance of M2
+
+M2 was closed on 2026-12-31, after its parts were released and what was
+published was tested.
+
+| What | Version | Commit |
+|---|---|---|
+| go-ethernetip (`l5x`, `logixproject`, `logix.BindReadOnly`) | v0.23.0 | ea24e9a |
+| ethernetipctl (`project inspect`, `validate`, `compare`, `generate go`) | v0.15.0 | 7f3ce82 |
+| ethernetip-interop and its own image | v0.11.0 and v0.22.0, unchanged | as for [M1](#acceptance-of-m1) |
+
+**The library**, before its release, on the code of the release (2564b3a;
+after it only documents and the terms in the manifest of the recordings
+changed):
+
+- This repository's interop suite against the images of harness v0.11.0,
+  EtherNet/IP over TLS included: 333 passed, 4 skipped, 0 failed, and the
+  matrix is the one committed. Against the own image of v0.22.0: 76 passed,
+  19 skipped, 0 failed.
+- The packages that test with recordings, under the race detector: 1340 tests
+  passed, 1 skipped, which needs the source files of the excerpts. Chaos, stress and the
+  builds for all platforms: no failure. All 26 fuzz targets, 30 s each: no failure.
+- Additions only against v0.22.0. The module of the proxy has the files of
+  the tag.
+
+**The tool**, as published:
+
+- The seven archives match their checksums. Each binary names commit 7f3ce82,
+  an unmodified tree and go-ethernetip v0.23.0.
+- Eleven commands with their exit codes, among them a comparison with the
+  simulated controller of the same binary, on macOS arm64 and amd64 (Rosetta)
+  and Linux amd64, arm64 and armv7 (containers, in part emulated): as
+  documented. The generated Go file is the same on all of them and on Windows.
+- Windows amd64 only under Wine: the commands on files, and the comparison
+  with a simulated controller on macOS. Its own simulated controller does not
+  start there, because Wine refuses an option of the UDP socket; v0.14.0 does
+  the same. The binary for Windows arm64 was not run.
+- The installer: new on macOS arm64 and Linux amd64, arm64 and armv7, and
+  from v0.14.0 to v0.15.0 on Linux arm64; `go install` too. The installer for
+  Windows was not run.
+
+What M2 does not do, open and not covered by any figure:
+
+| | Why | Where |
+|---|---|---|
+| A physical controller | Nothing of M2 ran against one. A comparison with a controller was tested with this library's emulation only | [A project with its recording](../testdata/captures/README.md#a-project-with-its-recording) would settle part of it |
+| A comparison with a controller that is compatible as a whole | A controller does not tell constants, the access of members, or what an alias stands for. The caller answers for these by code, and it is an assumption | — |
+| Which types are predefined | No source with a list that can be used. A predefined type is accepted by its name | 1756-RM014 |
+| `--accept` by kind | A name is for a data type and a tag alike. The library's `Acceptance.Kind` can tell them apart, the tool cannot yet | Can be added |
+| What `GenerateGo` binds, and what not, as data | It is in comments of the generated file | Can be added |
+| A write through an alias | What it needs is not established, so none is generated | — |
+| Layout of a data type from a project alone | An L5X file has no offsets | Point 12, as a simulation |
 
 **M3**
 
