@@ -107,6 +107,6 @@ These wait for a decision of the project owner; nothing is in progress.
 
 M2 of [docs/ROADMAP.md](docs/ROADMAP.md), a project from an L5X file, in four
 pull requests: the reader `l5x` (point 7, merged as #91), comparison and fingerprint
-(`logixproject`, point 8, #92), Go code (`GenerateGo`, point 9, written), and the commands of ethernetipctl
-(point 10), which need a release of this library. See also
+(`logixproject`, point 8, #92), Go code (`GenerateGo`, point 9, #93; reports for programs, #97), and the commands of ethernetipctl
+(point 10), written, which need v0.23.0 of this library. See also
 [Open issues](#open-issues-owner-decisions).

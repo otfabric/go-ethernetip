@@ -14,7 +14,7 @@
       "url": "https://github.com/EmreEkin/ICS-Pcaps",
       "revision": "0ffbf023afb4e39373228b54851bb4a1f33a3ab8",
       "licence": "none stated (no licence file; the README describes the files as samples for studying ICS protocols)",
-      "redistribution": "committed byte-identical; the owner decided that these captures raise no licensing concern"
+      "redistribution": "committed byte-identical with the permission the maintainer has (stated on 2026-12-30)"
     },
     {
       "id": "icsnpp-enip",
@@ -46,7 +46,7 @@
       "url": "https://github.com/automayt/ICS-pcap/tree/master/ETHERNET_IP",
       "revision": "13b7ae335529146b40535c2d7aa756886040d8ad",
       "licence": "none stated (no licence file; the README credits third parties for the files)",
-      "redistribution": "two files committed as excerpts with the permission the maintainer has (stated on 2026-12-30): only the EtherNet/IP conversation; the rest is unrelated traffic of the network they were recorded in, with names of a person and an organisation, and stays out"
+      "redistribution": "two files committed as excerpts with the permission the maintainer has, which covers the changed versions (stated on 2026-12-30): only the EtherNet/IP conversation; the rest is unrelated traffic of the network they were recorded in, with names of a person and an organisation, and stays out"
     },
     {
       "id": "wireshark",
@@ -70,7 +70,7 @@
       "url": "https://github.com/idaholab/Malcolm-Test-Artifacts/tree/main/pcap/protocols",
       "revision": "9f6e6e3b8e3b3c0243c1faf229c0b064714c8bfe",
       "licence": "Apache-2.0 for the repository; its README disclaims ownership of the captures, which come from others",
-      "redistribution": "one excerpt committed with the permission the maintainer has (stated on 2026-12-30); the firmware transfer in the source is the software of a vendor and stays out"
+      "redistribution": "one excerpt committed with the permission the maintainer has, which covers the changed version and the project in it (stated on 2026-12-30); the firmware transfer in the source is the software of a vendor and stays out"
     }
   ],
   "files": [
