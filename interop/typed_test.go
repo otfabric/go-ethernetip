@@ -5,14 +5,10 @@
 package interop
 
 import (
-	"context"
 	"errors"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/otfabric/go-ethernetip/cip"
-	eipclient "github.com/otfabric/go-ethernetip/client"
 	"github.com/otfabric/go-ethernetip/logix"
 )
 
@@ -31,18 +27,7 @@ type motor struct {
 func TestTypedAccessToCBSigma(t *testing.T) {
 	requireAdapter(t, "cbsigma")
 	const dir, name = "go->ref", "cbsigma"
-	srv := startServer(t, image(name), []string{"-p", "127.0.0.1::44818"}, "server", "--fixture", "/fixtures/logix-structures/fixture.json")
-	port, err := dockerOut("port", srv.name, "44818/tcp")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	d, err := eipclient.Dial(ctx, strings.TrimSpace(strings.Split(port, "\n")[0]), eipclient.WithRoute(cip.Path{cip.PortSegment{Port: 1, Link: []byte{0}}}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = d.Close() })
+	ctx, d := dialServer(t, name, "logix-structures")
 	c := logix.NewClient(d, logix.WithExternalAccess())
 	pump := motor{Enabled: true, Speed: 1500, Current: 2.5, Setpoints: [4]int16{10, 20, 30, 40}, Label: "pump"}
 

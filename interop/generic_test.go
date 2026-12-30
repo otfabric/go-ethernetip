@@ -471,6 +471,53 @@ func clientCases() []genericCase {
 				t.Fatalf("Message: %v", r)
 			}
 		}, false},
+		{"Logix members of nested structures and array elements", "logix-engineering", []string{"read-tag"}, []string{"logixTags"}, func(t *testing.T, img, host string, c *caps) {
+			for tag, w := range map[string]any{"Press.Cycles": -3.0, "Press.Travel.High": 100.5, "Press.Travel.Enabled": true, "Press.Samples[1]": -200.0,
+				"Axes[1].Cycles": 20.0, "Axes[1].Samples[2]": 6.0, "Press.Zones[1].Low": 10.25} {
+				r := client(t, img, "read-tag", "--host", host, "--tag", tag)
+				if v := values(r); !r.ok() || len(v) != 1 || !same(v[0], w) {
+					t.Fatalf("%s: %v, want %v", tag, r, w)
+				}
+			}
+		}, false},
+		{"Logix nested structure read, whole", "logix-engineering", []string{"read-tag"}, []string{"templates"}, func(t *testing.T, img, host string, c *caps) {
+			r := client(t, img, "read-tag", "--host", host, "--tag", "Press")
+			lim := func(on, trip bool, high, low float64) map[string]any {
+				return map[string]any{"Enabled": on, "Tripped": trip, "High": high, "Low": low}
+			}
+			want := map[string]any{"Position": 12.5, "Cycles": -3.0, "Samples": []any{100.0, -200.0, 300.0}, "Mode": -1.0, "Station": 7.0,
+				"Travel": lim(true, false, 100.5, -100.5), "Zones": []any{lim(true, true, 10, 0), lim(false, true, 20, 10.25)}}
+			if v := values(r); !r.ok() || len(v) != 1 || !same(v[0], want) {
+				t.Fatalf("Press: %v", r)
+			}
+		}, false},
+		{"Logix program tags", "logix-engineering", []string{"read-tag"}, []string{"logixTags"}, func(t *testing.T, img, host string, c *caps) {
+			for tag, w := range map[string]any{"Program:Main.Step": 30.0, "Program:Aux.Step": -40.0, "Program:Main.Drive.Travel.Low": -97.5} {
+				r := client(t, img, "read-tag", "--host", host, "--tag", tag)
+				if v := values(r); !r.ok() || len(v) != 1 || !same(v[0], w) {
+					t.Fatalf("%s: %v, want %v", tag, r, w)
+				}
+			}
+		}, false},
+		{"Logix program tag write", "logix-engineering", []string{"write-tag", "read-tag"}, []string{"logixTags"}, func(t *testing.T, img, host string, c *caps) {
+			if r := client(t, img, "write-tag", "--host", host, "--tag", "Program:Aux.Step", "--type", "DINT", "--values", "41"); !r.ok() || r.num("status") != 0 {
+				t.Fatalf("%v", r)
+			}
+			// The tag of that name in the other program keeps its value.
+			for tag, w := range map[string]any{"Program:Aux.Step": 41.0, "Program:Main.Step": 30.0} {
+				if r := client(t, img, "read-tag", "--host", host, "--tag", tag); !same(values(r), []any{w}) {
+					t.Fatalf("%s: %v, want %v", tag, r, w)
+				}
+			}
+		}, false},
+		{"Logix read-only tag: write refused", "logix-engineering", []string{"write-tag", "read-tag"}, []string{"logixTags"}, func(t *testing.T, img, host string, c *caps) {
+			if r := client(t, img, "write-tag", "--host", host, "--tag", "Recipe", "--type", "DINT", "--values", "99"); !r.ok() || r.num("status") == 0 {
+				t.Fatalf("%v", r)
+			}
+			if r := client(t, img, "read-tag", "--host", host, "--tag", "Recipe"); !same(values(r), []any{12.0}) {
+				t.Fatalf("Recipe: %v", r)
+			}
+		}, false},
 	}
 }
 
@@ -652,8 +699,18 @@ func serverCases(t *testing.T, name, dir, host string, c *caps, fx fixtureDoc) {
 	step("Logix tag list (0x55)", "tagList", func(t *testing.T) {
 		r := nodeClient(t, "tag-list", "--host", host)
 		tags, _ := r["tags"].([]any)
-		if !r.ok() || len(tags) < len(fx.Tags) {
-			t.Fatalf("%v", r)
+		names := map[string]bool{}
+		for _, x := range tags {
+			names[result(x.(map[string]any)).str("name")] = true
+		}
+		// The tags of a program are in the list of the program, and the
+		// controller's has the program (TestWholeStructuresCBSigma browses
+		// both).
+		for _, tg := range fx.Tags {
+			name, _, _ := strings.Cut(tg.Name, ".")
+			if !r.ok() || !names[name] {
+				t.Fatalf("%s: %v", name, r)
+			}
 		}
 	})
 	// A structure tag's type is named after its template, read from the
@@ -673,7 +730,7 @@ func serverCases(t *testing.T, name, dir, host string, c *caps, fx fixtureDoc) {
 			}
 			n := 0
 			for _, tg := range fx.Tags {
-				if !isTemplate[tg.Type] {
+				if !isTemplate[tg.Type] || strings.HasPrefix(tg.Name, "Program:") {
 					continue
 				}
 				if got[tg.Name] != tg.Type {
