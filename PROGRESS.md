@@ -3,10 +3,11 @@
 Durable state of the EtherNet/IP work across go-ethernetip,
 ethernetip-interop and ethernetipctl. Updated at every milestone.
 
-In progress: the roadmap for Rockwell Logix engineering workflows
-([docs/ROADMAP.md](docs/ROADMAP.md)), proposed on 2026-12-30 with its
-baseline ([docs/GAP-ANALYSIS.md](docs/GAP-ANALYSIS.md)). Its milestones
-after M0 wait for the maintainer.
+In progress: M1 of the roadmap for Rockwell Logix engineering workflows
+([docs/ROADMAP.md](docs/ROADMAP.md)), whose baseline is
+[docs/GAP-ANALYSIS.md](docs/GAP-ANALYSIS.md). M1 stays open until
+ethernetipctl has its part and the released components are tested together
+([acceptance](docs/ROADMAP.md#acceptance-of-m1)). ADR 0002 (M2) is proposed.
 
 The table under Status ends on 2026-12-11. The releases since then are
 in [RELEASE.md](RELEASE.md) and in the release notes of ethernetip-interop
@@ -106,8 +107,9 @@ These wait for a decision of the project owner; nothing is in progress.
 ## Next actions
 
 Milestone M1 of [docs/ROADMAP.md](docs/ROADMAP.md) is in progress (started
-2026-12-30): points 1, 2, 4 and 5 are on `feat/logix-m1-change-detection`;
-next are point 3 (ethernetip-interop: contract 1.1, a fixture with nested
-types without a STRING, refused access) and, after a library release, point
-6 (ethernetipctl). The
+2026-12-30): points 1 to 5 are done, on ethernetip-interop v0.11.0. Next,
+after the library release: point 6 (ethernetipctl), then the harness's own
+image from the released library, with the `logix-member-of-element` case
+split so that enip's wrong element (cB-Sigma/enip#11) is asserted there
+too. The
 [decisions](docs/ROADMAP.md#decisions-for-the-maintainer) are still open. See also [Open issues](#open-issues-owner-decisions).

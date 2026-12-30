@@ -82,9 +82,11 @@ m, err := b.Read(ctx)
 - `Write` reads a structure first, so that unused bits and padding go back
   as they were, and writes it once. It is no transaction: what the program
   changes between the two is overwritten in those bits.
-- With `WithExternalAccess()` a tag that the project makes read only for
-  clients is refused before anything is sent. The external access of a
-  member is not in the tag list or the template; the controller applies it.
+- With `WithExternalAccess()` a write goes out only to a tag whose access the
+  controller gives as Read/Write: a read-only one is refused before anything
+  is sent, and so is one whose access has a value of unknown meaning. The
+  external access of a member is not in the tag list or the template; the
+  controller applies it.
 
 ### Changes of the controller
 
@@ -123,8 +125,30 @@ classifies the error of `Write` in the same way.
 
 `Poll` reads the tags at an interval and calls a function for each round;
 when a round takes longer than the interval, the next ones are skipped and
-counted in `Round.Missed`, not made up for. It is polling: a value that
-comes and goes between two rounds is not seen.
+counted in `Round.Missed`, not made up for. It is polling with explicit
+messages, not cyclic I/O: a value that comes and goes between two rounds is
+not seen, and no data is exchanged with a guaranteed interval.
+
+### What a binding guarantees
+
+Code that is generated from a project builds on these; a change to one of
+them is a breaking change.
+
+| | Guaranteed | Not claimed |
+|---|---|---|
+| **Schema** | The Go type agrees with the type the controller described when the tag was bound; every difference is in the `MismatchError` | That it is the project the type was written for: another project can have the same tags and types |
+| **Metadata held** | Templates, tag lists and bindings end together: with a change of class 0xAC that `CheckChanges` or a binding sees, with `Refresh`, and with the session. A binding does not come back; the tag is bound again | That a held description is current between two checks, or at all with `WithoutChangeCheck` for as long as the session lasts |
+| **Change detection** | Three things are told apart: other values of class 0xAC (`ErrChanged`), a session that ended (`ErrChanged` for a binding of the old one), and no object to ask (`ErrNoChangeMark`) | What changed, that a download or an online edit was the cause, or that equal values are the same project |
+| **Uncertain metadata** | A layout that is ambiguous, a type that is not known and a form that is not supported are errors (`ErrMismatch`, `ErrAccess`). Nothing falls back to an address, to raw octets or, unless `ByMember` asks for it, to access by member | That the controller would refuse it too |
+| **Access** | With `WithExternalAccess`, a binding writes only a tag that is Read/Write | Without the option the access is not known: the write is sent and the controller decides. `Write` and `WriteTags` of the client ask nothing |
+| **Several tags** | One outcome for each tag | That they are read or written at one moment, or all or none |
+| **Unknown outcome** | `ErrOutcomeUnknown`; the library does not send the write again | What the tag holds: read it |
+
+Not there yet, and reported as errors or absent rather than approximated:
+aliases (an alias is a tag of its own in the tag list; which tag it stands for
+is only in the project), arrays of more than one dimension in a Go type, and
+the constant attribute of a tag. See [LIMITATIONS.md](LIMITATIONS.md) and
+[ROADMAP.md](ROADMAP.md).
 
 ## Emulation
 
