@@ -1,0 +1,151 @@
+# Roadmap: engineering workflows for Rockwell Logix
+
+Proposed on 2026-12-30, for review. **No milestone after M0 starts before
+the maintainer accepts the scope.** The baseline behind it is
+[GAP-ANALYSIS.md](GAP-ANALYSIS.md); the first design is
+[ADR 0002](adr/0002-l5x-project-model.md).
+
+## Goal
+
+What a developer does today with a ControlLogix or CompactLogix on the
+desk, without one: take an L5X export of a project, look at it, generate
+Go code for its tags, start a simulated controller from it, and test a
+program against that in CI, with independent Logix clients beside it.
+No Studio 5000 and no controller are needed for any of it.
+
+It is not a Logix runtime, not a programming tool and not Studio 5000.
+The generic CIP, Class 1 I/O and EDS parts of the library stay as they
+are; what is specific to Rockwell stays in its own packages.
+
+## What M0 found
+
+- The tag services, the tag list and the templates are there and run
+  against independent implementations. That is the base, and it is
+  reused.
+- **Change detection is documented by Rockwell and missing here**
+  (class 0xAC, 1756-PM020H pages 51 to 53). Checked bindings and safe
+  writes rest on it, so it comes first.
+- **An L5X file has no offsets.** Generated code therefore carries
+  declarations and is compared with the controller; the layout of a
+  simulated controller is a simulation and is named so.
+- The harness tests little of Logix beyond scalars: no structure value,
+  no program scope, no refused access. Its cases grow with M1, and two
+  references can serve more than their adapters declare.
+- Four Rockwell documents could not be downloaded
+  ([decisions](#decisions-for-the-maintainer), point 1).
+
+## Milestones
+
+In order. A milestone ends with a report: what changed, the gates on the
+exact commit, the independent evidence, what differs and what is left.
+
+| | Milestone | Gaps | Result |
+|---|---|---|---|
+| M0 | Baseline | — | This pull request |
+| M1 | Checked access to tags | L1 to L8, C3, H1 to H7 | A Go type is compared with the controller before the first value, a change is noticed before a write, several tags have one outcome each |
+| M2 | Project from L5X, Go code | L9, L10, C1, C2 | `inspect`, `validate`, `diff` and generated Go code from a project |
+| M3 | Simulated controller, image | L11, L12, C4 to C7, H8 | A controller from a project and a scenario; the same simulated controller read by independent clients and by generated code |
+| M4 | Snapshots, guides | L13, C8 | Data of chosen tags saved, compared and checked against a project; three guides |
+| M5 | Gaps with evidence, hardening, freeze | From the list of that time | A hardening round over the three repositories; then the API is frozen |
+| M6 | Other families and services | P5 to P8 | Assessment only, on demand |
+
+### Pull requests
+
+Each line is one pull request, small enough to review alone. The
+repository is go-ethernetip unless another is named.
+
+**M1**
+
+1. Interop pins on harness v0.10.6 (H1). Class 0xAC: the client reads
+   and compares it, the emulation serves it (L1).
+2. Tag list: access, rules for user tags, all programs; hidden tags in
+   the emulation (L2). Templates and lists end with the connection or a
+   change (L6).
+3. ethernetip-interop: contract 1.1, the richer fixture, the cases, the
+   native capabilities of ab_server and cpppo after a run (H2 to H7).
+   Released before point 4 pins it.
+4. Go types for tags, with the refusals of the manual and the built-in
+   structures by member (L3, L4, L7).
+5. Several tags with one outcome each; writes whose outcome is unknown
+   are not repeated (L5). Polling of chosen tags (L8).
+6. ethernetipctl: several tags in one command (C3).
+
+**M2**
+
+7. `l5x`: reader, limits, the three states of a value, aliases, access
+   (L9).
+8. Comparison of two projects and of a project with a controller;
+   schema fingerprint (L9).
+9. Go code from a project (L10).
+10. ethernetipctl: `project` commands, `generate go` (C1, C2).
+
+**M3**
+
+11. Emulation: aliases, access by member, constants, several values
+    together, a database replaced (L11).
+12. Twin: project, simulated layout, scenarios, clock (L12).
+13. Faults: refused, late, lost answer, connection lost, restart, a
+    second project (L12).
+14. ethernetipctl: `adapter --project --scenario --check`, admission of
+    clients, image, the suite with independent clients (C4 to C7).
+15. ethernetip-interop: independent clients against the image (H8).
+
+**M4** 16. Snapshots in the library. 17. ethernetipctl `snapshot` and
+watch. 18. Guides: test without a controller; Go code from L5X; compare
+a running controller with a project.
+
+A restore of data is not in this list. It needs a record of its own and
+an explicit decision.
+
+### What depends on what
+
+- Point 4 needs point 1 (a binding is only as good as the check before
+  a write) and point 3 (independent targets with nested types).
+- M2 needs nothing of M1 to read a file. Its comparison with a
+  controller (point 8) and its generated code (point 9) need points 2
+  and 4.
+- M3 needs M2, and point 11 needs point 2.
+- Releases: the harness first where a suite pins it, then the library,
+  then the tool and its image. No release without the maintainer's
+  word.
+
+## Rules for all of it
+
+- A feature needs a source: an official document, a recording, an
+  export, or an independent implementation that ran. Where there is
+  none, the work stops and the gap is parked
+  ([GAP-ANALYSIS.md](GAP-ANALYSIS.md#parked)).
+- The words stay apart: "fits the project" is not "the same build";
+  "simulated" is not "a controller"; polling is not a subscription; a
+  saved set of values is not a backup of a project.
+- Nothing changes a controller beyond the value of a tag that the user
+  named: no mode, no program, no forces, no safety data, no outputs of
+  modules, no firmware.
+- No dependency outside the standard library in the root module; no
+  telemetry exporter; no benchmark as a deliverable.
+- Tests run in isolated local simulation. No device, no scan of a
+  network.
+
+## Decisions for the maintainer
+
+1. **Sources.** Rockwell's literature site refuses automated downloads.
+   Needed as files: 1756-RM014 (import/export), 1756-PM004 (external
+   access), 1756-RM094 (design considerations) and
+   `TypeEncode_CIPRW.pdf` (structure handle). 1756-PM020H was read from
+   the copy in a pinned module; is that copy accepted as the working
+   source?
+2. **ADR 0002**: the project model, with "no offsets from a file" and a
+   layout that is named simulated.
+3. **Fixtures**: may the three exports of Studio 5000 (two MIT, one
+   Apache-2.0) be committed with their notices? The schema file with a
+   Rockwell copyright notice is not copied in any case.
+4. **Order**: M1 first, as above, or the reader of M2 (point 7) beside
+   it, since it depends on nothing.
+5. **Admission in the simulator** (C5): `ethernetipctl adapter` lets
+   every client in today. With a project it would admit named clients
+   only. That changes the default of an existing command.
+6. **Program scope**: 1756-PM020H says that program tags cannot be
+   accessed directly; the references access them. Keep it, named "as
+   the references do", or leave it out of generated code?
+7. **Upstream reports** from the harness work are drafted after a real
+   run and sent only with an explicit agreement.

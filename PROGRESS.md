@@ -3,7 +3,16 @@
 Durable state of the EtherNet/IP work across go-ethernetip,
 ethernetip-interop and ethernetipctl. Updated at every milestone.
 
-No work in progress: every branch is merged.
+In progress: the roadmap for Rockwell Logix engineering workflows
+([docs/ROADMAP.md](docs/ROADMAP.md)), proposed on 2026-12-30 with its
+baseline ([docs/GAP-ANALYSIS.md](docs/GAP-ANALYSIS.md)). Its milestones
+after M0 wait for the maintainer.
+
+The table under Status ends on 2026-12-11. The releases since then are
+in [RELEASE.md](RELEASE.md) and in the release notes of ethernetip-interop
+and ethernetipctl; on 2026-12-30 they are go-ethernetip v0.21.0,
+ethernetipctl v0.13.0 and ethernetip-interop v0.10.6, with the exact
+commits in the baseline.
 
 ## Decisions
 
@@ -96,4 +105,5 @@ These wait for a decision of the project owner; nothing is in progress.
 
 ## Next actions
 
-None scheduled; see [Open issues](#open-issues-owner-decisions).
+The decisions of [docs/ROADMAP.md](docs/ROADMAP.md#decisions-for-the-maintainer),
+then its milestone M1. See also [Open issues](#open-issues-owner-decisions).
