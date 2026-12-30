@@ -84,7 +84,8 @@ built library.
 - `testdata/captures/ics-pcap/`: two files of
   [automayt/ICS-pcap](https://github.com/automayt/ICS-pcap) (revision
   13b7ae3), renamed. The repository states no licence; they are used with
-  permission, as the maintainer states. **Changed by OT Fabric on
+  permission, which covers these changed versions, as the maintainer states.
+  **Changed by OT Fabric on
   2026-12-30:** the frames that are not of the EtherNet/IP conversation are
   replaced by empty ones, and the padding of Ethernet frames by zeros.
 - `testdata/captures/malcolm-test-artifacts/`: an excerpt of
@@ -92,7 +93,8 @@ built library.
   [idaholab/Malcolm-Test-Artifacts](https://github.com/idaholab/Malcolm-Test-Artifacts)
   (revision 9f6e6e3). The repository is under the Apache License 2.0 and
   disclaims ownership of the captures; the excerpt is used with permission,
-  as the maintainer states. **Changed by OT Fabric on 2026-12-30:** 7,338 of
+  which covers the changed version and the RSLogix 5000 project whose download
+  it holds, as the maintainer states. **Changed by OT Fabric on 2026-12-30:** 7,338 of
   400,688 frames, the padding of Ethernet frames replaced by zeros.
 - `testdata/captures/wireshark-issue-7819/`: an attachment of
   [Wireshark issue 7819](https://gitlab.com/wireshark/wireshark/-/issues/7819),
