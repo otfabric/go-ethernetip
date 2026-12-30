@@ -514,7 +514,10 @@ func TestCompareControllerOddities(t *testing.T) {
 
 // A template that cannot be read is an error and no result.
 func TestCompareControllerTemplateFails(t *testing.T) {
-	_, c := serve(t, demoTemplates(), demoTags())
+	tm := demoTemplates()
+	// With the STRING first, the tag list needs no other type in Motor.
+	tm[1].Members[6], tm[1].Members[7] = tm[1].Members[7], tm[1].Members[6]
+	_, c := serve(t, tm, demoTags())
 	broken := errors.New("broken")
 	with := doer{c, func(req cip.Request, resp cip.Response, err error) (cip.Response, error) {
 		if reflect.DeepEqual(req.Path, cip.ObjectPath(0x6C, 0x200)) { // Limits, a member of Motor
@@ -524,7 +527,7 @@ func TestCompareControllerTemplateFails(t *testing.T) {
 	}}
 	for name, member := range map[string]string{"additional member": "", "type of a member": memberOf("Limit", "DINT", ""), "the same": memberOf("Limit", "Limits", "")} {
 		p := project(t, `<DataTypes>`+typeOf("Limits", "")+typeOf("Motor", member)+`</DataTypes><Tags>`+tagOf("Fans", "Motor", `Dimensions="2"`)+`</Tags>`)
-		if r, err := CompareController(testContext(t), logix.NewClient(with), p); r != nil || !errors.Is(err, broken) {
+		if r, err := CompareController(testContext(t), logix.NewClient(with), p); r != nil || !errors.Is(err, broken) || strings.Contains(err.Error(), "tag ") {
 			t.Errorf("%s: %v, %v", name, r, err)
 		}
 	}

@@ -24,6 +24,18 @@ type fatalRec struct{ msg string }
 func (r *fatalRec) Helper()                        {}
 func (r *fatalRec) Fatalf(format string, _ ...any) { r.msg = format }
 
+// signalWriter is a buffer that closes written at the first write.
+type signalWriter struct {
+	bytes.Buffer
+	once    sync.Once
+	written chan struct{}
+}
+
+func (w *signalWriter) Write(p []byte) (int, error) {
+	defer w.once.Do(func() { close(w.written) })
+	return w.Buffer.Write(p)
+}
+
 // park runs a goroutine of this module until stop is closed.
 func park(stop <-chan struct{}) {
 	started := make(chan struct{})
@@ -68,18 +80,26 @@ func TestRunLeakChecked(t *testing.T) {
 	}
 	// A Wait that joins a worker in the library's code past its bound
 	// fails the run.
-	out.Reset()
+	overran := &signalWriter{written: make(chan struct{})}
 	code = runLeakChecked(fakeM(func() int {
 		var g workers.Group
 		w := g.Add()
-		time.AfterFunc(workers.OverrunAfter+50*time.Millisecond, func() { g.Done(w) })
+		// The worker ends once the overrun is reported, however late a slow
+		// machine lets Wait look.
+		go func() {
+			select {
+			case <-overran.written:
+			case <-time.After(30 * time.Second):
+			}
+			g.Done(w)
+		}()
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		g.Wait(ctx)
 		return 0
-	}), 50*time.Millisecond, &out)
-	if code != 1 || !strings.Contains(out.String(), "overrun: 1 wait(s)") {
-		t.Fatalf("overrun: code %d, output %q", code, out.String())
+	}), 50*time.Millisecond, overran)
+	if code != 1 || !strings.Contains(overran.String(), "overrun: 1 wait(s)") {
+		t.Fatalf("overrun: code %d, output %q", code, overran.String())
 	}
 }
 

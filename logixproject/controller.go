@@ -371,21 +371,20 @@ func (c *controller) typeName(ctx context.Context, got logix.SymbolType) (string
 	return templateName(tmpl), nil
 }
 
-// listedText writes what a member of the controller is, as [memberText] does.
-func (c *controller) listedText(ctx context.Context, m *logix.Member) (string, error) {
-	name, err := c.typeName(ctx, m.Type)
+// listedText writes what a member of the controller is, as [memberText] does,
+// given the name of its type ([controller.typeName]).
+func listedText(name string, m *logix.Member) string {
 	switch {
-	case err != nil:
-		return "", err
 	case m.Type.Dims() > 0:
 		if !m.Type.IsStruct() && m.Type.Atomic() == cip.TypeDWORD {
 			name = "BOOL" // as a project calls it, and elements counts them
 		}
-		return fmt.Sprintf("%s[%d]", name, elements(m)), nil
+		return fmt.Sprintf("%s[%d]", name, elements(m))
 	case !m.Type.IsStruct() && m.Type.Atomic() == cip.TypeBOOL:
-		return fmt.Sprintf("%s at bit %d", name, m.Info), nil
+		return fmt.Sprintf("%s at bit %d", name, m.Info)
+	default:
+		return name
 	}
-	return name, nil
 }
 
 // elements returns the number of elements of a member, 0 for a single value.
@@ -434,10 +433,11 @@ func (c *controller) members(ctx context.Context, t *l5x.DataType, tmpl *logix.T
 		if !twice && declared {
 			continue
 		}
-		text, err := c.listedText(ctx, m)
+		name, err := c.typeName(ctx, m.Type)
 		if err != nil {
 			return err
 		}
+		text := listedText(name, m)
 		if twice {
 			differ(m.Name, "", text, "is twice in the controller")
 		}
@@ -464,10 +464,7 @@ func (c *controller) members(ctx context.Context, t *l5x.DataType, tmpl *logix.T
 			if r.Outcome == Incompatible {
 				r.Outcome = worst
 			}
-			if r.Actual, err = c.listedText(ctx, got); err != nil {
-				return err
-			}
-			r.Code, r.Member, r.Required, r.Msg = CodeMembers, m.Name, memberText(m), fmt.Sprintf("the member %s: %s", m.Name, r.Msg)
+			r.Code, r.Member, r.Required, r.Actual, r.Msg = CodeMembers, m.Name, memberText(m), listedText(r.Actual, got), fmt.Sprintf("the member %s: %s", m.Name, r.Msg)
 			d.addReason(*r)
 			continue
 		}
