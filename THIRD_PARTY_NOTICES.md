@@ -84,6 +84,46 @@ built library.
   `EthernetIP-CIP.pcap`, which names CloudShark capture 76038eaa4a3b as
   its origin.
 
+## L5X exports
+
+Test data in `testdata/l5x/`, exports of Studio 5000 Logix Designer from
+public repositories. Revisions and digests:
+[testdata/l5x/README.md](testdata/l5x/README.md).
+
+- `acd_controller_v34.L5X`: `resources/ACDTestsWithAOI.L5X` of
+  [hutcheb/acd](https://github.com/hutcheb/acd), under the
+  [Apache License 2.0](testdata/l5x/LICENSE-Apache-2.0.txt). **Changed by OT
+  Fabric on 2026-12-30:** the values of the attributes `CreatedBy` and
+  `EditedBy` are replaced by `REMOVED`.
+- `gologix_program_v35.L5X`: `tests/gologix_tests_Program.L5X` of
+  [danomagnum/gologix](https://github.com/danomagnum/gologix), and
+  `ra_logix_cicd_controller_v36.L5X`:
+  `1-production-files/L5Xs/ExampleForCICD_L85E.L5X` of
+  [RockwellAutomation/ra-logix-cicd](https://github.com/RockwellAutomation/ra-logix-cicd),
+  both renamed, contents unchanged, under the MIT License:
+
+  > Copyright (c) 2022 danomagnum (gologix)
+  >
+  > Copyright (c) 2024 Rockwell Automation (ra-logix-cicd)
+  >
+  > Permission is hereby granted, free of charge, to any person obtaining a copy
+  > of this software and associated documentation files (the "Software"), to deal
+  > in the Software without restriction, including without limitation the rights
+  > to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  > copies of the Software, and to permit persons to whom the Software is
+  > furnished to do so, subject to the following conditions:
+  >
+  > The above copyright notice and this permission notice shall be included in all
+  > copies or substantial portions of the Software.
+  >
+  > THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  > IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  > FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  > AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  > LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  > SOFTWARE.
+
 ## Sources of the CIP catalog
 
 `cip/catalog.json` records, per code, the public source it was checked

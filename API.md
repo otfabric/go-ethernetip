@@ -146,6 +146,19 @@ types `Timer`, `Counter` and `Control` for the predefined structures; the errors
 `MaxAssemblySize`. See
 [docs/EDS.md](docs/EDS.md).
 
+## `l5x` (vendor specific)
+
+`Parse(reader, WithLimits)` → `Project` (`Complete`, `Type`, `TypeKind`,
+`Program`, `Tag`, `Lookup`) with its `Source`, `Controller`, `DataType`,
+`Member`, `Program`, `Tag` (`TagKind`, `Usage`, `Access`, `Flag`),
+`Component`, `Exclusion`, `Skipped` and `Problem`; `Reference` (`Name`,
+`Writable`); `Value` (`Bool`, `Int`, `Uint`, `Real`, `Str`, `Member`) with
+its `State` (`NotGiven`, `Given`, `Partial`, `NotUnderstood`) and `Item`;
+`Limits`, `DefaultLimits`; the errors `ErrSyntax`, `ErrUnsupported`,
+`ErrInvalid`, `ErrLimit`, `ErrNotFound`, `ErrUnresolved` and `Error`. It
+does no network I/O. A `Project` is not changed after `Parse`: concurrent
+reads are safe while nobody changes it. See [docs/L5X.md](docs/L5X.md).
+
 ## Codecs: `cip`, `encap`, `implicit`
 
 `cip`: `Reader` and `Append*`, `Path` and its segments, `ParsePath`,

@@ -4,16 +4,18 @@ How the declarations of an L5X export relate to what a Logix controller
 tells a client: the tag list of the Symbol object and the templates of
 the Template object, which package `logix` reads. It belongs to
 [ADR 0002](adr/0002-l5x-project-model.md) and is the base of the
-comparison between a project and a controller. Nothing of it is
-implemented yet.
+comparison between a project and a controller. The column of the file is
+what package [`l5x`](L5X.md) reads; the comparison is not implemented yet.
 
 Each line says how far the relation is established:
 
 - **Verified**: an official document says it, with the page of
   1756-PM020H (March 2022), or a recording of a real device shows it.
 - **Seen**: three exports of Studio 5000 show the L5X side
-  ([testdata/l5x](../testdata/l5x/README.md)); the L5X manual was not
-  read.
+  ([testdata/l5x](../testdata/l5x/README.md)).
+- **As the maintainer read it**: pages 42 and 46 of the L5X manual,
+  1756-RM014D (September 2025), in an index of the document. The manual as a
+  whole was not read here.
 - **As the references do**: independent implementations agree, no
   official source.
 - **Unknown**: no source. Nothing is derived.
@@ -34,7 +36,10 @@ Each line says how far the relation is established:
 | `TagType="Alias"` with `AliasFor` | A symbol like any other | The list does not say that it is an alias, nor of what | That it is listed: verified, page 41. Its type in the list: unknown |
 | A tag of a module (`Local:1:I`) | A symbol with a colon in its name | The same name | Verified, page 43. Not to be accessed as a whole |
 | `Data Format="Decorated"` | The value that Read Tag returns | The value of the project when it was exported, not of the controller now | Seen |
-| `Data Format="L5K"` | The same value in another text form | The forms can differ in digits | Seen. Which one counts: unknown |
+| `Data Format="L5K"`, and `Data` without a format (raw) | The same value in another form | The forms can differ in digits. They count in the order raw, L5K, decorated: a decorated value replaces the others. `l5x` reads the decorated and the string form only | The digits: seen. The order: as the maintainer read it, page 42; the exports seen have the forms in this order |
+| No decorated data | — | It may be left out for a tag with more than 100 KB of it: the value is then not known, which is not zero | As the maintainer read it, page 46 |
+| Attributes of a force beside a decorated value | — | Not the value of the tag: never read, and counted | That they can be there: as the maintainer read it, page 46. No export seen has one; every attribute that starts with `Force` is taken for one |
+| `Usage` of a tag in a program | Nothing in 1756-PM020H | Input, Output, InOut and Public are parameters; Local, or no usage, is a local tag. An InOut parameter is passed by reference and has no storage and no external access of its own | The words: seen. The meaning: 1756-RM094 and 1756-PM021 by the extracts of a search engine, not read as a whole. Whether a client reaches a parameter: unknown |
 
 ## Data types
 

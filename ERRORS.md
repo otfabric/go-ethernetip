@@ -46,6 +46,12 @@ CIP status; the sentinels below reach code that calls the packages directly.
 | `encap.ErrTooLarge` | a packet longer than the limit given to `encap.ReadPacket`, or data that does not fit a length field | a peer's packet above `WithMaxPacket` | no |
 | `implicit.ErrMalformed` | a datagram that is not an I/O message | not two items, not a sequenced address and connected data, a payload shorter than its format needs | no |
 | `eds.ErrSyntax` | text that is not an EDS file; every `*eds.SyntaxError` matches it and adds the position | `eds.Parse` on a file with a broken section or entry | no |
+| `l5x.ErrSyntax` | data that is not an L5X file; every error of `l5x.Parse` but one of the reader is an `*l5x.Error` with the line | a file that is not XML, has another root, a document type declaration or an attribute twice | no |
+| `l5x.ErrUnsupported` | an L5X file with a schema revision other than 1.0 | `l5x.Parse` | no |
+| `l5x.ErrInvalid` | an L5X file that contradicts itself | a name twice in one scope, a type that contains itself, a circle of aliases, a BIT without its host | no |
+| `l5x.ErrLimit` | a file, or a name given to `Lookup`, above a limit of `l5x.Limits` | `l5x.Parse`, `Project.Lookup` | with `l5x.WithLimits`, for a file that is trusted |
+| `l5x.ErrNotFound` | the project has no tag, member, element or bit of that name | `Project.Lookup` | no |
+| `l5x.ErrUnresolved` | a name that the file does not describe: a tag of a module, of another program by a leading backslash, of a safety part, or a member of a type that is not in the file | `Project.Lookup` | no |
 | `logix.ErrTagName` | a tag name that does not parse | `logix.ParseTag` | no |
 | `logix.ErrType` | a value used with a type it does not have | `Value` accessors on another type, a template's data that does not fit the structure | no |
 | `logix.ErrMismatch` | a Go type is not the type the controller gives the tag, or the controller answered another type than its template says; every `*logix.MismatchError` matches it and lists the differences by member | `Bind`, `Binding.Read`, `Binding.Write` | no: change the Go type |
@@ -96,6 +102,10 @@ decode). It matches `ErrRefused`. Not retryable.
 
 **`*eds.SyntaxError`** — an `eds.ErrSyntax` with its position: `Line` and
 `Msg`. It matches `eds.ErrSyntax`. Not retryable.
+
+**`*l5x.Error`** — an error of `l5x.Parse` with its place: `Line`, `Where`
+(the declaration), `Msg` and `Err`, one of the sentinels above, which it
+matches. Not retryable.
 
 A `*ethernetip.CIPError` is retryable later only for a resource the target
 is short of: general status 0x02 (resource unavailable), or 0x01 with

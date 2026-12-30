@@ -16,6 +16,7 @@
   │ header, CPF, items)  │ 2222: I/O)        │
   └──────────────────────┴───────────────────┘
   eds: Electronic Data Sheets, independent of the network
+  l5x: Logix projects from L5X files, independent of all of the above
 ```
 
 | Package | Responsibility | Depends on |
@@ -28,9 +29,12 @@
 | `server` | Target: sessions, Message Router, standard objects, Connection Manager, Class 0/1/3 target connections | `cip`, `encap`, `implicit` |
 | `logix` | Logix tag services (client over a `client.Doer`), templates, UDT decoding; `TagServer` emulation plugged into `server` | `client`, `server`, `cip` |
 | `eds` | EDS parser, typed views, validation, formatter, builder, Go generator | `cip` |
+| `l5x` | Reader of Logix projects in L5X files: declarations, values as exported, aliases and access ([ADR 0002](docs/adr/0002-l5x-project-model.md)) | — |
 | root `ethernetip` | Sentinel and typed errors, `Logger` family, `Metrics` family, `State` | `cip`, `encap` |
 
-Vendor extensions stay in `logix`: `cip`, `client` and `server` know
+Vendor extensions stay in `logix` and `l5x`, which do not import each
+other; what needs a project and a controller belongs in a package above
+both. `cip`, `client` and `server` know
 nothing of Logix beyond a `server.SymbolHandler` hook for symbolic paths
 and the catalog entries marked *vendor*.
 
@@ -133,3 +137,8 @@ the octets that carry them before anything is allocated, and are bounded
 services, `WithMaxPacket` for whole packets). Fuzz targets cover the
 decoders TESTING.md lists and the server's dispatch of Logix requests; the
 corpus seeds are in `testdata/fuzz`.
+
+`l5x` reads a stream of XML elements and builds its model as it goes.
+Depth, attributes, names, text and every kind of record are counted against
+`l5x.Limits`, a document type declaration is refused, and an array takes
+memory for the elements the file has, not for the dimensions it states.

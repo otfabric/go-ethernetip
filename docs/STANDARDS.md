@@ -20,6 +20,9 @@ The implementation is built from:
   2222, 2221), vendor documentation of CIP Security ports, ODVA's public
   *Specification Mandatory Change List* (PUB00317) for what Volume 8
   changed;
+- for L5X files, exports of Studio 5000 in public repositories and what is
+  known of 1756-RM014, which was not read as a whole
+  ([ADR 0002](adr/0002-l5x-project-model.md));
 - the codes recorded per entry in [CATALOG.md](../CATALOG.md): every entry
   names its source (OpENer, pycomm3, eds_pie, 1756-PM020, or the value
   tables of Wireshark's CIP dissector, `packet-cip.c`, cited for the general

@@ -70,6 +70,7 @@ The library provides:
 - [Adapter quickstart](#adapter-quickstart)
 - [Logix tags](#logix-tags)
 - [EDS files](#eds-files)
+- [Logix projects (L5X)](#logix-projects-l5x)
 - [Error semantics](#error-semantics)
 - [Examples](#examples)
 - [Development](#development)
@@ -196,6 +197,7 @@ Requires Go 1.26 or later.
 | [`server`](https://pkg.go.dev/github.com/otfabric/go-ethernetip/server) | Target (adapter): objects, sessions, connections |
 | [`logix`](https://pkg.go.dev/github.com/otfabric/go-ethernetip/logix) | Rockwell Logix tag services, client and emulation (vendor specific) |
 | [`eds`](https://pkg.go.dev/github.com/otfabric/go-ethernetip/eds) | Electronic Data Sheets: parse, validate, format, build, generate Go |
+| [`l5x`](https://pkg.go.dev/github.com/otfabric/go-ethernetip/l5x) | Logix projects from L5X files: declarations, values as exported, aliases, access (vendor specific) |
 | [`cip`](https://pkg.go.dev/github.com/otfabric/go-ethernetip/cip) | CIP codec: data types, EPATHs, messages, Connection Manager services, generated catalog of codes |
 | [`encap`](https://pkg.go.dev/github.com/otfabric/go-ethernetip/encap) | Encapsulation codec: header, commands, common packet format |
 | [`implicit`](https://pkg.go.dev/github.com/otfabric/go-ethernetip/implicit) | I/O datagram codec, UDP endpoint, connection runtime |
@@ -303,6 +305,19 @@ src, err := eds.GenerateGo(f, eds.GenerateOptions{Package: "drive"})
 The generated package has the identity, a descriptor and range check per
 parameter, enumerations, assembly instances with Encode/Decode structs, and
 a `scanner.IOConfig` per I/O connection. See [docs/EDS.md](docs/EDS.md).
+
+## Logix projects (L5X)
+
+```go
+p, err := l5x.Parse(file)
+for _, problem := range p.Problems { fmt.Println(problem.Where, problem.Msg) }
+r, err := p.Lookup("", "PumpSpeed") // through aliases to the storage
+fmt.Println(r.Name(), r.Type, r.Access, r.Writable())
+```
+
+It reads what an export of Studio 5000 declares, without a controller.
+What the file does not say stays unknown, and unknown permits nothing. See
+[docs/L5X.md](docs/L5X.md).
 
 ## Error semantics
 
