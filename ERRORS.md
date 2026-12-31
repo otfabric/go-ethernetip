@@ -46,6 +46,7 @@ CIP status; the sentinels below reach code that calls the packages directly.
 | `encap.ErrTooLarge` | a packet longer than the limit given to `encap.ReadPacket`, or data that does not fit a length field | a peer's packet above `WithMaxPacket` | no |
 | `implicit.ErrMalformed` | a datagram that is not an I/O message | not two items, not a sequenced address and connected data, a payload shorter than its format needs | no |
 | `eds.ErrSyntax` | text that is not an EDS file; every `*eds.SyntaxError` matches it and adds the position | `eds.Parse` on a file with a broken section or entry | no |
+| `eds.ErrInvalid` | an EDS file that parses, but an entry a typed view reads is missing or has an impossible value; or an argument of which no file, path text or code can be made | `File.Device`, `Params`, `Assemblies`, `Connections`, `ParseEPATH`, `Build`, `GenerateGo` | no |
 | `l5x.ErrSyntax` | data that is not an L5X file; every error of `l5x.Parse` but one of the reader is an `*l5x.Error` with the line | a file that is not XML, has another root, a document type declaration or an attribute twice | no |
 | `l5x.ErrUnsupported` | an L5X file with a schema revision other than 1.0 | `l5x.Parse` | no |
 | `l5x.ErrInvalid` | an L5X file that contradicts itself | a name twice in one scope, a type that contains itself, a circle of aliases, a BIT without its host | no |

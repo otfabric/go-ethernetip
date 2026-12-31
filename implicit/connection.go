@@ -24,6 +24,17 @@ import (
 func init() {
 	iohook.SetProducer = func(cfg any, f func() ([]byte, bool)) { cfg.(*Config).produce = f }
 	iohook.SetConsumer = func(cfg any, f func([]byte, bool)) { cfg.(*Config).consume = f }
+	iohook.CloseAll = func(ctx context.Context, conns []any) {
+		var stopped []*Connection
+		for _, c := range conns {
+			if c := c.(*Connection); c.stop() {
+				stopped = append(stopped, c)
+			}
+		}
+		for _, c := range stopped {
+			c.finish(ctx, true)
+		}
+	}
 }
 
 // Config describes one I/O connection as seen from one end. "Produce" is
@@ -242,7 +253,15 @@ func (e *Endpoint) Open(cfg Config) (*Connection, error) {
 	e.mu.Unlock()
 	if cfg.Group.IsValid() {
 		if err := e.join(c.member); err != nil {
-			c.unregister()
+			// Data of a group that is already joined may have come in: the
+			// delivery to OnData ends with the connection.
+			first := c.stop()
+			ctx, cancel := context.WithTimeout(context.Background(), e.closeTimeout)
+			defer cancel()
+			c.wait(ctx)
+			if first { // otherwise the Close of the endpoint finishes it
+				close(c.closeDone)
+			}
 			return nil, fmt.Errorf("join %s: %w", cfg.Group, err)
 		}
 	}
@@ -355,21 +374,38 @@ func (c *Connection) AbandonedRunning() uint64 { return c.wg.AbandonedRunning() 
 // close closes the connection within the bound ctx; it returns the number
 // of goroutines it abandoned, which it also counts in the endpoint.
 func (c *Connection) close(ctx context.Context) uint64 {
+	return c.finish(ctx, c.stop())
+}
+
+// stop ends production and consumption, without waiting for anything. It
+// reports whether this call did: a connection is closed, or times out,
+// once.
+func (c *Connection) stop() bool {
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
+		return false
+	}
+	c.closed = true
+	c.mu.Unlock()
+	c.unregister()
+	close(c.done)
+	c.closeLane()
+	return true
+}
+
+// finish waits for what a connection that stopped leaves behind, within
+// ctx; first is stop's result. It returns the number of goroutines it
+// abandoned.
+func (c *Connection) finish(ctx context.Context, first bool) uint64 {
+	if !first {
 		// The first close may still be leaving the group: it is waited for
 		// within ctx. OnTimeout may be in progress on the connection's
 		// goroutine, which is counted until it returns.
 		_ = closewait.Wait(ctx, c.closeDone, appframe.Inside())
 		return c.wait(ctx)
 	}
-	c.closed = true
-	c.mu.Unlock()
 	defer close(c.closeDone)
-	c.unregister()
-	close(c.done)
-	c.closeLane()
 	n := c.wait(ctx)
 	if c.cfg.Group.IsValid() {
 		c.e.leave(c.member)
@@ -473,17 +509,31 @@ func (c *Connection) run(w *workers.Worker) {
 				timer.Reset(c.cfg.Timeout)
 			}
 		case <-watchdog:
-			c.timeout()
-			return
+			// A datagram may have been consumed since the timer was set,
+			// and not have reset it yet: when this goroutine was held up,
+			// both are ready at once.
+			left := c.timeout()
+			if left <= 0 {
+				return
+			}
+			timer.Reset(left)
 		}
 	}
 }
 
-func (c *Connection) timeout() {
+// timeout ends the connection, whose watchdog fired, unless a datagram was
+// consumed less than Timeout ago: then it returns what is left of it.
+func (c *Connection) timeout() time.Duration {
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
-		return
+		return 0
+	}
+	if c.consumed {
+		if left := c.cfg.Timeout - time.Since(c.stats.LastReceived); left > 0 {
+			c.mu.Unlock()
+			return left
+		}
 	}
 	c.closed, c.timedOut = true, true
 	c.mu.Unlock()
@@ -505,6 +555,7 @@ func (c *Connection) timeout() {
 	if f := c.cfg.OnTimeout; f != nil {
 		c.app("OnTimeout", f)
 	}
+	return 0
 }
 
 func (c *Connection) produce() {
@@ -607,9 +658,9 @@ func (c *Connection) closeLane() {
 	}
 }
 
-// consume handles a datagram for this connection; it runs on the
+// consume handles a datagram of size octets for this connection; it runs on the
 // endpoint's receiving goroutine.
-func (c *Connection) consume(from netip.AddrPort, m Message) {
+func (c *Connection) consume(from netip.AddrPort, m Message, size int) {
 	if c.cfg.Source.IsValid() && from.Addr().Unmap() != c.cfg.Source.Unmap() {
 		c.dropped(from, DropWrongSource)
 		return
@@ -663,7 +714,7 @@ func (c *Connection) consume(from netip.AddrPort, m Message) {
 	default:
 	}
 	if r := c.e.io; r != nil {
-		r.add(m.ConnID, len(m.Payload), false)
+		r.add(m.ConnID, size, false)
 	}
 	if f := c.cfg.consume; fresh && f != nil {
 		f(p.Data, p.Run(c.cfg.ConsumeFormat))

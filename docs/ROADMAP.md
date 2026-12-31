@@ -363,10 +363,14 @@ What M4 does not do, open and not covered by any figure:
 | A value that changes and changes back between two rounds | The watch polls | — |
 | Restore | Needs a record and a decision of its own | Below |
 
-**M5** Candidates that a recording shows, to be decided then: the server
-refuses a Class 3 Forward_Open to the Message Router with a connection
-point (0x0315), which a recorded Logix controller accepts. The external
-access of a tag has no recording; what would settle it is
+**M5** Four independent reviews of the library and the command read the
+code against the protocol, the documents and what the tests do not reach, and
+showed each finding with a run or a line. None was of the first order. What
+came of it, and what is left to decide before the API is frozen, is in
+[The hardening round](#the-hardening-round). The Class 3 Forward_Open to the
+Message Router with a connection point, which a recorded Logix controller
+accepts, is accepted for the point 1. The external access of a tag has no
+recording; what would settle it is
 [a project with its recording](../testdata/captures/README.md#a-project-with-its-recording).
 
 #### Outstanding: a physical controller
@@ -389,6 +393,48 @@ tested.
 
 A restore of data is not in this list. It needs a record of its own and
 an explicit decision.
+
+#### The hardening round
+
+Four reviewers who had not written the code read it: the client, the codecs
+and EDS; the server, the I/O endpoint and the scanner; the Logix packages;
+the command. They were asked for what a user would suffer from, with a run
+that shows it. There were 62 findings, 20 of them of the command, and none of
+the first order (data written to the wrong place without a sign, a crash from
+the network, a stop of everything). Each is corrected with a test, or stands
+in [LIMITATIONS.md](LIMITATIONS.md), in the documentation of the function, or
+below.
+
+| Area | What was wrong, in short |
+|---|---|
+| Session of a client | A session that the target no longer knew (0x64) was used for ever. A caller that gave up ended the attempt of the others. A Class 3 connection could be used on the session after its own |
+| End of a connection | One blocked callback kept other connections producing, or cost them their Forward_Close. A process that stood still timed out connections whose data had arrived. A shutdown could last longer than its bound |
+| Server under pressure | It ended when the process was out of descriptors for a moment. Class 0 multicast data had a sequence count |
+| Bindings | A session with the handle of the last one was taken for it. `WithoutAccessCheck` did not ask for the access |
+| Files | `010` was eight in EDS files, paths and routes. The RPI of a connection was not in the EDS file that was made of it |
+| Tests | Six more fuzz targets, for the decoders that had none |
+
+What the reviews asked and no source answers is not guessed: braces within
+the strings of an EDS data set; a member of an odd size at the end of an EDS
+assembly; status 0x64 with the handle 0; a change-of-state connection without
+an inhibit time; a T->O connection ID of 0; whether a Logix controller gives
+a session handle again.
+
+To decide before the API is frozen. Each is a break, or becomes one
+afterwards; none is a defect that a caller cannot work around.
+
+| | Today | If it is changed |
+|---|---|---|
+| Output on connection loss | `Assembly.OnWrite` is not called; `Run` and `OnConnectionClosed` tell | A call with run false, or a second callback. An addition is possible later |
+| `implicit.EndpointOption` | A function of the endpoint, which cannot fail | The form of the other options |
+| `Close` | With a context and an error on `Scanner` and `IO`, without a context on others, without either on `implicit.Connection` | One form |
+| Metrics interfaces | A method more is a break. Optional interfaces, as `IODropConnMetrics`, avoid it | A struct of functions |
+| `logix.StringTemplate`, `server.DefaultIdentity` | Variables that a program can change | Functions |
+| `logix.Client.Template` | Returns the template that the client keeps | A copy |
+| Outcomes and access | Three outcome types and two of the external access, one for each package | One of each |
+| `client.Conn` | Has no `Done` and `Err`, as `Client` and `IO` have | Additions, possible later |
+| `eds.Connection.Class` | -1 when the file names several classes | A second result |
+
 
 ### What depends on what
 

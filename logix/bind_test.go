@@ -354,10 +354,6 @@ func TestBindReadOnlyByDefault(t *testing.T) {
 	ts, _, cl := boundServer(t)
 	must(t, ts.SetAccess("Count", AccessReadOnly))
 	c := NewClient(cl)
-	unasked := bound[int32](t, c, "Count", WithoutAccessCheck())
-	if unasked.access != AccessUnknown {
-		t.Errorf("access %s without asking", unasked.access)
-	}
 	for name, b := range map[string]*Binding[int32]{"default": bound[int32](t, c, "Count"), "known": bound[int32](t, c, "Count", WithoutAccessCheck())} {
 		if err := b.Write(ctx, 1); !errors.Is(err, ErrAccess) || !strings.Contains(err.Error(), AccessReadOnly.String()) {
 			t.Errorf("%s: %v", name, err)

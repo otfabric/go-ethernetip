@@ -216,6 +216,14 @@ func OutcomeOf(err error) Outcome {
 	}
 }
 
+// unreached reports whether err says that there is no session to send on:
+// the writes that follow would only fail the same way.
+func unreached(err error) bool {
+	var ce *ethernetip.CIPError
+	return !errors.As(err, &ce) && (errors.Is(err, ethernetip.ErrNotConnected) ||
+		errors.Is(err, ethernetip.ErrConnectFailed) || errors.Is(err, ethernetip.ErrRefused))
+}
+
 // TagWrite names a tag and the value to write to it.
 type TagWrite struct {
 	Tag   string
@@ -294,7 +302,7 @@ func (c *Client) WriteTags(ctx context.Context, tags []TagWrite) ([]WriteResult,
 			}
 			err := c.write(ctx, path, t.Value)
 			set(i, err)
-			if out[i].Outcome == OutcomeUnknown {
+			if out[i].Outcome == OutcomeUnknown || unreached(err) {
 				return out, err
 			}
 			continue

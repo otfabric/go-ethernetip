@@ -1,5 +1,104 @@
 # go-ethernetip Releases
 
+## v0.26.0
+
+**Status:** draft
+**Previous release:** v0.25.0
+
+## Summary
+
+Hardening before the API is frozen (fifth milestone of
+[docs/ROADMAP.md](docs/ROADMAP.md)): the corrections of four independent
+reviews, each with a test. The API has additions only; what behaves otherwise
+is under Changed. Nothing here was used with a physical controller.
+
+## Changes
+
+### Added
+
+- **server**: a Class 3 connection to the Message Router is also accepted when
+  its path ends in the connection point 1. A recorded originator asks so, and
+  a Logix controller accepts it. Another point is refused as before (0x0315).
+- **eds**: `ErrInvalid`, which the errors of the typed views, `ParseEPATH`,
+  `Build` and `GenerateGo` match. Their texts are as before.
+
+### Changed
+
+What a program may notice:
+
+- **client**: an answer with the encapsulation status 0x64 (invalid session
+  handle) ends the session. Before, the client went on with a session that the
+  target did not know. With `WithAutoReconnect` the next request opens another.
+- **client**: a `Conn` belongs to the session it was opened in, and ends with
+  it also when that session ended while it was opened.
+- **client**: `GetAttributeList` refuses an answer with other attributes, or in
+  another order, than it asked for, and octets after the last one
+  (`ErrProtocol`).
+- **cip**, **eds**: numbers in paths, routes and EDS files are decimal or, after
+  `0x`, hex. `010` is ten and no longer eight; `0b1`, `0o7` and `1_000` are
+  errors. The reserved logical segment type 7 is not encoded.
+- **eds**: a hex value of an `EnumN` entry of a signed type is its two's
+  complement, as in the limits: `0xFF` of a SINT is -1. `Validate` reports a
+  section that is there twice, and limits that are not finite, as errors.
+  `Build` uses `SpecConnection.RPI`, with a parameter for each different one,
+  and refuses an assembly above `MaxAssemblySize` or named twice.
+- **implicit**: `IOMetrics.OnIOReceived` gets the size of the datagram, as
+  `OnIOSent` does, and no longer that of its payload.
+- **scanner**: `Open` returns the error when the connection timed out before it
+  returned, and copies its configuration. A reopening ends when the client is
+  closed (`ErrClosed`). `Close` during a reopening does not wait for a target
+  that does not answer the dial.
+- **server**: the connections that share a multicast production have one
+  transport class; another is refused with 0x0131. Class 0 data is sent without
+  a sequence count.
+- **logix**: a binding with `WithoutAccessCheck` asks for the external access
+  too, and does not write to a tag that the controller tells is Read Only. A
+  session with the handle of the last one but another connection ends the
+  bindings (`ErrChanged`). `WriteTags` ends at a large value that finds no
+  session, as it did at a small one.
+- **logix**: a template whose last name has no end is `ErrProtocol`.
+- **logixproject**: the comparison with a locked controller is indeterminate
+  (`CodeChange`): it does not tell whether its tags changed meanwhile.
+  `GenerateGo` makes no binding for what is in an array of several dimensions,
+  which `logix.Bind` refuses.
+
+### Fixed
+
+- **client**: a reply that arrived before the write of its request failed is
+  used. A caller that gives up no longer ends the connection attempt that
+  others wait for, and the error of an attempt that ended with its context
+  matches `ErrTimeout` or `context.Canceled`. A deadline is named
+  (`context.DeadlineExceeded`) also when the socket fails a moment before the
+  context reports it, for `ListIdentity` too. A partial answer to a Multiple
+  Service Packet is taken for one only when it is of that service. An IPv6
+  address in brackets without a port gets the port.
+- **implicit**: a connection whose goroutine was held up does not time out when
+  its data arrived meanwhile. `Shutdown` stops all connections before it waits
+  for the first. A failed `Open` with a multicast group leaves no goroutine and
+  delivers nothing. A read deadline on the application's socket does not make
+  the endpoint spin. Connections that were closed from their own callback are
+  let go once it returned.
+- **scanner**: `Close` sends every Forward_Close before it waits for a callback.
+- **server**: `Serve` goes on after a moment without descriptors or memory.
+  `Shutdown` keeps its bound with TLS peers that read nothing and with a shared
+  endpoint whose socket hangs. A Class 3 connection does not end when a request
+  arrives as its timer fires. A Set_Attribute_Single cannot overwrite an output
+  that a connection takes at the same moment.
+- **logix**: a structure array with more than 65536 members can be bound as a
+  whole. Too few answers of an application's `Doer` are `ErrProtocol` and no
+  panic.
+- **logixsnapshot**: `Take` with a client that is not connected yet.
+- **eds**, **logixproject**: many members or tags of one name no longer take
+  quadratic time.
+
+### Tests
+
+- Six more fuzz targets: Forward_Close, the text of paths and routes, connection
+  parameters, the fixed items of the common packet format, EPATHs of EDS files
+  and capture files.
+
+---
+
 ## v0.25.0
 
 **Date:** 2026-12-31

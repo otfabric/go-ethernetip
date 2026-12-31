@@ -12,6 +12,8 @@
 // Package implicit sets the functions when it is initialised.
 package iohook
 
+import "context"
+
 // SetProducer sets, on the *implicit.Config cfg, the producer called at
 // every production of the connection on its goroutine.
 var SetProducer func(cfg any, produce func() (data []byte, run bool))
@@ -20,3 +22,9 @@ var SetProducer func(cfg any, produce func() (data []byte, run bool))
 // the data of each consumed datagram that carries new data on the
 // endpoint's receiving goroutine. data is only valid during the call.
 var SetConsumer func(cfg any, consume func(data []byte, run bool))
+
+// CloseAll closes the *implicit.Connection values conns of one endpoint as
+// the endpoint's Shutdown does: all of them stop, then what they leave
+// behind is waited for within ctx. One that ended or timed out before is
+// left alone.
+var CloseAll func(ctx context.Context, conns []any)

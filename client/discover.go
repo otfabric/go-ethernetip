@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
-	"strconv"
 	"time"
 
 	ethernetip "github.com/otfabric/go-ethernetip"
@@ -76,10 +75,7 @@ func Discover(ctx context.Context, opts DiscoverOptions) ([]Device, error) {
 	if opts.Address == "" {
 		return nil, fmt.Errorf("%w: no discovery address", ethernetip.ErrInvalidOption)
 	}
-	addr := opts.Address
-	if _, _, err := net.SplitHostPort(addr); err != nil {
-		addr = net.JoinHostPort(addr, strconv.Itoa(encap.TCPPort))
-	}
+	addr := withPort(opts.Address, encap.TCPPort)
 	dst, err := netip.ParseAddrPort(addr)
 	if err != nil {
 		ua, rerr := net.ResolveUDPAddr("udp4", addr)
@@ -242,6 +238,9 @@ func ListIdentity(ctx context.Context, addr string) (Device, error) {
 		return Device{}, err
 	}
 	if len(devs) == 0 {
+		if expired(ctx) {
+			return Device{}, fmt.Errorf("%w: no ListIdentity reply from %s", ctxErr(ctx), addr)
+		}
 		return Device{}, fmt.Errorf("%w: no ListIdentity reply from %s", ethernetip.ErrTimeout, addr)
 	}
 	return devs[0], nil

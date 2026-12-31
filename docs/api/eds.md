@@ -35,6 +35,12 @@ Limits that bound what Parse accepts from an untrusted file.
 ## Variables
 
 ```go
+var ErrInvalid = errors.New("eds: invalid content")
+```
+
+ErrInvalid reports a file that parses but in which an entry a typed view reads is missing or has a value that it cannot have, or an argument from which no file, path text or code can be made. The error's text names the line or the argument.
+
+```go
 var ErrSyntax = errors.New("eds: syntax error")
 ```
 
@@ -258,7 +264,7 @@ File is a parsed EDS file.
 func Build(s Spec) (*File, error)
 ```
 
-Build returns an EDS file for a device: [File](#type-file), [Device](#type-device), \[Device Classification], \[Params] (the RPI parameter), [Assembly](#type-assembly) and \[Connection Manager]. The trigger and parameter masks of the connections are those of a Class 1 cyclic point-to-point connection with a fixed size, as common EDS files have them; review them against your device.
+Build returns an EDS file for a device: [File](#type-file), [Device](#type-device), \[Device Classification], \[Params] (one parameter for each different RPI), [Assembly](#type-assembly) and \[Connection Manager]. The trigger and parameter masks of the connections are those of a Class 1 cyclic point-to-point connection with a fixed size, as common EDS files have them; review them against your device.
 
 #### func Parse
 
@@ -363,7 +369,7 @@ func Validate(f *File) []Issue
 
 Validate checks a file and returns its issues, errors first. A file with no Error issue can be used by the typed views and the generator.
 
-It checks: [File](#type-file) and [Device](#type-device) come first, with their required entries; dates, times and revisions are well formed; numbers are numbers; data types of parameters are elementary types whose size matches; minimum, maximum and default are ordered; ParamN and AssemN references resolve; EPATHs decode; assembly members fill their size; keywords are not repeated within a section, and no two ParamN, EnumN, AssemN or ConnectionN keywords name the same number (Param1 and Param01).
+It checks: [File](#type-file) and [Device](#type-device) come first, with their required entries; dates, times and revisions are well formed; numbers are numbers; data types of parameters are elementary types whose size matches; minimum, maximum and default are ordered; ParamN and AssemN references resolve; EPATHs decode; assembly members fill their size; sections are not repeated (the typed views read the first one of a name); keywords are not repeated within a section, and no two ParamN, EnumN, AssemN or ConnectionN keywords name the same number (Param1 and Param01).
 
 #### func (Issue) String
 
@@ -482,7 +488,8 @@ type SpecConnection struct {
 	Config, Output, Input uint32
 	OutputSize            int
 	InputSize             int
-	// RPI is the default RPI; zero means 10 ms.
+	// RPI is the default RPI, in whole microseconds up to an hour; zero
+	// means 10 ms.
 	RPI time.Duration
 }
 ```

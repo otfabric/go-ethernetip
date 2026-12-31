@@ -61,3 +61,27 @@ func FuzzParse(f *testing.F) {
 		_, _ = GenerateGo(file, GenerateOptions{})
 	})
 }
+
+// An EPATH that parses has a text, which parses to the same path.
+func FuzzParseEPATH(f *testing.F) {
+	for _, s := range []string{"20 04 24 64 2C 65", "", "20 04 25 00 01", "34 04 01 00 0C 00 01 00 01 01 20 04", "2004", "20 0", "zz"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		p, err := ParseEPATH(s)
+		if err != nil {
+			return
+		}
+		text, err := FormatEPATH(p)
+		if err != nil {
+			t.Fatalf("%q: %v has no text: %v", s, p, err)
+		}
+		q, err := ParseEPATH(text)
+		if err != nil {
+			t.Fatalf("%q became %q: %v", s, text, err)
+		}
+		if again, err := FormatEPATH(q); err != nil || again != text {
+			t.Fatalf("%q became %q, then %q, %v", s, text, again, err)
+		}
+	})
+}

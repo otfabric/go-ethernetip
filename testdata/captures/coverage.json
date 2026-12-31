@@ -503,8 +503,7 @@
       "requestEncoding": "pass",
       "responseDecoding": "pass",
       "clientReplay": "pass",
-      "serverParity": "differs",
-      "difference": "the server refuses the connection point: 0x01 / 0x0315, and with it the connection",
+      "serverParity": "pass",
       "tests": [
         "cip TestCapturesDecode",
         "server TestCaptureReplayLogixDiscovery",
@@ -527,8 +526,8 @@
       "requestEncoding": "pass",
       "responseDecoding": "pass",
       "clientReplay": "n/a",
-      "serverParity": "skipped",
-      "difference": "server: the connection was never opened (logix-class3-connection-point)",
+      "serverParity": "differs",
+      "difference": "server: the connection is open and each request is answered on it; without tags the server holds none of these objects and refuses with 0x05",
       "tests": [
         "cip TestCapturesDecode",
         "server TestCaptureReplayLogixDiscovery"
@@ -546,8 +545,8 @@
       "requestEncoding": "pass",
       "responseDecoding": "differs",
       "clientReplay": "pass",
-      "serverParity": "skipped",
-      "difference": "cip.DecodeForwardCloseReply refuses the reply as truncated; client.ForwardClose takes it when it repeats the triad and the path size of the request (since v0.23.0); server: the connection was never opened (logix-class3-connection-point), so it answers 0x01 / 0x0107, which says nothing about its reply to a close",
+      "serverParity": "differs",
+      "difference": "cip.DecodeForwardCloseReply refuses the reply as truncated; client.ForwardClose takes it when it repeats the triad and the path size of the request (since v0.23.0); server: closes the connection and answers the same, but with 0 as the size of an application reply",
       "tests": [
         "cip TestCapturesDecode",
         "client TestCaptureReplayClientForwardClose",
@@ -570,8 +569,8 @@
       "requestEncoding": "pass",
       "responseDecoding": "pass",
       "clientReplay": "n/a",
-      "serverParity": "skipped",
-      "difference": "server: its connection was never opened; the client writes members by name, and the emulation refuses a member number with 0x04 (regression)",
+      "serverParity": "differs",
+      "difference": "server: without tags it refuses with 0x05; the client writes members by name, and the emulation refuses a member number with 0x04 (regression)",
       "tests": [
         "cip TestCapturesDecode",
         "server TestCaptureReplayLogixDiscovery"

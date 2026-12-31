@@ -433,8 +433,14 @@ func (e *Endpoint) shutdown(ctx context.Context) (n uint64, cause, err error) {
 	}
 	e.groups = map[membership]*member{}
 	e.mu.Unlock()
-	for _, c := range conns {
-		n += c.close(ctx)
+	// Every connection stops before the first is waited for: application
+	// code that takes the whole bound keeps no other connection producing.
+	first := make([]bool, len(conns))
+	for i, c := range conns {
+		first[i] = c.stop()
+	}
+	for i, c := range conns {
+		n += c.finish(ctx, first[i])
 	}
 	if e.lane == nil {
 		// Closing a socket of its own drops its memberships.
@@ -514,8 +520,15 @@ func (e *Endpoint) AbandonedRunning() uint64 {
 func (e *Endpoint) connAbandons(c *Connection, n uint64) {
 	e.connAbandoned.Add(n)
 	e.mu.Lock()
+	defer e.mu.Unlock()
+	// Those whose application code returned since are not kept until
+	// somebody asks (AbandonedRunning).
+	for o := range e.abandonedConns {
+		if o.AbandonedRunning() == 0 {
+			delete(e.abandonedConns, o)
+		}
+	}
 	e.abandonedConns[c] = struct{}{}
-	e.mu.Unlock()
 }
 
 // datagramReader is the endpoint's socket as receive reads it.
@@ -556,13 +569,13 @@ func (e *Endpoint) receive(c datagramReader, w *workers.Worker) {
 				// another error.
 				return
 			}
-			var ne net.Error
-			if errors.As(err, &ne) && ne.Timeout() {
-				continue
-			}
 			// Errors such as ICMP port unreachable reported on the socket do
-			// not end the endpoint.
-			e.errs.add(faultReceive, err)
+			// not end the endpoint, nor does a read deadline that the
+			// application left on it.
+			var ne net.Error
+			if !errors.As(err, &ne) || !ne.Timeout() {
+				e.errs.add(faultReceive, err)
+			}
 			if burst++; burst == maxErrorBurst {
 				burst = 0
 				time.Sleep(time.Millisecond)
@@ -600,7 +613,7 @@ func (e *Endpoint) handle(from netip.AddrPort, b []byte) {
 		return
 	}
 	for _, c := range cs {
-		c.consume(from, m)
+		c.consume(from, m, len(b))
 	}
 }
 

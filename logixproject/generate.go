@@ -116,6 +116,7 @@ type generator struct {
 	p      *l5x.Project
 	out    *bytes.Buffer
 	idents map[string]bool
+	next   map[string]int // the number to try next for a name
 	types  map[string]*goType
 	binds  bool // a binding was generated
 }
@@ -147,9 +148,14 @@ func (g *generator) note(format string, args ...any) {
 // reserves it. It keeps the name but for its first letter, so that names which
 // differ stay different; what is left collides seldom and gets a number.
 func (g *generator) ident(prefix, name string) string {
-	id := prefix + exported(name)
-	for n := 2; g.idents[id]; n++ {
-		id = prefix + exported(name) + "_" + strconv.Itoa(n)
+	base := prefix + exported(name)
+	id := base
+	for n := max(2, g.next[base]); g.idents[id]; n++ {
+		id = base + "_" + strconv.Itoa(n)
+		if g.next == nil {
+			g.next = map[string]int{}
+		}
+		g.next[base] = n + 1
 	}
 	g.idents[id] = true
 	return id
@@ -414,6 +420,8 @@ func (g *generator) permitted(t namedTag, ref *l5x.Reference) (typ, why string) 
 		return "", "it has a name of the controller itself or of hidden storage"
 	case why != "":
 		return "", why
+	case len(ref.Tag.Dims) > 1:
+		return "", fmt.Sprintf("it is in an array of %d dimensions, and logix.Bind takes one", len(ref.Tag.Dims))
 	case bit:
 		return "", "it is a bit of another value"
 	case g.structure(ref.Type) && g.partial(t) != "":

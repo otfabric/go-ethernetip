@@ -33,7 +33,7 @@ type Client struct {
 	mu        sync.Mutex
 	gen       uint64
 	mark      *ChangeMark
-	session   uint32
+	session   sessionLink
 	templates map[uint16]*Template
 	tagLists  map[string]heldTags // by lower-case program, "" for the controller
 }
@@ -341,7 +341,12 @@ func msp(ctx context.Context, d client.Doer, reqs []cip.Request) ([]cip.Response
 		MultipleService(context.Context, []cip.Request) ([]cip.Response, error)
 	}
 	if m, ok := d.(multi); ok {
-		return m.MultipleService(ctx, reqs)
+		resps, err := m.MultipleService(ctx, reqs)
+		if err == nil && len(resps) != len(reqs) {
+			// A doer of the application's: a client checks this itself.
+			return nil, fmt.Errorf("%w: %d answers to %d requests of a Multiple Service Packet", ethernetip.ErrProtocol, len(resps), len(reqs))
+		}
+		return resps, err
 	}
 	return nil, fmt.Errorf("%w: the doer has no MultipleService", ethernetip.ErrUnsupported)
 }

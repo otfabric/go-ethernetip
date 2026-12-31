@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -133,6 +134,22 @@ func TestForwardOpenRefusals(t *testing.T) {
 		{"class 3 instance 2", func(f *cip.ForwardOpen) {
 			f.Transport = cip.NewTransportTrigger(3, cip.TriggerApplication, false)
 			f.Path = cip.Path{cip.ClassSegment(cip.ClassMessageRouter), cip.InstanceSegment(2)}
+		}, cip.ConnStatusInvalidSegment},
+		{"class 3 connection point 2", func(f *cip.ForwardOpen) {
+			f.Transport = cip.NewTransportTrigger(3, cip.TriggerApplication, false)
+			f.Path = append(slices.Clone(explicitPath), cip.ConnectionPointSegment(2))
+		}, cip.ConnStatusInvalidSegment},
+		{"class 3 two connection points", func(f *cip.ForwardOpen) {
+			f.Transport = cip.NewTransportTrigger(3, cip.TriggerApplication, false)
+			f.Path = append(slices.Clone(explicitPath), cip.ConnectionPointSegment(1), cip.ConnectionPointSegment(1))
+		}, cip.ConnStatusInvalidSegment},
+		{"class 3 two instances", func(f *cip.ForwardOpen) {
+			f.Transport = cip.NewTransportTrigger(3, cip.TriggerApplication, false)
+			f.Path = append(slices.Clone(explicitPath), cip.InstanceSegment(1))
+		}, cip.ConnStatusInvalidSegment},
+		{"class 3 connection point with data", func(f *cip.ForwardOpen) {
+			f.Transport = cip.NewTransportTrigger(3, cip.TriggerApplication, false)
+			f.Path = append(slices.Clone(explicitPath), cip.ConnectionPointSegment(1), cip.DataSegment{Data: []byte{1, 2}})
 		}, cip.ConnStatusInvalidSegment},
 		{"class 3 multicast", func(f *cip.ForwardOpen) {
 			f.Transport = cip.NewTransportTrigger(3, cip.TriggerApplication, false)
@@ -740,7 +757,7 @@ func TestOpenWhileClosing(t *testing.T) {
 	s := startIOServer(t)
 	p := dialPeer(t, s)
 	p.register()
-	s.cm.closeAll(ethernetip.ErrClosed)
+	s.cm.closeAll(context.Background(), ethernetip.ErrClosed)
 	for _, fo := range []cip.ForwardOpen{
 		fwdOpen(3, cip.TriggerApplication, explicitPath),
 		fwdOpen(1, cip.TriggerCyclic, ioPath(0, asmOut, asmIn)),

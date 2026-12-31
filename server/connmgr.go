@@ -20,6 +20,7 @@ import (
 	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/encap"
 	"github.com/otfabric/go-ethernetip/implicit"
+	"github.com/otfabric/go-ethernetip/internal/iohook"
 )
 
 // Counters of the Connection Manager instance, attributes 1 to 8.
@@ -201,14 +202,30 @@ func (cm *connectionManager) list() []ethernetip.ConnectionInfo {
 }
 
 // closeAll closes every connection, and refuses those opened from now on.
-func (cm *connectionManager) closeAll(err error) {
+// The I/O connections all stop before the first is waited for, within ctx:
+// what one leaves behind in the endpoint costs the others nothing.
+func (cm *connectionManager) closeAll(ctx context.Context, err error) {
 	cm.mu.Lock()
 	cm.closed = true
 	all := make([]conn, 0, len(cm.conns))
+	var ios []any
 	for _, c := range cm.conns {
 		all = append(all, c)
+		if ic, ok := c.(*ioConn); ok {
+			ic.mu.Lock()
+			if ic.consumer != nil {
+				ios = append(ios, ic.consumer)
+			}
+			ic.mu.Unlock()
+		}
+	}
+	for _, p := range cm.productions {
+		if p.conn != nil {
+			ios = append(ios, p.conn)
+		}
 	}
 	cm.mu.Unlock()
+	iohook.CloseAll(ctx, ios)
 	cm.removeAll(all, err)
 }
 
@@ -472,8 +489,20 @@ func (cm *connectionManager) localPath(p cip.Path) (cip.Path, *failure) {
 type openParts struct {
 	class   cip.Class
 	points  []uint32
+	kinds   []cip.LogicalType // of points
 	config  []byte
 	hasData bool
+}
+
+// router tells whether the path is that of the Message Router's instance, @2/1, or the same
+// with the connection point 1 after it, which a recorded originator sends and a Logix
+// controller accepts (testdata/captures, logix-discovery). Another point has no source.
+func (op openParts) router() bool {
+	if op.class != cip.ClassMessageRouter || op.hasData || len(op.points) == 0 || op.points[0] != 1 {
+		return false
+	}
+	return len(op.points) == 1 ||
+		len(op.points) == 2 && op.points[1] == 1 && op.kinds[0] == cip.LogicalInstance && op.kinds[1] == cip.LogicalConnectionPoint
 }
 
 func (cm *connectionManager) parsePath(p cip.Path) (openParts, *failure) {
@@ -516,7 +545,7 @@ func (cm *connectionManager) parsePath(p cip.Path) (openParts, *failure) {
 				if !gotClass {
 					return op, connFailure(cip.ConnStatusInvalidSegment)
 				}
-				op.points = append(op.points, s.Value)
+				op.points, op.kinds = append(op.points, s.Value), append(op.kinds, s.Type)
 			default:
 				return op, connFailure(cip.ConnStatusInvalidSegment)
 			}
@@ -633,6 +662,7 @@ type explicitConn struct {
 
 	mu        sync.Mutex
 	timer     *time.Timer
+	last      time.Time // the last request, or the opening
 	have      bool
 	lastSeq   uint16
 	lastReply []byte
@@ -641,7 +671,7 @@ type explicitConn struct {
 
 func (cm *connectionManager) openExplicit(ctx context.Context, ex *exchange, r *Request, fo cip.ForwardOpen, parts openParts) (cip.ForwardOpenReply, []encap.Item, *failure) {
 	remote := r.Remote
-	if parts.class != cip.ClassMessageRouter || len(parts.points) != 1 || parts.points[0] != 1 || parts.hasData {
+	if !parts.router() {
 		return cip.ForwardOpenReply{}, nil, connFailure(cip.ConnStatusInvalidSegment)
 	}
 	if fo.OTParams.Type != cip.ConnectionPointToPoint || fo.TOParams.Type != cip.ConnectionPointToPoint {
@@ -713,6 +743,7 @@ func (cm *connectionManager) openExplicit(ctx context.Context, ex *exchange, r *
 	// The inactivity timer exists before the connection is published: a
 	// shutdown (Forward_Close, the session or the server closing) always
 	// finds it to stop.
+	ec.last = time.Now()
 	ec.timer = time.AfterFunc(ec.timeout, func() { cm.timedOut(ec) })
 	cm.conns[fo.Triad] = ec
 	cm.explicit[ot] = ec
@@ -732,6 +763,17 @@ func (cm *connectionManager) timedOut(ec *explicitConn) {
 	closed := cm.closed
 	cm.mu.Unlock()
 	if closed {
+		return
+	}
+	// A request may have come in since the timer fired, or while the
+	// process stood still: the connection goes on.
+	ec.mu.Lock()
+	left := ec.timeout - time.Since(ec.last)
+	if left > 0 && !ec.closed {
+		ec.timer.Reset(left)
+	}
+	ec.mu.Unlock()
+	if left > 0 {
 		return
 	}
 	cm.removeLater(ec, ethernetip.ErrTimeout)
@@ -770,6 +812,7 @@ func (ec *explicitConn) request(seq uint16, handle func() []byte) ([]byte, bool)
 		ec.mu.Unlock()
 		return nil, false
 	}
+	ec.last = time.Now()
 	ec.timer.Reset(ec.timeout)
 	if ec.have && seq == ec.lastSeq {
 		r := ec.lastReply

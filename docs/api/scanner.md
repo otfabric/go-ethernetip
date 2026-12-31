@@ -44,6 +44,9 @@ type IO struct {
 	// ended by a timeout stays among those Scanner.Close closes until it
 	// returned, and until an input that waited then was delivered.
 
+	// stopping ends when the connection does (finish): a reopening waits
+	// for the target no longer.
+
 	// closeCalled is set by the first Close; closeDone is closed when it
 	// returns.
 
@@ -348,7 +351,7 @@ type Reconnect struct {
 
 Reconnect configures the reopening of a connection that timed out or whose Forward\_Open failed transiently. Before each attempt the connection waits a delay drawn at random from \[d/2, d] (equal jitter), so that scanners that lose a target at the same moment do not retry in step; d starts at MinDelay and doubles after each failed attempt, up to MaxDelay.
 
-The reopening is bounded by MaxAttempts and MaxElapsed when they are set, and ends at once on a failure that repeating the Forward\_Open cannot change: one that matches ErrInvalidOption (the configuration does not encode), ErrRefused (an allow-list of the client refused it), ErrUnsupported (the target does not support the service or path) or ErrProtocol (a reply the scanner refuses, such as an actual packet interval of 0). Other failures (the session lost or refused, no answer, a Forward\_Open refused with a CIP status, such as a target that still holds the connection or is out of connections) are retried. When the reopening ends, the connection ends too: Done is closed, and Err returns an error that wraps the last failure.
+The reopening is bounded by MaxAttempts and MaxElapsed when they are set, and ends at once on a failure that repeating the Forward\_Open cannot change: one that matches ErrInvalidOption (the configuration does not encode), ErrRefused (an allow-list of the client refused it), ErrUnsupported (the target does not support the service or path), ErrProtocol (a reply the scanner refuses, such as an actual packet interval of 0) or ErrClosed (the client was closed). Other failures (the session lost or refused, no answer, a Forward\_Open refused with a CIP status, such as a target that still holds the connection or is out of connections) are retried. When the reopening ends, the connection ends too: Done is closed, and Err returns an error that wraps the last failure.
 
 ### type Scanner
 
@@ -431,7 +434,7 @@ Endpoint returns the scanner's I/O endpoint.
 func (s *Scanner) Open(ctx context.Context, cfg IOConfig) (*IO, error)
 ```
 
-Open opens an I/O connection with Forward\_Open and starts exchanging data: the output is OutputSize zero octets with run until SetOutput.
+Open opens an I/O connection with Forward\_Open and starts exchanging data: the output is OutputSize zero octets with run until SetOutput. cfg is copied, with its slices and what it points to: the caller may reuse them. A connection that timed out before Open returned, without Reconnect, is an error: the one it ended with.
 
 #### func (Scanner) Shutdown
 

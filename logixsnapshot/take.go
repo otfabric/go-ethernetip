@@ -32,7 +32,9 @@ type Options struct {
 	// a tag of a program, an element or a member. At least one, each once.
 	Tags []string
 	// Project is compared with the controller, when it is not nil, and noted in
-	// the snapshot. The outcome of the comparison does not change what is read.
+	// the snapshot. The outcome of the comparison does not change what is read;
+	// a request of the comparison that the controller refuses, such as that of
+	// a template which no tag of the snapshot needs, is an error of Take.
 	Project *l5x.Project
 	// Client are options for the client of the controller, such as
 	// [logix.WithMaxData].
@@ -100,9 +102,21 @@ func take(ctx context.Context, d client.Doer, opts Options, clock clock) (*Snaps
 		return nil, err
 	}
 	s := &Snapshot{Started: clock.now()}
+	// The identity is read on the connection that everything else is read on.
+	// A client that was not connected opens it for the first request.
 	link := linkOf(d)
-	if s.Controller, err = c.identity(ctx); err != nil {
-		return nil, err
+	for try := 0; ; try++ {
+		if s.Controller, err = c.identity(ctx); err != nil {
+			return nil, err
+		}
+		now := linkOf(d)
+		if now == link {
+			break
+		}
+		if try == 2 {
+			return nil, fmt.Errorf("%w: the connection was opened again and again", logix.ErrChanged)
+		}
+		link = now
 	}
 	before, markErr := c.lc.ReadChangeMark(ctx)
 	if markErr != nil && !errors.Is(markErr, logix.ErrNoChangeMark) {

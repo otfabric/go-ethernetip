@@ -57,6 +57,9 @@ func CompareController(ctx context.Context, lc *logix.Client, required *l5x.Proj
 		if after != before {
 			return nil, fmt.Errorf("logixproject: during the comparison: %w", logix.ErrChanged)
 		}
+		if after.Locked {
+			whole.add(Indeterminate, CodeChange, "the controller is locked, and does not tell whether its tags changed during the comparison")
+		}
 	} else {
 		whole.add(Indeterminate, CodeChange, "the controller does not tell whether its tags changed during the comparison")
 	}

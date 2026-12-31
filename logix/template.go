@@ -199,8 +199,9 @@ func parseDefinition(b []byte, members int) (string, []Member, error) {
 	// Only the template's name and one name per member are used: what
 	// follows them stays in one piece.
 	names := bytes.SplitN(b[8*members:], []byte{0}, members+2)
-	if len(names) < members+1 {
-		return "", nil, fmt.Errorf("logix: template with %d names for %d members", len(names)-1, members)
+	if len(names) < members+2 {
+		// Without the zero after it the last name may have been cut short.
+		return "", nil, fmt.Errorf("logix: template with %d terminated names for %d members", len(names)-1, members)
 	}
 	name := string(names[0])
 	if i := strings.IndexByte(name, ';'); i >= 0 {
