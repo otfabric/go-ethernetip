@@ -38,12 +38,13 @@ type SpecConnection struct {
 	Config, Output, Input uint32
 	OutputSize            int
 	InputSize             int
-	// RPI is the default RPI; zero means 10 ms.
+	// RPI is the default RPI, in whole microseconds up to an hour; zero
+	// means 10 ms.
 	RPI time.Duration
 }
 
 // Build returns an EDS file for a device: [File], [Device], [Device
-// Classification], [Params] (the RPI parameter), [Assembly] and
+// Classification], [Params] (one parameter for each different RPI), [Assembly] and
 // [Connection Manager]. The trigger and parameter masks of the connections
 // are those of a Class 1 cyclic point-to-point connection with a fixed
 // size, as common EDS files have them; review them against your device.
@@ -90,15 +91,33 @@ func Build(s Spec) (*File, error) {
 	f.Sections = append(f.Sections, Section{Name: "Device Classification", Entries: []Entry{
 		{Keyword: "Class1", Fields: []Field{tok("EtherNetIP")}},
 	}})
-	f.Sections = append(f.Sections, Section{Name: "Params", Entries: []Entry{{Keyword: "Param1", Fields: []Field{
-		num(0), empty, empty, tok("0x0000"), tok("0xC8"), num(4), str("RPI"), str("us"), str("Requested packet interval"),
-		num(1000), num(3600000000), num(10000), empty, empty, empty, empty, empty, empty, empty, empty, empty,
-	}}}})
+	rpis, rpiParam, err := s.rpis()
+	if err != nil {
+		return nil, err
+	}
+	params := Section{Name: "Params"}
+	for i, us := range rpis {
+		name := "RPI"
+		if i > 0 {
+			name = fmt.Sprintf("RPI %d", i+1)
+		}
+		params.Entries = append(params.Entries, Entry{Keyword: "Param" + strconv.Itoa(i+1), Fields: []Field{
+			num(0), empty, empty, tok("0x0000"), tok("0xC8"), num(4), str(name), str("us"), str("Requested packet interval"),
+			num(min(minRPI, us)), num(maxRPI), num(us), empty, empty, empty, empty, empty, empty, empty, empty, empty,
+		}})
+	}
+	f.Sections = append(f.Sections, params)
 	asm := Section{Name: "Assembly"}
 	byInst := map[uint32]int{}
 	for _, a := range s.Assemblies {
 		if a.Instance == 0 || a.Size < 0 {
 			return nil, fmt.Errorf("eds: assembly %d of %d octets", a.Instance, a.Size)
+		}
+		if a.Size > MaxAssemblySize {
+			return nil, fmt.Errorf("eds: assembly %d of %d octets: above %d", a.Instance, a.Size, MaxAssemblySize)
+		}
+		if _, dup := byInst[a.Instance]; dup {
+			return nil, fmt.Errorf("eds: assembly %d twice", a.Instance)
 		}
 		path, err := FormatEPATH(cip.ObjectPath(cip.ClassAssembly, a.Instance))
 		if err != nil {
@@ -129,7 +148,7 @@ func Build(s Spec) (*File, error) {
 		if err != nil {
 			return nil, err
 		}
-		rpi := tok("Param1")
+		rpi := tok("Param" + strconv.Itoa(rpiParam[i]))
 		ref := func(inst uint32) Field { return tok("Assem" + strconv.FormatUint(uint64(inst), 10)) }
 		cfgSize, cfgFmt := empty, empty
 		if sz, ok := byInst[c.Config]; ok && c.Config != 0 {
@@ -145,6 +164,37 @@ func Build(s Spec) (*File, error) {
 	}
 	f.Sections = append(f.Sections, cm)
 	return f, nil
+}
+
+// The limits and the default of an RPI parameter, in microseconds.
+const (
+	minRPI     = 1000
+	maxRPI     = 3600000000
+	defaultRPI = 10000
+)
+
+// rpis returns the default RPIs of the connections in microseconds, each
+// once, for one parameter each, and the number of every connection's
+// parameter. Without connections there is one, of the default.
+func (s Spec) rpis() (us []int64, param []int, err error) {
+	number := map[int64]int{}
+	for _, c := range s.Connections {
+		v := c.RPI.Microseconds()
+		if v == 0 && c.RPI == 0 {
+			v = defaultRPI
+		} else if v <= 0 || v > maxRPI || time.Duration(v)*time.Microsecond != c.RPI {
+			return nil, nil, fmt.Errorf("eds: connection %q: RPI %v: want whole microseconds up to an hour", c.Name, c.RPI)
+		}
+		if number[v] == 0 {
+			us = append(us, v)
+			number[v] = len(us)
+		}
+		param = append(param, number[v])
+	}
+	if len(us) == 0 {
+		us = []int64{defaultRPI}
+	}
+	return us, param, nil
 }
 
 // checkText refuses a text with a control character: an EDS string is one

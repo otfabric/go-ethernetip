@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 
 	ethernetip "github.com/otfabric/go-ethernetip"
 	"github.com/otfabric/go-ethernetip/cip"
@@ -52,7 +53,10 @@ type ChangeMark struct {
 	Attr3, Attr4, Attr10 uint32
 	// Locked is set instead of the values when the controller answered with
 	// general status 0x10: it is password locked, and its memory cannot be
-	// altered until it is unlocked.
+	// altered until it is unlocked. Two locked marks are equal, although the
+	// controller may have been unlocked, changed and locked again between
+	// them: while it stays locked, only the session and the types tell a
+	// [Binding] of a change.
 	Locked bool
 }
 
@@ -178,6 +182,14 @@ func (c *Client) dropLocked() {
 	clear(c.tagLists)
 }
 
+// sessionLink names the session that a doer has. A device may give the next
+// session the handle of the last one, so the port of the connection counts
+// too.
+type sessionLink struct {
+	handle uint32
+	local  string
+}
+
 // checkSessionLocked drops what was read over another session than the one
 // the doer has now. c.mu is held.
 func (c *Client) checkSessionLocked() {
@@ -185,8 +197,14 @@ func (c *Client) checkSessionLocked() {
 	if !ok {
 		return // a Class 3 connection does not outlive its session
 	}
-	if now := s.Session(); now != c.session {
-		if c.session != 0 {
+	now := sessionLink{handle: s.Session()}
+	if l, ok := c.d.(interface{ LocalAddr() net.Addr }); ok {
+		if a := l.LocalAddr(); a != nil {
+			now.local = a.String()
+		}
+	}
+	if now != c.session {
+		if c.session.handle != 0 {
 			c.dropLocked()
 		}
 		c.session = now

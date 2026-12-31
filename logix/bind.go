@@ -83,7 +83,9 @@ type Binding[T any] struct {
 	access ExternalAccess
 	root   *node
 	leaves []leaf
-	gen    uint64
+	// leavesErr says why there are no leaves: there are too many.
+	leavesErr error
+	gen       uint64
 }
 
 // Bind compares T with the type of the tag and returns the binding when they
@@ -135,7 +137,7 @@ func Bind[T any](ctx context.Context, c *Client, tag string, opts ...BindOption)
 		}
 	}
 	b.gen = c.generation()
-	r, err := c.resolveTag(ctx, path, tag, !b.opts.accessUnverified)
+	r, err := c.resolveTag(ctx, path, tag, true)
 	if err != nil {
 		return nil, err
 	}
@@ -153,8 +155,8 @@ func Bind[T any](ctx context.Context, c *Client, tag string, opts ...BindOption)
 	case len(cp.problems) > 0:
 		return nil, &MismatchError{Tag: tag, Problems: cp.problems}
 	}
-	if b.leaves, err = b.root.leaves(tag); err != nil {
-		return nil, err
+	if b.leaves, b.leavesErr = b.root.leaves(tag); b.leavesErr != nil && b.opts.byMember {
+		return nil, b.leavesErr // as a whole, only WriteMembers needs them
 	}
 	if c.generation() != b.gen {
 		return nil, fmt.Errorf("%w while %s was bound", ErrChanged, tag)
@@ -280,6 +282,9 @@ func (b *Binding[T]) WriteMembers(ctx context.Context, v T, names ...string) ([]
 	}
 	if err := b.writable(); err != nil {
 		return nil, err
+	}
+	if b.leavesErr != nil {
+		return nil, b.leavesErr
 	}
 	rv := reflect.ValueOf(&v).Elem()
 	var writes []TagWrite

@@ -4,6 +4,7 @@ package eds
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -59,7 +60,8 @@ var (
 // dates, times and revisions are well formed; numbers are numbers; data
 // types of parameters are elementary types whose size matches; minimum,
 // maximum and default are ordered; ParamN and AssemN references resolve;
-// EPATHs decode; assembly members fill their size; keywords are not
+// EPATHs decode; assembly members fill their size; sections are not
+// repeated (the typed views read the first one of a name); keywords are not
 // repeated within a section, and no two ParamN, EnumN, AssemN or
 // ConnectionN keywords name the same number (Param1 and Param01).
 func Validate(f *File) []Issue {
@@ -221,7 +223,14 @@ func (v *validator) device() {
 }
 
 func (v *validator) duplicates() {
+	sections := map[string]int{}
 	for _, s := range v.f.Sections {
+		k := strings.ToLower(s.Name)
+		if l, ok := sections[k]; ok {
+			v.add(Error, s.Line, s.Name, "the section repeats that of line %d: its entries are not read", l)
+		} else {
+			sections[k] = s.Line
+		}
 		seen := map[string]int{}
 		for _, e := range s.Entries {
 			k := strings.ToLower(e.Keyword)
@@ -317,20 +326,24 @@ func (v *validator) params() {
 	}
 }
 
-func number(s string) (float64, error) {
+func parseNumber(s string) (float64, error) {
 	s = strings.TrimSpace(s)
 	if strings.HasPrefix(s, "0x") || strings.HasPrefix(s, "0X") {
 		u, err := strconv.ParseUint(s[2:], 16, 64)
 		return float64(u), err
 	}
-	return strconv.ParseFloat(s, 64)
+	x, err := strconv.ParseFloat(s, 64)
+	if err == nil && (math.IsNaN(x) || math.IsInf(x, 0)) {
+		return 0, fmt.Errorf("not a number: %s", s)
+	}
+	return x, err
 }
 
 // limitValue returns the value of a minimum, maximum or default of a
 // parameter of type t. A hex number of a signed type is its two's
 // complement, as GenerateGo reads it: 0xFFFF of an INT is -1.
 func limitValue(s string, t cip.DataType) (float64, error) {
-	x, err := number(s)
+	x, err := parseNumber(s)
 	if err != nil || !t.IsSigned() || base(strings.TrimSpace(s)) != 16 {
 		return x, err
 	}

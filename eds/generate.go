@@ -230,7 +230,7 @@ func literal(v, gt string) (string, bool) {
 		return "", false
 	}
 	if gt == "float32" || gt == "float64" {
-		x, err := number(v)
+		x, err := parseNumber(v)
 		if err != nil || math.IsInf(x, 0) || math.IsNaN(x) || gt == "float32" && math.Abs(x) > math.MaxFloat32 {
 			return "", false
 		}
@@ -244,7 +244,10 @@ func literal(v, gt string) (string, bool) {
 		}
 		return strconv.FormatUint(x, 10), true
 	}
-	x, err := strconv.ParseInt(v, 0, bits)
+	x, err := strconv.ParseInt(v, 10, bits)
+	if h, ok := strings.CutPrefix(strings.ToLower(v), "0x"); ok {
+		x, err = strconv.ParseInt(h, 16, bits)
+	}
 	if err != nil {
 		if u, err2 := strconv.ParseUint(strings.TrimPrefix(strings.TrimPrefix(v, "0x"), "0X"), 16, bits); base(v) == 16 && err2 == nil {
 			// A hex literal of a signed type is its two's complement.
@@ -343,6 +346,9 @@ func (g *gen) layout(a Assembly) ([]field, int, bool) {
 	off := 0
 	// Encode is the method of the struct.
 	used := map[string]bool{"Encode": true}
+	// next is the suffix to try next for a name: without it, a thousand
+	// members of one name would each try all the suffixes before theirs.
+	next := map[string]int{}
 	for _, m := range a.Members {
 		if m.Bits%8 != 0 {
 			return nil, 0, false
@@ -366,8 +372,9 @@ func (g *gen) layout(a Assembly) ([]field, int, bool) {
 		}
 		base := fieldName(p.Name, n)
 		name := base
-		for k := 2; used[name]; k++ {
+		for k := max(2, next[base]); used[name]; k++ {
 			name = fmt.Sprintf("%s%d", base, k)
+			next[base] = k + 1
 		}
 		used[name] = true
 		out = append(out, field{name: name, gt: gt, offset: off, size: m.Bits / 8})
@@ -489,7 +496,7 @@ func (g *gen) resolve(v string) (int64, bool) {
 			if !ok {
 				return 0, false
 			}
-			x, err := number(p.Default)
+			x, err := parseNumber(p.Default)
 			// Out of the range of int64 (or NaN) the conversion is not
 			// defined: check before converting.
 			if err != nil || !(math.Abs(x) < 1<<63) {

@@ -8,6 +8,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	"github.com/otfabric/go-ethernetip/internal/number"
 )
 
 // Segment is one segment of an EPATH: a [PortSegment], [LogicalSegment],
@@ -105,7 +107,7 @@ func (s LogicalSegment) format() LogicalFormat {
 }
 
 func (s LogicalSegment) appendTo(b []byte, packed bool) ([]byte, error) {
-	if s.Type > 7 || s.Type == 5 {
+	if s.Type >= 7 || s.Type == 5 { // 5 is a key segment, 7 is reserved
 		return b, fmt.Errorf("%w: logical type %d", ErrMalformed, s.Type)
 	}
 	head := 0x20 | byte(s.Type)<<2
@@ -650,7 +652,7 @@ func ParsePath(s string) (Path, error) {
 		types := []LogicalType{LogicalClass, LogicalInstance, LogicalAttribute}
 		limits := []uint64{math.MaxUint16, math.MaxUint32, math.MaxUint16}
 		for i, part := range parts {
-			v, err := strconv.ParseUint(strings.TrimSpace(part), 0, 32)
+			v, err := number.ParseUint(strings.TrimSpace(part), 32)
 			if err != nil || v > limits[i] {
 				return nil, fmt.Errorf("%w: path %q: bad %s %q", ErrMalformed, s, types[i], part)
 			}
@@ -680,12 +682,12 @@ func ParseRoute(s string) (Path, error) {
 		if !ok {
 			return nil, fmt.Errorf("%w: route hop %q: want port/link", ErrMalformed, hop)
 		}
-		pv, err := strconv.ParseUint(port, 0, 16)
+		pv, err := number.ParseUint(port, 16)
 		if err != nil || pv == 0 {
 			return nil, fmt.Errorf("%w: route hop %q: bad port", ErrMalformed, hop)
 		}
 		seg := PortSegment{Port: uint16(pv)}
-		if lv, err := strconv.ParseUint(link, 0, 8); err == nil {
+		if lv, err := number.ParseUint(link, 8); err == nil {
 			seg.Link = []byte{byte(lv)}
 		} else if link != "" {
 			seg.Link = []byte(link)

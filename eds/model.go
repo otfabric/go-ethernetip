@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/otfabric/go-ethernetip/cip"
+	"github.com/otfabric/go-ethernetip/internal/number"
 )
 
 // Device is the [Device] section: the identity of the device.
@@ -29,7 +30,7 @@ func parseUint(f Field, bits int) (uint64, error) {
 	if f.Kind != FieldToken {
 		return 0, fmt.Errorf("not a number: %s", f)
 	}
-	v, err := strconv.ParseUint(strings.TrimSpace(f.Value), 0, bits)
+	v, err := number.ParseUint(strings.TrimSpace(f.Value), bits)
 	if err != nil {
 		return 0, fmt.Errorf("not a %d-bit number: %s", bits, f.Value)
 	}
@@ -42,7 +43,7 @@ func parseWide(f Field, bits int) (uint64, error) {
 	if f.Kind != FieldToken {
 		return 0, fmt.Errorf("not a number: %s", f)
 	}
-	v, err := strconv.ParseUint(strings.TrimSpace(f.Value), 0, 64)
+	v, err := number.ParseUint(strings.TrimSpace(f.Value), 64)
 	if err != nil {
 		return 0, fmt.Errorf("not a %d-bit number: %s", bits, f.Value)
 	}
@@ -290,6 +291,7 @@ const (
 func (f *File) Params() ([]Param, error) {
 	s := f.Section("Params")
 	enums := map[int][]EnumValue{}
+	hex := map[int][]bool{} // the values written in hex
 	for _, ne := range numbered(s, "Enum") {
 		var vals []EnumValue
 		for i := 0; i+1 < len(ne.e.Fields); i += 2 {
@@ -298,6 +300,7 @@ func (f *File) Params() ([]Param, error) {
 				return nil, fmt.Errorf("eds: line %d: Enum%d value %d: %w", ne.e.Line, ne.n, i/2, err)
 			}
 			vals = append(vals, EnumValue{Value: v, Name: ne.e.Fields[i+1].Value})
+			hex[ne.n] = append(hex[ne.n], base(strings.TrimSpace(ne.e.Fields[i].Value)) == 16)
 		}
 		enums[ne.n] = vals
 	}
@@ -325,6 +328,15 @@ func (f *File) Params() ([]Param, error) {
 			return nil, fmt.Errorf("eds: line %d: Param%d data type: %w", e.Line, ne.n, err)
 		}
 		p.Type = cip.DataType(t)
+		if bits := 8 * p.Type.Size(); p.Type.IsSigned() && bits > 0 && bits < 64 {
+			// A hex number of a signed type is its two's complement, as in
+			// the minimum, maximum and default: 0xFF of a SINT is -1.
+			for i, h := range hex[ne.n] {
+				if v := p.Enum[i].Value; h && v >= 0 && v < 1<<bits {
+					p.Enum[i].Value = signExtend(uint64(v), bits)
+				}
+			}
+		}
 		sz, err := parseSize(e.Field(paramSize), 16, math.MaxUint16)
 		if err != nil {
 			return nil, fmt.Errorf("eds: line %d: Param%d data size: %w", e.Line, ne.n, err)
