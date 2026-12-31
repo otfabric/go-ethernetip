@@ -208,7 +208,10 @@ What M2 does not do, open and not covered by any figure:
 13. Faults: refused, late, lost answer, connection lost, restart, a
     second project (L12). In v0.24.0 ([docs/L5X.md](L5X.md#faults)).
 14. ethernetipctl: `adapter --project --scenario --check`, admission of
-    clients, image, the suite with independent clients (C4 to C7).
+    clients, image, the suite with independent clients (C4 to C7). With a
+    project only named clients are admitted unless told otherwise; without
+    one the adapter stays as it is; faults are set by who runs it, never by
+    a client.
 15. ethernetip-interop: independent clients against the image (H8).
 
 M3 closes when independent clients have read and written the simulated

@@ -144,10 +144,18 @@ func New(p *l5x.Project) (*Controller, error) {
 
 // Load replaces the project by another one in one step, as a download gives a
 // controller other tags: with the project it was made of, the tags have their
-// start values again. The connections, faults and the checks of Tags stay; a
-// player ends ([Controller.Play]), and a client sees another change mark. When it
-// fails, nothing has changed. What a controller does with its connections in a
-// download is not documented.
+// start values again. The connections, faults and the checks of Tags stay. When
+// it fails, nothing has changed.
+//
+// A player sets nothing in the new project: it checks and sets in one step
+// ([Controller.Play]). A client cannot do that. It sees another change mark when
+// it asks for one, and a logix.Binding asks before and after a write, in
+// requests of their own: a replacement between them can leave the write in the
+// new project when it has a tag of the same name and type, and the binding then
+// reports logix.ErrOutcomeUnknown. A request that waits in a fault meanwhile is
+// refused with 0x10 and writes into neither project.
+//
+// What a controller does with its connections in a download is not documented.
 func (c *Controller) Load(p *l5x.Project) error {
 	if p == nil {
 		return fmt.Errorf("%w: no project", ethernetip.ErrInvalidOption)

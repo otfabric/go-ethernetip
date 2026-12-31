@@ -56,7 +56,7 @@ ErrAccess reports a write to a tag that the controller does not list as Read/Wri
 var ErrChanged = errors.New("logix: the controller's tags changed")
 ```
 
-ErrChanged reports that the controller's tags or structures changed, or that the session was opened again, since a [Binding](#type-binding) was compared with them: what it knows no longer counts and nothing was written. Bind again. [TagServer.SetAllAt](#func-tagserver-setallat) returns it for the tags of the emulation.
+ErrChanged reports that the controller's tags or structures changed, or that the session was opened again, since a [Binding](#type-binding) was compared with them: what it knows no longer counts. Nothing was written, unless the error matches ErrOutcomeUnknown too: then the change was seen only after a write was sent. Bind again. [TagServer.SetAllAt](#func-tagserver-setallat) returns it for the tags of the emulation.
 
 ```go
 var ErrMismatch = errors.New("logix: the Go type is not the tag's")
@@ -988,7 +988,7 @@ func (ts *TagServer) Intercept(f func(ctx context.Context, r TagRequest, serve f
 
 Intercept sets a function that is given each read and write of a tag, to delay it, to refuse it, or to do something after it: serve carries the request out, with all its checks, and returns the answer. What f returns is what the client gets, and without a call of serve nothing is done. f calls serve at most once, and before it returns.
 
-It is called for a request that addresses something a client can see, before its access, type and range are checked; each request of a Multiple Service Packet and each fragment comes by itself. It is a handler of the request (see server.Object) as CheckWrite is, called without the database's lock: the session waits for it, other sessions do not, and server.DropReply and server.EndConnection can be used with ctx. When the connection ended or the database was replaced before serve is called, serve does nothing and answers 0x10. nil (the default) serves every request.
+It is called for a request that addresses something a client can see, before its access, type and range are checked; each request of a Multiple Service Packet and each fragment comes by itself. It is a handler of the request (see server.Object) as CheckWrite is, called without the database's lock: the session waits for it, other sessions do not, and server.DropReply and server.EndConnection can be used with ctx. When the server closed or ended the TCP connection, or the database was replaced, before serve is called, serve does nothing and answers 0x10. nil (the default) serves every request.
 
 #### func (TagServer) OnWrite
 

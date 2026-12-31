@@ -356,16 +356,32 @@ fault.Hits() // 1
 
 | Kind | The write | The client | `logix.OutcomeOf` of this library |
 |---|---|---|---|
-| `FaultRefuse` | not done | gets `Status` | refused |
+| `FaultRefuse` | not done | gets `Status`, one that says so | refused |
 | `FaultDelay` | done after `Delay` | gets the answer then, if it still waits | written, or unknown |
 | `FaultLateAnswer` | done at once | gets the answer after `Delay`, if it still waits | written, or unknown |
 | `FaultLostAnswer` | done | gets no answer; the connection stays | unknown |
-| `FaultDisconnect` | not done | loses the connection | unknown |
-| `FaultDisconnectAfter` | done | loses the connection | unknown |
+| `FaultDisconnect` | not done | loses the TCP connection | unknown |
+| `FaultDisconnectAfter` | done | loses the TCP connection | unknown |
 
 The last two look the same to a client: it cannot know whether the tag was
-written, and must not send the write again by itself. With `FaultDelay` the
-tag can even change after the client gave up, or closed its connection.
+written, and must not send the write again by itself.
+
+`FaultRefuse` takes no status that leaves the outcome open: 0x01, 0x06, 0x07,
+0x11, 0x1B and 0x22 are refused by `Inject`.
+
+**Connections.** A request that the server received is carried out. With
+`FaultDelay` a tag can therefore change after the client gave up, after it
+closed its TCP connection, and after the Class 3 connection of the request
+timed out. On a Class 3 connection that ended, no answer is sent, and a
+request that comes later is not done; the TCP connection and its session go
+on. Only a server that closes or ends the TCP connection, and a replaced
+project, keep a waiting write from being done.
+
+**Repeats.** After `FaultLostAnswer`, a client may repeat the last request of a
+Class 3 connection with the same sequence count, as long as the connection is
+open: it gets the answer, and nothing is done twice. This holds for no other
+request: not for an earlier one, not after the connection timed out, and not
+for an unconnected one, which is done again.
 
 `Tag` selects a tag, by its own name or that of an alias, `Reads` and
 `Writes` the requests, `Skip` how many pass first, and `Times` how many it is
@@ -374,10 +390,21 @@ real time, not that of a scenario. Tag lists, templates and the change mark
 are served as ever.
 
 **A second project.** `sim.Load(other)` replaces the project in one step, as a
-download would. Bindings and players of the old one end with
-`logix.ErrChanged` before they write, a request that waits is answered with
-0x10, faults stay, and `Report` is that of the new project. With the same
-project again, the tags have their start values. The connections stay; what a
+download would. Faults stay, and `Report` is that of the new project. With the
+same project again, the tags have their start values. A player of the old one
+sets nothing more: it checks and sets in one step. A binding of a client
+(`logix.Bind`) asks for the change mark before and after a write, in requests
+of their own, so it depends on the moment, also when the new project has the
+same tag with the same type:
+
+| The project is replaced | `Binding.Write` | The new project's tag |
+|---|---|---|
+| before the first question | `ErrChanged`, not sent | not written |
+| between that and the write | `ErrOutcomeUnknown` | written, if name and type still fit |
+| while the write waits in a fault or a check | refused, 0x10 | not written |
+| after the write | `ErrOutcomeUnknown` | not written |
+
+In each case the binding has ended and writes nothing more. The connections stay; what a
 controller does with them is not documented.
 
 **A restart.** Close the server, make another one, `Attach` and listen on the

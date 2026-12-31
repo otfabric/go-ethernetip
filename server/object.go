@@ -57,8 +57,10 @@ type Request struct {
 // and a new goroutine serves the connection from its next packet on; a
 // Class 3 request ended so is handled again when the originator repeats
 // it. Handlers run on the goroutine of their TCP connection; the context
-// they receive is canceled when the server closes or the connection ends
-// (Server.Disconnect), and [PeerOf] returns its originator.
+// they receive is canceled when the server closes or the TCP connection ends
+// (Server.Disconnect), and [PeerOf] returns its originator. It is not canceled
+// when the Class 3 connection of the request times out or is closed: the
+// request was received and goes on, and its reply is not sent.
 type Object interface {
 	// Class returns the class code.
 	Class() cip.Class

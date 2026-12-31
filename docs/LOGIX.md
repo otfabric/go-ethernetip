@@ -104,7 +104,9 @@ a download or an online edit changes. `CheckChanges` compares them with the
 last ones and drops the held templates and tag lists when they differ; the
 end of the session drops them as well. A `Binding` reads them before and
 after a write and after a read, and answers `ErrChanged` rather than use
-what it knew. The attributes have no names and no meaning beyond "not the
+what it knew. These are requests of their own, not one step with the write: a
+change between them can leave the value in the tag there is then, and the
+error matches `ErrOutcomeUnknown` too. The attributes have no names and no meaning beyond "not the
 same as before": equal marks do not identify a project or a version.
 
 A device without the object, and a controller during a download, answer

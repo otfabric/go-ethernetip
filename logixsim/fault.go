@@ -24,21 +24,26 @@ const (
 	// FaultRefuse answers with Fault.Status. Nothing is done.
 	FaultRefuse FaultKind = iota + 1
 	// FaultDelay waits for Fault.Delay, then carries the request out and
-	// answers. A write whose client no longer waits still takes effect, also when
-	// the client closed the connection meanwhile, which the server sees only
-	// after the request. It does not when the server closed or the project was
-	// replaced meanwhile.
+	// answers. The request was received, so a write whose client no longer waits
+	// still takes effect: also when the client closed its TCP connection
+	// meanwhile, which the server sees only after the request, and when the
+	// Class 3 connection it came on timed out, on which no answer is sent then.
+	// It does not when the server closed, or ended the TCP connection, or the
+	// project was replaced meanwhile.
 	FaultDelay
-	// FaultLateAnswer carries the request out, and answers after Fault.Delay.
+	// FaultLateAnswer carries the request out, and answers after Fault.Delay,
+	// unless the TCP connection or the Class 3 connection has ended by then.
 	FaultLateAnswer
-	// FaultLostAnswer carries the request out and does not answer. A client that
-	// repeats the request on a Class 3 connection gets the answer, and nothing is
-	// carried out again (server.DropReply).
+	// FaultLostAnswer carries the request out and does not answer. The last
+	// request of a Class 3 connection that is still open can be repeated with its
+	// sequence count: it gets the answer and is not carried out again
+	// (server.DropReply). Any other request sent again is a new one.
 	FaultLostAnswer
-	// FaultDisconnect does nothing and ends the connection.
+	// FaultDisconnect does nothing and ends the TCP connection, with its session
+	// and the Class 3 connections on it.
 	FaultDisconnect
-	// FaultDisconnectAfter carries the request out and ends the connection in
-	// place of the answer.
+	// FaultDisconnectAfter carries the request out and ends the TCP connection,
+	// as FaultDisconnect, in place of the answer.
 	FaultDisconnectAfter
 )
 
@@ -68,7 +73,10 @@ type Fault struct {
 	// after it are carried out, unless the connection ended, and a lost answer is that of
 	// the whole packet.
 	Skip, Times int
-	// Status is the general status of FaultRefuse, and of no other kind.
+	// Status is the general status of FaultRefuse, and of no other kind. It is
+	// one after which a client knows that nothing was written
+	// (logix.OutcomeRefused): not 0x01, 0x06, 0x07, 0x11, 0x1B or 0x22, which a
+	// device also answers when the write was done or may have been.
 	Status cip.GeneralStatus
 	// Delay is that of FaultDelay and FaultLateAnswer, and of no other kind, in
 	// real time. The next requests of the same connection wait too.
@@ -94,6 +102,8 @@ func (c *Controller) Inject(f Fault) (*Injected, error) {
 		why = "no such kind"
 	case (f.Kind == FaultRefuse) != (f.Status != cip.StatusSuccess):
 		why = "a status is for a refusal, which needs one"
+	case f.Kind == FaultRefuse && logix.OutcomeOf(&ethernetip.CIPError{Status: f.Status}) != logix.OutcomeRefused:
+		why = fmt.Sprintf("status %v (0x%02X) does not say that nothing was written", f.Status, uint8(f.Status))
 	case waits != (f.Delay > 0) || f.Delay < 0:
 		why = "a delay is for a fault that waits, which needs one"
 	case f.Skip < 0 || f.Times < 0:

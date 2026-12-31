@@ -63,8 +63,10 @@ func PeerOf(ctx context.Context) (Peer, bool) {
 // request whose context ctx is ([PeerOf] says which contexts are), as if it
 // had been lost on the way: the request is carried out as usual, and so are the
 // others of a Multiple Service Packet, which share the packet. The connection
-// stays. An originator that repeats a request on a Class 3 connection gets the
-// answer that was lost, and the request is not carried out again. It is for
+// stays. An originator that repeats the last request of a Class 3 connection,
+// with its sequence count and before the connection times out, gets the answer
+// that was lost, and the request is not carried out again; any other request
+// sent again is a new one. It is for
 // tests of originators, called before the handler returns. It reports whether
 // ctx is that of a request.
 func DropReply(ctx context.Context) bool {

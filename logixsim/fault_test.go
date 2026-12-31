@@ -354,3 +354,173 @@ func TestFaultsConcurrent(t *testing.T) {
 		t.Error("no LineSpeed")
 	}
 }
+
+// A refusal is a definite one: of every general status, Inject takes those after
+// which a client knows that nothing was written, and the client says so.
+func TestRefusalIsDefinite(t *testing.T) {
+	c := simulate(t, file(t, demoFile))
+	ctx, cl := dial(t, c)
+	lc := logix.NewClient(cl)
+	before, taken := valueOf(t, c, "LineSpeed"), 0
+	for n := range 256 {
+		st := cip.GeneralStatus(n)
+		i, err := c.Inject(Fault{Kind: FaultRefuse, Status: st, Tag: "LineSpeed", Times: 1})
+		definite := n != 0 && logix.OutcomeOf(&ethernetip.CIPError{Status: st}) == logix.OutcomeRefused
+		if definite != (err == nil) || !definite && !errors.Is(err, ethernetip.ErrInvalidOption) {
+			t.Errorf("status %v: %v", st, err)
+		}
+		if err != nil {
+			continue
+		}
+		taken++
+		if err := writeDINT(ctx, lc, "LineSpeed", 4321); logix.OutcomeOf(err) != logix.OutcomeRefused || i.Hits() != 1 {
+			t.Errorf("status %v: the client says %v: %v", st, logix.OutcomeOf(err), err)
+		}
+		i.Remove()
+	}
+	if got := valueOf(t, c, "LineSpeed"); got != before || taken < 200 {
+		t.Errorf("the tag is %d, %d statuses taken", got, taken)
+	}
+	for _, st := range []cip.GeneralStatus{cip.StatusConnectionFailure, cip.StatusConnectionLost, cip.StatusInvalidReply, cip.StatusPartialTransfer, cip.StatusReplyDataTooLarge, cip.StatusRoutingResponseTooLarge} {
+		if _, err := c.Inject(Fault{Kind: FaultRefuse, Status: st}); !errors.Is(err, ethernetip.ErrInvalidOption) {
+			t.Errorf("status %v, after which the write may have been done: %v", st, err)
+		}
+	}
+}
+
+// What a binding says of a write when the project is replaced by one with the
+// same tag of the same type, by the moment of the replacement. The mark is
+// asked before and after the write, in requests of their own.
+func TestBindingAcrossLoad(t *testing.T) {
+	type when int
+	const (
+		before     when = iota // before the change mark is asked
+		between                // after it was asked, before the write is served
+		waiting                // while the write waits in a fault
+		afterwards             // after the write, before the mark is asked again
+	)
+	for _, x := range []struct {
+		name    string
+		when    when
+		outcome logix.Outcome
+		changed bool // ErrChanged
+		written bool // into the new project
+	}{
+		{"before", before, logix.OutcomeNotSent, true, false},
+		{"between the check and the write", between, logix.OutcomeUnknown, true, true},
+		{"while the write waits", waiting, logix.OutcomeRefused, false, false},
+		{"after the write", afterwards, logix.OutcomeUnknown, true, false},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			t.Parallel()
+			c, other := simulate(t, file(t, demoFile)), file(t, demoFile)
+			start := valueOf(t, c, "LineSpeed")
+			var armed atomic.Bool
+			var loads, writes atomic.Int32
+			load := func(at when) {
+				if at == x.when && armed.CompareAndSwap(true, false) {
+					loads.Add(1)
+					if err := c.Load(other); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+			srv, err := server.New(server.WithIOAddress("127.0.0.1:0"), server.WithAuthorizer(func(_ context.Context, op server.Operation) error {
+				if op.Kind == server.OpRequest && op.Request.Service == cip.ServiceWriteTag {
+					load(between)
+				}
+				return nil
+			}))
+			must(t, err)
+			c.Attach(srv)
+			must(t, srv.Listen("127.0.0.1:0"))
+			done := make(chan struct{})
+			go func() { _ = srv.Serve(); close(done) }()
+			t.Cleanup(func() { _ = srv.Close(); <-done })
+			c.Tags().CheckWrite(func(context.Context, string, logix.Value) cip.GeneralStatus { load(waiting); return cip.StatusSuccess })
+			c.Tags().OnWrite(func(string) { writes.Add(1); load(afterwards) })
+
+			lc := connect(t, srv.Addr().String(), 10*time.Second)
+			b, err := logix.Bind[int32](context.Background(), lc, "LineSpeed")
+			must(t, err)
+			armed.Store(true)
+			load(before)
+			err = b.Write(context.Background(), 4321)
+			if got := logix.OutcomeOf(err); got != x.outcome || errors.Is(err, logix.ErrChanged) != x.changed || loads.Load() != 1 {
+				t.Errorf("the binding says %v: %v (%d loads)", got, err, loads.Load())
+			}
+			if x.outcome == logix.OutcomeUnknown && !errors.Is(err, logix.ErrOutcomeUnknown) {
+				t.Errorf("not ErrOutcomeUnknown: %v", err)
+			}
+			want := start
+			if x.written {
+				want = 4321
+			}
+			if got := valueOf(t, c, "LineSpeed"); got != want {
+				t.Errorf("the new project has %d, want %d", got, want)
+			}
+			// Nothing is sent again, and the binding has ended in each case.
+			n := writes.Load()
+			if err := b.Write(context.Background(), 1); !errors.Is(err, logix.ErrChanged) || logix.OutcomeOf(err) != logix.OutcomeNotSent || writes.Load() != n || n > 1 {
+				t.Errorf("the next write: %v, %d writes", err, writes.Load())
+			}
+		})
+	}
+}
+
+// A Class 3 connection that times out while a request waits in a fault: the
+// request was received and is carried out once, no answer comes, and the
+// session goes on. What is sent on the connection after that is not done.
+func TestClass3ExpiresInAFault(t *testing.T) {
+	for _, kind := range []FaultKind{FaultDelay, FaultLateAnswer} {
+		t.Run(kind.String(), func(t *testing.T) {
+			t.Parallel()
+			c := simulate(t, file(t, demoFile))
+			var writes atomic.Int32
+			c.Tags().OnWrite(func(string) { writes.Add(1) })
+			expired := make(chan struct{})
+			srv, err := server.New(server.WithIOAddress("127.0.0.1:0"), server.WithSecurityEvents(func(e server.SecurityEvent) {
+				if e.Kind == server.EventCIPConnectionClosed && errors.Is(e.Err, ethernetip.ErrTimeout) {
+					close(expired)
+				}
+			}))
+			must(t, err)
+			c.Attach(srv)
+			must(t, srv.Listen("127.0.0.1:0"))
+			done := make(chan struct{})
+			go func() { _ = srv.Serve(); close(done) }()
+			t.Cleanup(func() { _ = srv.Close(); <-done })
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			cl, err := client.Dial(ctx, srv.Addr().String(), client.WithTimeout(1500*time.Millisecond))
+			must(t, err)
+			defer func() { _ = cl.Close() }()
+			cn, err := cl.OpenConnection(ctx, client.ConnectionOptions{Timeout: 200 * time.Millisecond})
+			must(t, err)
+			i := inject(t, c, Fault{Kind: kind, Delay: 800 * time.Millisecond, Times: 1})
+
+			err = writeDINT(ctx, logix.NewClient(cn), "LineSpeed", 4321)
+			if logix.OutcomeOf(err) != logix.OutcomeUnknown {
+				t.Errorf("the client says %v", err)
+			}
+			select {
+			case <-expired:
+			case <-ctx.Done():
+				t.Fatal("the connection did not time out")
+			}
+			if got := valueOf(t, c, "LineSpeed"); got != 4321 || writes.Load() != 1 || i.Hits() != 1 {
+				t.Errorf("the tag is %d after %d writes, %d hits", got, writes.Load(), i.Hits())
+			}
+			if err := writeDINT(ctx, logix.NewClient(cn), "LineSpeed", 1); err == nil || writes.Load() != 1 {
+				t.Errorf("on the connection that ended: %v, %d writes", err, writes.Load())
+			}
+			// Its TCP connection and session are still there.
+			if srv.Sessions() != 1 {
+				t.Errorf("%d sessions", srv.Sessions())
+			}
+			if got, err := readDINT(ctx, logix.NewClient(cl), "LineSpeed"); err != nil || got != 4321 {
+				t.Errorf("unconnected, on the same session: %d %v", got, err)
+			}
+		})
+	}
+}

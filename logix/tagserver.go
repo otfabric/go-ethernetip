@@ -1091,9 +1091,9 @@ func (r TagRequest) Write() bool {
 // Packet and each fragment comes by itself. It is a handler of the request
 // (see server.Object) as CheckWrite is, called without the database's lock:
 // the session waits for it, other sessions do not, and server.DropReply and
-// server.EndConnection can be used with ctx. When the connection ended or the
-// database was replaced before serve is called, serve does nothing and
-// answers 0x10. nil (the default) serves every request.
+// server.EndConnection can be used with ctx. When the server closed or ended the
+// TCP connection, or the database was replaced, before serve is called, serve
+// does nothing and answers 0x10. nil (the default) serves every request.
 func (ts *TagServer) Intercept(f func(ctx context.Context, r TagRequest, serve func() cip.Response) cip.Response) {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
