@@ -3,6 +3,7 @@
 package logixsnapshot
 
 import (
+	"errors"
 	"reflect"
 	"slices"
 	"testing"
@@ -48,6 +49,7 @@ var (
 func TestCompare(t *testing.T) {
 	refused := &Unreadable{Code: CodeRefused, Status: 0x0F}
 	gone := tag("T", "", v(&Unreadable{Code: CodeNotListed}))
+	gone.Access = logix.AccessUnknown
 	noType := tag("T", "", v(&Unreadable{Code: CodeType}))
 	locked := tag("T", "DINT", v("1"))
 	locked.Access = logix.AccessReadOnly
@@ -71,7 +73,7 @@ func TestCompare(t *testing.T) {
 		"array":           {snap(nil, tag("T", "INT", v("1", "2", "3", "4"), 2, 2)), snap(nil, tag("T", "INT", v("1", "2", "3", "5"), 2, 2)), OutcomeChanged, SchemaCompatible, ValuesChanged, []string{"value T[1,1] 4 > 5"}},
 		"access":          {snap(nil, tag("T", "DINT", v("1"))), snap(nil, locked), OutcomeIncompatible, SchemaIncompatible, ValuesEqual, []string{"access T Read/Write > Read Only"}},
 		"access not told": {snap(nil, tag("T", "DINT", v("1"))), snap(nil, untold), OutcomeIndeterminate, SchemaIndeterminate, ValuesEqual, []string{"access T Read/Write > unknown"}},
-		"access never":    {snap(nil, untold), snap(nil, untold), OutcomeEqual, SchemaCompatible, ValuesEqual, nil},
+		"access never":    {snap(nil, untold), snap(nil, untold), OutcomeIndeterminate, SchemaIndeterminate, ValuesEqual, []string{"access T unknown > unknown"}},
 		"missing":         {snap(nil, tag("T", "DINT", v("1"))), snap(nil, gone), OutcomeMissing, SchemaIncompatible, ValuesIndeterminate, []string{"listed T read > not-listed"}},
 		"added":           {snap(nil, gone), snap(nil, tag("T", "DINT", v("1"))), OutcomeAdded, SchemaIncompatible, ValuesIndeterminate, []string{"listed T not-listed > read"}},
 		"never there":     {snap(nil, gone), snap(nil, gone), OutcomeIndeterminate, SchemaIndeterminate, ValuesIndeterminate, []string{"listed T not-listed > not-listed"}},
@@ -84,7 +86,7 @@ func TestCompare(t *testing.T) {
 		"members": {snap([]Type{line, motor}, tag("T", "Line", v(one, "a"))), snap([]Type{line, motor3}, tag("T", "Line", v(v("5", v("1", "2", "3"), "true"), "b"))),
 			OutcomeIncompatible, SchemaIncompatible, ValuesChanged, []string{"type T Line > Line", "value T.Name a > b"}},
 	} {
-		r := Compare(tc.a, tc.b)
+		r := compared(t, tc.a, tc.b)
 		got := r.Tags[0]
 		if len(r.Tags) != 1 || got.Outcome != tc.outcome || got.Schema != tc.schema || got.Values != tc.values || r.Schema != tc.schema || r.Values != tc.values {
 			t.Errorf("%s: %+v, want %s, %s, %s", name, r, tc.outcome, tc.schema, tc.values)
@@ -104,7 +106,7 @@ func TestCompare(t *testing.T) {
 func TestCompareTypes(t *testing.T) {
 	a := snap([]Type{line, motor}, tag("A", "Line", v(v("5", v("1", "2")), "a")), tag("B", "Motor", v("5", v("1", "2"))))
 	b := snap([]Type{line, motor3}, tag("A", "Line", v(v("5", v("1", "2", "3"), "true"), "a")), tag("B", "Motor", v("5", v("1", "2", "3"), "true")))
-	r := Compare(a, b)
+	r := compared(t, a, b)
 	want := []TypeReport{
 		{"Line", []Difference{{DiffType, "Line.M", "Motor", "Motor"}}},
 		{"Motor", []Difference{{DiffType, "Motor.Speed", "DINT", "REAL"}, {DiffDimensions, "Motor.Hours", "INT[2]", "INT[3]"}, {DiffMember, "Motor.New", "", "BOOL"}}},
@@ -112,7 +114,7 @@ func TestCompareTypes(t *testing.T) {
 	if !reflect.DeepEqual(r.Types, want) {
 		t.Errorf("%+v", r.Types)
 	}
-	back := Compare(b, a)
+	back := compared(t, b, a)
 	if d := back.Types[1].Differences[2]; d != (Difference{DiffMember, "Motor.New", "BOOL", ""}) {
 		t.Errorf("%+v", d)
 	}
@@ -120,15 +122,12 @@ func TestCompareTypes(t *testing.T) {
 
 // Only one of the two took a tag: that shows nothing about the controller.
 func TestCompareSelection(t *testing.T) {
-	r := Compare(snap(nil, tag("A", "DINT", v("1")), tag("B", "DINT", v("1"))), snap(nil, tag("B", "DINT", v("1")), tag("C", "DINT", v("1"))))
+	r := compared(t, snap(nil, tag("A", "DINT", v("1")), tag("B", "DINT", v("1"))), snap(nil, tag("B", "DINT", v("1")), tag("C", "DINT", v("1"))))
 	if r.Outcome != OutcomeIndeterminate || len(r.Tags) != 3 || r.Tags[0].Outcome != OutcomeIndeterminate || r.Tags[1].Outcome != OutcomeEqual || r.Tags[2].Outcome != OutcomeIndeterminate {
 		t.Errorf("%+v", r)
 	}
 	wantDiffs(t, &r.Tags[0], "selected A read > ")
 	wantDiffs(t, &r.Tags[2], "selected C  > read")
-	if e := Compare(&Snapshot{}, &Snapshot{}); e.Outcome != OutcomeIndeterminate || e.Values != ValuesIndeterminate {
-		t.Errorf("nothing compared: %+v", e)
-	}
 }
 
 // The identity and the project are told, and decide nothing.
@@ -146,26 +145,44 @@ func TestCompareNotes(t *testing.T) {
 		"different":     {Snapshot{Controller: id(1, 1), Project: &Project{Fingerprint: "l5x1:a"}}, Snapshot{Controller: id(2, 1), Project: &Project{Fingerprint: "l5x1:b"}}, RelationDifferent, RelationDifferent},
 		"other version": {Snapshot{Project: &Project{Fingerprint: "l5x1:a"}}, Snapshot{Project: &Project{Fingerprint: "l5x2:a"}}, RelationUnknown, RelationUnknown},
 	} {
-		tc.a.Tags, tc.b.Tags = []Tag{tag("T", "DINT", v("1"))}, []Tag{tag("T", "DINT", v("1"))}
-		if r := Compare(&tc.a, &tc.b); r.Identity != tc.identity || r.Project != tc.project || r.Outcome != OutcomeEqual {
+		for _, s := range []*Snapshot{&tc.a, &tc.b} {
+			s.Tags = []Tag{tag("T", "DINT", v("1"))}
+			if s.Project != nil {
+				s.Tags[0].Project = &TagProject{Outcome: "compatible"}
+			}
+		}
+		if r := compared(t, &tc.a, &tc.b); r.Identity != tc.identity || r.Project != tc.project || r.Outcome != OutcomeEqual {
 			t.Errorf("%s: %+v", name, r)
 		}
 	}
 }
 
-// A snapshot that a program made and that is not in order is compared as far
-// as it goes, and does not panic.
+// Of a snapshot that a program put together and that is not in order nothing is
+// said, on whichever side it is: neither that it is equal nor that it differs.
 func TestCompareOutOfOrder(t *testing.T) {
-	for _, b := range []*Snapshot{
-		snap(nil, tag("T", "Motor", v("5", v("1", "2")))), snap([]Type{motor}, tag("T", "Motor", v("5"))),
-		snap([]Type{motor}, tag("T", "Motor", v("5", v("1")))), snap([]Type{motor}, tag("T", "Motor", v())),
+	good := snap([]Type{motor}, tag("T", "Motor", v("5", v("1", "2"))))
+	odd := tag("T", "DINT", v("1"))
+	odd.Access = 9
+	for name, bad := range map[string]*Snapshot{
+		"none":               nil,
+		"no tag":             {},
+		"no type":            snap(nil, tag("T", "Motor", v("5", v("1", "2")))),
+		"a type in two tags": snap(nil, tag("A", "Foo", v("1")), tag("B", "Foo", v("2"))),
+		"another value":      snap([]Type{motor}, tag("T", "Motor", v("5"))),
+		"an element less":    snap([]Type{motor}, tag("T", "Motor", v("5", v("1")))),
+		"no members":         snap([]Type{motor}, tag("T", "Motor", v())),
+		"a dimension of 0":   snap(nil, tag("T", "INT", v("1"), 0)),
+		"below 0":            snap(nil, tag("T", "INT", v(v("1")), 1, -1)),
+		"no dimension":       snap(nil, Tag{Name: "T", Type: "DINT", Dims: []int{}, Value: v("1")}),
+		"no value":           snap(nil, tag("T", "DINT", Value{})),
+		"a tag twice":        snap(nil, tag("T", "DINT", v("1")), tag("T", "DINT", v("3"))),
+		"a member twice":     snap([]Type{{"Y", []Member{{"A", "DINT", 0}, {"A", "DINT", 0}}}}, tag("T", "Y", v(v("1"), v("2")))),
+		"an access":          snap(nil, odd),
 	} {
-		r := Compare(snap([]Type{motor}, tag("T", "Motor", v("5", v("1", "2")))), b)
-		if r.Outcome == OutcomeEqual {
-			t.Errorf("equal to %+v", b.Tags[0])
-		}
-		if err := b.Write(nil); err == nil {
-			t.Errorf("%+v can be written", b.Tags[0])
+		for _, pair := range [][2]*Snapshot{{good, bad}, {bad, good}, {bad, bad}} {
+			if r, err := Compare(pair[0], pair[1]); !errors.Is(err, ErrFormat) || r != nil {
+				t.Errorf("%s: %+v, %v", name, r, err)
+			}
 		}
 	}
 }
@@ -189,7 +206,7 @@ func TestCompareLive(t *testing.T) {
 	data := slices.Concat(shape(0), shape(1), shape(2), shape(3))
 	copy(data[2*56+16:], []byte{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F})
 	f.set(t, "Shapes", logix.Value{Handle: 0x2010, Count: 4, Data: data}, nil)
-	r := Compare(before, f.take(t, tags...))
+	r := compared(t, before, f.take(t, tags...))
 	if r.Outcome != OutcomeDifferent || r.Schema != SchemaCompatible || r.Values != ValuesChanged || r.Identity != RelationSame {
 		t.Errorf("%+v", r)
 	}
@@ -197,7 +214,7 @@ func TestCompareLive(t *testing.T) {
 	other := logix.NewTagServer()
 	must(t, other.AddTag("Grid", cip.TypeINT, 3, 2))
 	must(t, f.ts.Replace(other))
-	r = Compare(before, f.take(t, tags...))
+	r = compared(t, before, f.take(t, tags...))
 	if got := []Outcome{r.Tags[0].Outcome, r.Tags[1].Outcome, r.Tags[2].Outcome}; !reflect.DeepEqual(got, []Outcome{OutcomeIncompatible, OutcomeMissing, OutcomeMissing}) {
 		t.Errorf("%v", got)
 	}

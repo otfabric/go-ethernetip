@@ -9,7 +9,7 @@ import "github.com/otfabric/go-ethernetip/logixsnapshot"
 Package logixsnapshot saves the values of chosen tags of a Logix controller and compares what was saved.
 
   - [Take](#func-take) reads the tags with their types. It sends no write.
-  - [Snapshot.Write](#func-snapshot-write) and [Parse](#func-parse) write and read the file format, version 1 (docs/SNAPSHOT.md). The same state gives the same text but for the times, and every value comes back with the same bits.
+  - [Snapshot.Write](#func-snapshot-write) and [Parse](#func-parse) write and read the file format, version 1 (docs/SNAPSHOT.md). The same state gives the same text but for the times, every value of a type in it comes back with the same bits, and what is written can be read. The form is no protection against manipulation.
   - [Compare](#func-compare) tells what differs: types and values, each by itself.
 
 A snapshot is not of one instant: the program of the controller runs while the tags are read, and each tag has its own time. It is no backup of a project, and there is no way back into the controller. That two snapshots have the same identity or the same project fingerprint does not show that a controller runs that project.
@@ -26,7 +26,7 @@ const (
 	DiffDimensions = "dimensions"
 	// DiffMember: a member that only one of the structures has.
 	DiffMember = "member"
-	// DiffAccess: the external access.
+	// DiffAccess: the external access differs, or is not known in one or both.
 	DiffAccess = "access"
 	// DiffListed: the controller lists the tag in one and not in the other.
 	DiffListed = "listed"
@@ -273,12 +273,14 @@ Report is the result of [Compare](#func-compare).
 #### func Compare
 
 ```go
-func Compare(before, after *Snapshot) *Report
+func Compare(before, after *Snapshot) (*Report, error)
 ```
 
 Compare tells what differs between two snapshots, before and after. It compares what they say and asks no controller.
 
 Types and values are two questions, and so are the identity and the project: see [Report](#type-report). Two values are equal when they have the same bits: there is no tolerance, -0 is not 0, and a NaN equals one with the same bits. In a structure whose members differ, those that both have are compared, by name.
+
+The error is for a snapshot that a program put together and that [Snapshot.Write](#func-snapshot-write) refuses: nothing can be said of it. Those of [Take](#func-take) and [Parse](#func-parse) are in order.
 
 ### type Schema
 
@@ -286,11 +288,11 @@ Types and values are two questions, and so are the identity and the project: see
 type Schema uint8
 ```
 
-Schema is how the types of two snapshots compare: data type, dimensions, members and external access. It says nothing about values.
+Schema is how the types of two snapshots compare: data type, dimensions, members, and the external access of the tag. It says nothing about values, and nothing about the access of a single member, which a controller does not tell.
 
 ```go
 const (
-	// SchemaIndeterminate: one of the two does not tell.
+	// SchemaIndeterminate: one of the two does not tell, or neither does.
 	SchemaIndeterminate Schema = iota
 	// SchemaCompatible: what both tell agrees.
 	SchemaCompatible
@@ -313,8 +315,11 @@ String returns the outcome in lower case.
 
 ```go
 type Snapshot struct {
-	// Started and Finished are around all requests, by the clock of this
-	// computer, as every time here.
+	// Started and Finished are around all requests. The clock of this computer
+	// is read once, for Started; the other times, those of the tags too, are
+	// Started and what a steady clock measured since. So they are in order
+	// even when the clock of the computer is set meanwhile. A file has them in
+	// microseconds, and cuts off what is finer.
 	Started, Finished time.Time
 	// ChangesTold says that the controller tells whether its tags changed
 	// (class 0xAC), and that they did not. When it is false the controller does
@@ -351,6 +356,8 @@ Take reads the tags from the controller that d speaks to. It reads the identity,
 
 A tag that cannot be read has the reason in its place and holds back no other ([Value.Unreadable](#func-value-unreadable)). An error is for the snapshot as a whole, and then there is none: a request without an answer, a limit, or an error that matches [logix.ErrChanged](https://pkg.go.dev/github.com/otfabric/go-ethernetip/logix#ErrChanged) when the tags of the controller, its identity or the connection changed meanwhile.
 
+That the connection was opened again is seen only when d has the methods Session and LocalAddr of a [client.Client](https://pkg.go.dev/github.com/otfabric/go-ethernetip/client#Client). A [client.Conn](https://pkg.go.dev/github.com/otfabric/go-ethernetip/client#Conn) ends with its session. Any other d can connect again unseen.
+
 A structure is read in one request where 1756-PM020H allows that, and otherwise member by member: a predefined or Add-On type, one that contains such a type, and one with a member without external access. The values are not of one instant, and those of a structure need not be either.
 
 #### func (Snapshot) Tag
@@ -367,7 +374,7 @@ Tag returns the tag of a name, without regard to case.
 func (s *Snapshot) Write(w io.Writer) error
 ```
 
-Write writes the snapshot as a file. A snapshot that is not in order, whose values do not fit their types for example, is an ErrFormat, and one above a limit an ErrLimit: then nothing is written.
+Write writes the snapshot as a file, which [Parse](#func-parse) reads again as the same snapshot. One that is not in order, whose values do not fit their types or whose times are not in order for example, is an ErrFormat, and one above a limit an ErrLimit: then nothing is written.
 
 ### type State
 
@@ -407,7 +414,8 @@ type Tag struct {
 	// Access is the external access of the tag as a whole.
 	Access logix.ExternalAccess
 	// From and To are the times before the first request for the value and after
-	// the last answer: the value is from between them.
+	// the last answer: the value is from between them. They are not before
+	// Started, not after Finished, and From is not after To.
 	From, To time.Time
 	// Project is the outcome of the comparison with the project, nil without
 	// one.

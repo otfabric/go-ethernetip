@@ -14,8 +14,13 @@ import (
 	"github.com/otfabric/go-ethernetip/logix"
 )
 
-// typeString is the name of the predefined string type.
-const typeString = "STRING"
+// The names of the predefined string type, and of two types that have a rule
+// of their own as arrays.
+const (
+	typeString = "STRING"
+	typeBOOL   = "BOOL"
+	typeDWORD  = "DWORD"
+)
 
 // atoms are the atomic types that have a form. A DWORD is one by itself, such as
 // the control word of a TIMER; an array of them is one of BOOL.

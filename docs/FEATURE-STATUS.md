@@ -55,7 +55,7 @@ Status words, as in INTEROPERABILITY.md:
 | Comparison of a Logix project with another one or a controller; fingerprint (`logixproject`) | Implemented | fuzzed, fixed vectors; with a controller only against the emulation, whose templates the tests write; no controller or independent target was compared |
 | Go code from a Logix project (`logixproject.GenerateGo`) | Tested | the output for the fixtures is type-checked, and that for a sample project runs against the emulation; not against a controller |
 | Simulated controller from a Logix project, scenarios, faults (`logixsim`) | Interop verified | tags, members, aliases, access, constants, the tag list and a lost answer, with ten independent clients in the CI of ethernetipctl and of ethernetip-interop ([M3](ROADMAP.md#acceptance-of-m3)). Tested only: a structure as a whole, the other faults, a second project. The layouts agree with two examples of 1756-PM020H and the recorded templates of a 1756-L61 and a 1756-L63; not compared with a physical controller. Fuzzed |
-| Snapshots of Logix tags: collection, file format, comparison (`logixsnapshot`) | Tested | end-to-end against the emulation and the simulated controller; the file format has a fixed vector and is fuzzed; no controller or independent target was read |
+| Snapshots of Logix tags: collection, file format, comparison (`logixsnapshot`) | Tested | end-to-end against the emulation and the simulated controller; the file format has fixed files of version 1 and is fuzzed from both sides; no controller or independent target was read |
 
 ## Verification
 

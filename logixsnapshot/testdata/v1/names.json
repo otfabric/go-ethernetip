@@ -1,0 +1,87 @@
+{
+  "format": "otfabric-logix-snapshot",
+  "version": 1,
+  "started": "2026-12-31T12:00:00.000000Z",
+  "finished": "2026-12-31T12:00:00.000000Z",
+  "changes": "none",
+  "project": {"fingerprint": "l5x1:00", "complete": true},
+  "types": [
+    {"name": "A type of 2 words", "members": [
+      {"name": "_mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm", "type": "INT"}
+    ]},
+    {"name": "AB:1756_DI:I:0", "members": [
+      {"name": "Fault", "type": "DINT"},
+      {"name": "Data", "type": "DINT"}
+    ]}
+  ],
+  "tags": [
+    {
+      "name": "Alias",
+      "type": "INT",
+      "access": "read-write",
+      "from": "2026-12-31T12:00:00.000000Z",
+      "to": "2026-12-31T12:00:00.000000Z",
+      "project": {"outcome": "indeterminate", "codes": ["alias-target", "constant"]},
+      "value": 1
+    },
+    {
+      "name": "Changed",
+      "type": "DINT",
+      "access": "read-only",
+      "from": "2026-12-31T12:00:00.000000Z",
+      "to": "2026-12-31T12:00:00.000000Z",
+      "project": {"outcome": "incompatible", "codes": ["type"]},
+      "value": 2
+    },
+    {
+      "name": "Fits",
+      "type": "DINT",
+      "access": "read-write",
+      "from": "2026-12-31T12:00:00.000000Z",
+      "to": "2026-12-31T12:00:00.000000Z",
+      "project": {"outcome": "compatible", "codes": []},
+      "value": 3
+    },
+    {
+      "name": "Local:1:I",
+      "type": "AB:1756_DI:I:0",
+      "access": "read-only",
+      "from": "2026-12-31T12:00:00.000000Z",
+      "to": "2026-12-31T12:00:00.000000Z",
+      "project": {"outcome": "excluded", "codes": ["module"]},
+      "value": {
+        "Fault": 0,
+        "Data": -1
+      }
+    },
+    {
+      "name": "Local:1:I.Data",
+      "type": "DINT",
+      "access": "read-only",
+      "from": "2026-12-31T12:00:00.000000Z",
+      "to": "2026-12-31T12:00:00.000000Z",
+      "project": {"outcome": "not-declared", "codes": []},
+      "value": -1
+    },
+    {
+      "name": "New",
+      "type": "BOOL",
+      "access": "unknown",
+      "from": "2026-12-31T12:00:00.000000Z",
+      "to": "2026-12-31T12:00:00.000000Z",
+      "project": {"outcome": "not-declared", "codes": []},
+      "value": false
+    },
+    {
+      "name": "Odd",
+      "type": "A type of 2 words",
+      "access": "none",
+      "from": "2026-12-31T12:00:00.000000Z",
+      "to": "2026-12-31T12:00:00.000000Z",
+      "project": {"outcome": "not-declared", "codes": []},
+      "value": {
+        "_mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm": 7
+      }
+    }
+  ]
+}

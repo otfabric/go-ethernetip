@@ -247,7 +247,7 @@ func (d *decoder) typ() Type {
 		d.delim('{')
 		m := Member{Name: d.text("name"), Type: d.text("type")}
 		if d.peek() == "elements" {
-			m.Elements = int(d.number("elements", 31) & 0x7FFFFFFF)
+			m.Elements = int(d.number("elements", numberBits) & maxNumber)
 		}
 		d.delim('}')
 		t.Members = append(t.Members, m)
@@ -266,11 +266,11 @@ func (d *decoder) tag() Tag {
 		d.delim('[')
 		for d.err == nil && !d.is(json.Delim(']')) {
 			n, _ := d.take().(json.Number)
-			x, err := strconv.ParseUint(n.String(), 10, 31)
+			x, err := strconv.ParseUint(n.String(), 10, numberBits)
 			if err != nil || len(t.Dims) == 3 {
 				d.fail(ErrFormat, "the dimensions")
 			}
-			t.Dims = append(t.Dims, int(x&0x7FFFFFFF))
+			t.Dims = append(t.Dims, int(x&maxNumber))
 		}
 	}
 	access := d.text("access")
@@ -291,8 +291,11 @@ func (d *decoder) tag() Tag {
 		d.delim('[')
 		for d.err == nil && !d.is(json.Delim(']')) {
 			c, ok := d.take().(string)
-			if !ok || len(t.Project.Codes) == maxCodes {
+			if !ok {
 				d.fail(ErrFormat, "the codes")
+			}
+			if len(t.Project.Codes) == maxCodes {
+				d.fail(ErrLimit, "more than %d codes", maxCodes)
 			}
 			t.Project.Codes = append(t.Project.Codes, c)
 		}
@@ -303,9 +306,6 @@ func (d *decoder) tag() Tag {
 	d.delim('}')
 	return t
 }
-
-// maxCodes is above the number of codes that a comparison has.
-const maxCodes = 256
 
 // value reads n elements of a type, or a single value when n is 0.
 func (d *decoder) value(typ string, n, depth int) Value {

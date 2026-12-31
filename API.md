@@ -194,7 +194,8 @@ constants, all in `FindingCodes`; `Layouts(project)` → `Layout` with the
 `Take(ctx, doer, Options)` → `Snapshot` (`Write`, `Tag`) with its
 `Controller`, `Project`, `Type`, `Member`, `Tag` (`State`), `TagProject`,
 `Value` and `Unreadable` (the `Code...` constants); `Parse(reader)`;
-`Compare(before, after)` → `Report` (`Outcome`, `Schema`, `Values`,
+`Compare(before, after)` → `Report`, or an error for a snapshot that
+`Write` refuses (`Outcome`, `Schema`, `Values`,
 `Relation` for the identity and the project), `TagReport`, `TypeReport`,
 `Difference` (the `Diff...` constants); the errors `ErrFormat`, `ErrVersion`
 and `ErrLimit`, the limits `MaxFile`, `MaxTags`, `MaxTypes`, `MaxMembers` and

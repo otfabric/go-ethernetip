@@ -50,10 +50,23 @@ const (
 	maxName   = 1024
 )
 
+const (
+	// numberBits is the size of a dimension and of a length, on every
+	// platform: an int has more bits on some.
+	numberBits = 31
+	maxNumber  = 1<<numberBits - 1
+	// maxCodes is above the number of codes that a comparison with a project
+	// has.
+	maxCodes = 256
+)
+
 // Snapshot is what a controller said of some tags, each at its own time.
 type Snapshot struct {
-	// Started and Finished are around all requests, by the clock of this
-	// computer, as every time here.
+	// Started and Finished are around all requests. The clock of this computer
+	// is read once, for Started; the other times, those of the tags too, are
+	// Started and what a steady clock measured since. So they are in order
+	// even when the clock of the computer is set meanwhile. A file has them in
+	// microseconds, and cuts off what is finer.
 	Started, Finished time.Time
 	// ChangesTold says that the controller tells whether its tags changed
 	// (class 0xAC), and that they did not. When it is false the controller does
@@ -116,7 +129,8 @@ type Tag struct {
 	// Access is the external access of the tag as a whole.
 	Access logix.ExternalAccess
 	// From and To are the times before the first request for the value and after
-	// the last answer: the value is from between them.
+	// the last answer: the value is from between them. They are not before
+	// Started, not after Finished, and From is not after To.
 	From, To time.Time
 	// Project is the outcome of the comparison with the project, nil without
 	// one.

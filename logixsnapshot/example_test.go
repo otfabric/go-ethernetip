@@ -67,7 +67,10 @@ func Example() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	r := logixsnapshot.Compare(before, take())
+	r, err := logixsnapshot.Compare(before, take())
+	if err != nil {
+		log.Fatal(err)
+	}
 	fmt.Println("types", r.Schema, "values", r.Values)
 	for _, t := range r.Tags {
 		fmt.Println(t.Name, t.Outcome)

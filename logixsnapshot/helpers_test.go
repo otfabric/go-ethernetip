@@ -27,6 +27,16 @@ func must(t testing.TB, err error) {
 	}
 }
 
+// compared is the report on two snapshots that are in order.
+func compared(t testing.TB, before, after *Snapshot) *Report {
+	t.Helper()
+	r, err := Compare(before, after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
 func atom(name string, typ cip.DataType, n, off int) logix.Member {
 	dims := 0
 	if n > 0 && typ != cip.TypeBOOL {
@@ -148,7 +158,7 @@ func file(t testing.TB, s *Snapshot) []byte {
 	if !bytes.Equal(b.Bytes(), b2.Bytes()) {
 		t.Fatalf("another file after reading it:\n%s\n%s", b.Bytes(), b2.Bytes())
 	}
-	if r := Compare(s, again); r.Outcome != OutcomeEqual && r.Outcome != OutcomeIndeterminate || r.Values == ValuesChanged || r.Schema == SchemaIncompatible {
+	if r := compared(t, s, again); r.Outcome != OutcomeEqual && r.Outcome != OutcomeIndeterminate || r.Values == ValuesChanged || r.Schema == SchemaIncompatible {
 		t.Fatalf("other than what was read back: %+v", r)
 	}
 	return b.Bytes()

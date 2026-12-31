@@ -62,12 +62,12 @@ func (c *collector) read(ctx context.Context, wanted []*wantedTag) error {
 	for len(todo) > 0 {
 		chunk := todo[:min(readsAtOnce, len(todo))]
 		todo = todo[len(chunk):]
-		from := now()
+		from := c.clock.now()
 		results, err := c.ask(ctx, chunk)
 		if err != nil {
 			return err
 		}
-		to := later()
+		to := c.clock.later()
 		for i := range chunk {
 			r := &chunk[i]
 			if !started[r.owner] {
@@ -127,18 +127,25 @@ func (c *collector) ask(ctx context.Context, rs []request) ([]logix.Result, erro
 func (c *collector) plan(todo []request, r request, whole bool) ([]request, error) {
 	n := elements(r.dims)
 	if r.node.st == nil || whole && r.node.st.whole {
-		if c.values += r.values(); c.values > MaxValues {
+		// What is not asked for is one value: the reason.
+		not := ""
+		switch {
+		case n > MaxValues || r.count() > math.MaxUint16 || len(r.name) > maxName:
+			not = CodeSize
+		case n > 0 && r.node.atom == cip.TypeBOOL && n%32 != 0:
+			not = CodeType
+		}
+		if not != "" {
+			c.values++
+			*r.dest = Value{Unreadable: unreadable(not)}
+		} else {
+			c.values += r.values()
+			todo = append(todo, r)
+		}
+		if c.values > MaxValues {
 			return nil, fmt.Errorf("%w: more than %d values", ErrLimit, MaxValues)
 		}
-		switch {
-		case n > 0 && r.node.atom == cip.TypeBOOL && n%32 != 0:
-			*r.dest = Value{Unreadable: unreadable(CodeType)}
-			return todo, nil
-		case r.count() > math.MaxUint16 || len(r.name) > maxName:
-			*r.dest = Value{Unreadable: unreadable(CodeSize)}
-			return todo, nil
-		}
-		return append(todo, r), nil
+		return todo, nil
 	}
 	parts := len(r.node.st.fields)
 	if n > 0 {
@@ -188,7 +195,11 @@ func (n *node) values() int {
 		sum := 1
 		for i := range n.st.fields {
 			f := &n.st.fields[i]
-			sum = min(sum+1+times(f.node.values(), max(f.n, 1)), MaxValues+1)
+			one := f.node.values()
+			if f.n > 0 {
+				one = 1 + times(one, f.n)
+			}
+			sum = min(sum+one, MaxValues+1)
 		}
 		n.st.values = sum
 	}

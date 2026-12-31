@@ -174,7 +174,7 @@ func TestByMember(t *testing.T) {
 		t.Fatalf("state %s", g.State())
 	}
 	file(t, parts)
-	r := Compare(whole, &Snapshot{Types: parts.Types, Tags: []Tag{*g}})
+	r := compared(t, whole, &Snapshot{Started: parts.Started, Finished: parts.Finished, Types: parts.Types, Tags: []Tag{*g}})
 	if len(r.Tags[0].Differences) != 4*3 || r.Outcome != OutcomeIndeterminate || r.Tags[0].Outcome != OutcomeUnreadable || r.Schema != SchemaCompatible || r.Values != ValuesIndeterminate {
 		t.Errorf("%+v", r)
 	}
@@ -461,13 +461,47 @@ func TestTooManyValues(t *testing.T) {
 	must(t, ts.AddTag("Big", cip.TypeSINT, MaxValues+1))
 	must(t, ts.AddTag("Long", cip.TypeSINT, 70000))
 	ctx, c := attach(t, ts.Attach)
-	if s, err := Take(ctx, c, Options{Tags: []string{"Big"}}); !errors.Is(err, ErrLimit) || s != nil {
+	must(t, ts.AddTag("Bits", cip.TypeBOOL, 32*8193))
+	// Four arrays that one request can name, and that are more together.
+	parts := []string{"P0", "P1", "P2", "P3", "P4"}
+	for _, p := range parts {
+		must(t, ts.AddTag(p, cip.TypeSINT, 65535))
+	}
+	if s, err := Take(ctx, c, Options{Tags: parts}); !errors.Is(err, ErrLimit) || s != nil {
 		t.Errorf("%v", err)
 	}
-	s, err := Take(ctx, c, Options{Tags: []string{"Long", "Long[69999]"}})
+	// What cannot be asked for is one value, and holds back nothing.
+	s, err := Take(ctx, c, Options{Tags: append(parts[:3:3], "Big", "Bits", "Long", "Long[69999]")})
 	must(t, err)
-	if a, b := s.Tags[0].Value.summary(), s.Tags[1].Value.summary(); a != "size" || b != "0" {
-		t.Errorf("%s, %s", a, b)
+	must(t, contract(t, s))
+	got := map[string]string{}
+	for i := range s.Tags {
+		got[s.Tags[i].Name] = s.Tags[i].Value.summary()
+	}
+	want := map[string]string{"P0": "read", "P1": "read", "P2": "read", "Big": "size", "Bits": "size", "Long": "size", "Long[69999]": "0"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("%v, want %v", got, want)
+	}
+}
+
+// Values are counted as docs/SNAPSHOT.md says, before they are read: the
+// largest snapshot that can be written can be taken.
+func TestCountOfValues(t *testing.T) {
+	ts := logix.NewTagServer()
+	must(t, ts.AddTemplate(logix.Template{ID: 0x300, Name: "Four", Handle: 1, Size: 4, Members: []logix.Member{
+		atom("A", cip.TypeSINT, 0, 0), atom("B", cip.TypeSINT, 0, 1), atom("C", cip.TypeSINT, 0, 2), atom("D", cip.TypeSINT, 0, 3)}}))
+	must(t, ts.AddStructTag("S", 0x300, (MaxValues-2)/5))
+	must(t, ts.AddStructTag("T", 0x300, (MaxValues-2)/5+1))
+	must(t, ts.AddTag("X", cip.TypeSINT))
+	ctx, c := attach(t, ts.Attach)
+	s, err := Take(ctx, c, Options{Tags: []string{"S", "X"}})
+	must(t, err)
+	if s.Tags[0].State() != StateRead || s.Tags[1].State() != StateRead {
+		t.Errorf("%s, %s", s.Tags[0].State(), s.Tags[1].State())
+	}
+	must(t, contract(t, s))
+	if _, err := Take(ctx, c, Options{Tags: []string{"T"}}); !errors.Is(err, ErrLimit) {
+		t.Errorf("one more: %v", err)
 	}
 }
 
@@ -500,7 +534,7 @@ func TestProject(t *testing.T) {
 	// the outcome is noted.
 	other, err := Take(ctx, c, Options{Tags: []string{"LineSpeed"}, Project: project(t, "../testdata/l5x/ra_logix_cicd_controller_v36.L5X")})
 	must(t, err)
-	if r := Compare(s, other); r.Project != RelationDifferent || r.Identity != RelationSame {
+	if r := compared(t, s, other); r.Project != RelationDifferent || r.Identity != RelationSame {
 		t.Errorf("%+v", r)
 	}
 }
@@ -535,7 +569,7 @@ func TestAnswers(t *testing.T) {
 	_, refused := refuse(cip.StatusServiceNotSupported)
 	s, err := Take(f.ctx, doer{Doer: f.c, do: nothing, packet: refused}, Options{Tags: []string{"Grid", "Shape1"}})
 	must(t, err)
-	if r := Compare(f.take(t, "Grid", "Shape1"), s); r.Outcome != OutcomeEqual {
+	if r := compared(t, f.take(t, "Grid", "Shape1"), s); r.Outcome != OutcomeEqual {
 		t.Errorf("%+v", r)
 	}
 	lost := errors.New("lost")
