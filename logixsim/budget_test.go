@@ -44,9 +44,15 @@ func TestWorkGrowsWithTheFile(t *testing.T) {
 		best := func(n int) time.Duration {
 			f, d := build(t, n), time.Hour
 			for range 3 {
-				began := time.Now()
-				f()
-				d = min(d, time.Since(began))
+				// Often enough for a clock that moves in steps of
+				// milliseconds, as that of Windows can.
+				began, took, runs := time.Now(), time.Duration(0), 0
+				for took < 50*time.Millisecond {
+					f()
+					runs++
+					took = time.Since(began)
+				}
+				d = min(d, took/time.Duration(runs))
 			}
 			return d
 		}
