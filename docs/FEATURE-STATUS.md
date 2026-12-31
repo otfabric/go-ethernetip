@@ -48,6 +48,7 @@ Status words, as in INTEROPERABILITY.md:
 | Instance addressing (Symbol object) | Implemented | emulation only |
 | Logix I/O module tag names (`Local:1:I.Data[0]`) | Implemented | sent as one symbol, as pycomm3 and libplctag do; a recorded controller lists its module tags so, no recording or interop peer reads one by name |
 | Emulation access checks (`CheckRead`, `CheckWrite`) | Implemented | |
+| Emulation of aliases, access by member, constants, values set together, a replaced database | Implemented | fuzzed; access of whole structures after 1756-PM020H, page 33; the octets of an element in the tag list agree with a recorded controller; the statuses for a refusal and the list entry of an alias are not from a controller |
 | Per-connection multicast interface (`IOConfig.MulticastInterface`) | Tested | end-to-end on the loopback interface; one host interface per test runner |
 | EDS: parser, views, validation, formatting, code generation | Implemented | fuzzed; parses cpppo 5.8.0's generated EDS (interop suite); no conformance corpus to verify it against |
 | Logix projects from L5X files: types, tags, values, aliases, access (`l5x`) | Implemented | fuzzed; three exports of Studio 5000 (34, 35, 36), whose decorated values agree with their L5K form |

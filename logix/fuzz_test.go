@@ -31,6 +31,13 @@ func fuzzServer(f *testing.F) (*TagServer, *server.Server) {
 		ts.AddStructTag("Text", StringTemplate.ID),
 		ts.AddStructTag("Outs", outer.ID, 2),
 		ts.AddTag("Program:Main.Local", cip.TypeSINT),
+		ts.AddAlias("AliasTag", "Big"),
+		ts.AddAlias("AliasMember", "Outs[1].In"),
+		ts.AddAlias("AliasBit", "Count.31"),
+		ts.AddAlias("Program:Main.AliasOfAlias", "AliasMember.B"),
+		ts.SetMemberAccess(inner.ID, "A", AccessReadOnly),
+		ts.SetMemberAccess(outer.ID, "Raw", AccessNone),
+		ts.SetConstant("Grid", true),
 	} {
 		if err != nil {
 			f.Fatal(err)
@@ -65,7 +72,7 @@ func FuzzServeSymbol(f *testing.F) {
 		}
 		return tp.Path
 	}
-	for _, name := range []string{"Count", "Big[3]", "Grid[1,2]", "Bits[33]", "Outs[1].In.B", "Outs[0].Ins[1].A", "Outs[1].Flags[3]", "Outs[0].Txt.DATA[2]", "Program:Main.Local"} {
+	for _, name := range []string{"Count", "Big[3]", "Grid[1,2]", "Bits[33]", "Outs[1].In.B", "Outs[0].Ins[1].A", "Outs[1].Flags[3]", "Outs[0].Txt.DATA[2]", "Program:Main.Local", "AliasTag[2]", "AliasMember", "AliasMember.A", "AliasBit", "Program:Main.AliasOfAlias", "Outs[0].Raw"} {
 		encodeSeed(f, cip.Request{Service: cip.ServiceReadTag, Path: p(name), Data: []byte{1, 0}})
 		encodeSeed(f, cip.Request{Service: cip.ServiceReadTagFragmented, Path: p(name), Data: []byte{1, 0, 0, 0, 0, 0}})
 		encodeSeed(f, cip.Request{Service: cip.ServiceWriteTag, Path: p(name), Data: []byte{0xC4, 0, 1, 0, 1, 2, 3, 4}})

@@ -329,6 +329,6 @@ emulation does, next to section 5:
 | Gap | Source | Milestone |
 |---|---|---|
 | The server refuses a Class 3 Forward_Open to `@2/1` with a connection point, which a Logix controller accepts | rec (class C) | — |
-| The emulation answers 0 for Symbol attribute 7; a controller answers the octets of an element | rec (class A and C) | with L11 |
-| The emulation gives a BOOL tag no bit position, writes no letters after a type's name, and takes no member number | rec (class C) | with L11, if a client needs it |
+| The emulation answered 0 for Symbol attribute 7; a controller answers the octets of an element | rec (class A and C) | closed with L11 |
+| The emulation gives a BOOL tag no bit position, writes no letters after a type's name, and takes no member number | rec (class C) | if a client needs it; not with L11 |
 | No recording has the external access of a tag, an alias, an Add-On-Defined type or a tag list in several replies | — | [a project with its recording](../testdata/captures/README.md#a-project-with-its-recording) |

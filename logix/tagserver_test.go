@@ -21,9 +21,10 @@ import (
 )
 
 type harness struct {
-	t   *testing.T
-	ts  *TagServer
-	srv *server.Server
+	t     *testing.T
+	ts    *TagServer
+	srv   *server.Server
+	sizes map[string]int // octets of an element, from list
 }
 
 func newHarness(t *testing.T, opts ...TagServerOption) *harness {
@@ -46,7 +47,7 @@ func newHarness(t *testing.T, opts ...TagServerOption) *harness {
 	must(t, err)
 	t.Cleanup(func() { _ = srv.Close() })
 	ts.Attach(srv)
-	return &harness{t: t, ts: ts, srv: srv}
+	return &harness{t: t, ts: ts, srv: srv, sizes: map[string]int{}}
 }
 
 func must(t testing.TB, err error) {

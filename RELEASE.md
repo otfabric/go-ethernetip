@@ -1,5 +1,40 @@
 # go-ethernetip Releases
 
+## v0.24.0
+
+**Status:** draft
+**Date:** 2026-12-31
+**Previous release:** v0.23.0
+
+## Summary
+
+The emulation of a Logix controller holds what a project declares besides
+tags and types: aliases, the access of members, constants. In work: the
+third milestone of [docs/ROADMAP.md](docs/ROADMAP.md).
+
+## Changes
+
+### Added
+
+- **logix**: `TagServer.AddAlias` adds another name for a tag, an element, a
+  member or a bit. It shares the storage, and the access through it is the
+  least on the way: an alias never opens what its target closes.
+- **logix**: `TagServer.SetMemberAccess` sets the external access of a
+  template's member. A structure with a member of less access cannot be
+  written, or read, as a whole (1756-PM020H, page 33).
+- **logix**: `TagServer.SetConstant`: no client writes the tag.
+- **logix**: `TagServer.SetAll` sets several values in one step.
+- **logix**: `TagServer.Replace` changes the tags, templates and program
+  name for those of another `TagServer` in one step, with another change
+  mark.
+
+### Changed
+
+- **logix**: the emulation's tag list has the octets of an element in
+  attribute 7 of the Symbol object, as recorded controllers do; it was 0.
+
+---
+
 ## v0.23.0
 
 **Date:** 2026-12-30

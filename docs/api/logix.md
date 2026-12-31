@@ -857,11 +857,7 @@ TagRead names a tag to read and how many elements of it.
 
 ```go
 type TagServer struct {
-
-	// by lower-case full name
-
-	// lower-case "program:x" -> instance
-
+	// contains filtered or unexported fields
 }
 ```
 
@@ -876,6 +872,18 @@ func NewTagServer(opts ...TagServerOption) *TagServer
 ```
 
 NewTagServer returns an empty tag database.
+
+#### func (TagServer) AddAlias
+
+```go
+func (ts *TagServer) AddAlias(name, target string) error
+```
+
+AddAlias adds a tag that stands for another one, or for an element, a member or a bit of it: target is a name as [ParseTag](#func-parsetag) takes it, with the program of a program's tag. The alias has no value of its own: who reads or writes it reads or writes the storage of the target, under either name. Of an array of BOOL an index counts DWORDs, as everywhere in this package: BOOL 33 of "Bits" is "Bits\[1].1".
+
+The access through an alias is the least of its own, of the target's, of the members on the way and of the aliases between them, as they are at the time of a request; an alias of a constant is a constant. CheckRead, CheckWrite and OnWrite hear the name of the tag that has the storage, whichever name a client used.
+
+The tag list has an alias as a tag with the type of its target (1756-PM020H, page 41, has aliases in the list and does not say with which type) and with the access that is left.
 
 #### func (TagServer) AddStructTag
 
@@ -915,7 +923,7 @@ Attach registers the emulation on a server: the symbol handler, the Symbol (0x6B
 func (ts *TagServer) ChangeMark() ChangeMark
 ```
 
-ChangeMark returns the values the emulation answers for class 0xAC. They change with every tag, template and external access; a tag's value does not change them. They are the emulation's own: no controller has them.
+ChangeMark returns the values the emulation answers for class 0xAC. They change with every tag, alias, template, external access and constant, and with Replace; a tag's value does not change them. They are the emulation's own: no controller has them.
 
 #### func (TagServer) CheckRead
 
@@ -939,7 +947,7 @@ CheckWrite sets a function asked before a write (Write Tag, its fragmented form 
 func (ts *TagServer) Get(name string) (Value, error)
 ```
 
-Get returns the whole value of a tag.
+Get returns the whole value of a tag, or of what an alias stands for.
 
 #### func (TagServer) OnWrite
 
@@ -948,6 +956,16 @@ func (ts *TagServer) OnWrite(f func(name string))
 ```
 
 OnWrite sets a function called with the full name of a tag after an originator wrote it, on the server's session goroutine, as a handler of the request (see server.Object): when it does not return normally, the server logs the failure with its stack and answers the request with general status 0x10 (device state conflict); the tag stays written.
+
+#### func (TagServer) Replace
+
+```go
+func (ts *TagServer) Replace(with *TagServer) error
+```
+
+Replace gives the emulation the tags, templates and program name of with, in one step, as a download gives a controller another project. The checks, OnWrite and the limits of ts stay; with is empty after it and may be filled again. The change mark becomes one that ts did not have before. Instance numbers are those of with, so that a number a client kept can lead to another tag, or to none. A request that waited for CheckRead or CheckWrite meanwhile is answered with general status 0x10 and changes nothing.
+
+The connections stay: whether a controller keeps them is not documented.
 
 #### func (TagServer) ServeSymbol
 
@@ -963,7 +981,7 @@ ServeSymbol implements server.SymbolHandler.
 func (ts *TagServer) Set(name string, v Value) error
 ```
 
-Set replaces the whole value of a tag; the value's type and size must be the tag's.
+Set replaces the whole value of a tag, or of what an alias stands for; the value's type and size must be the tag's. It is the controller's own doing: neither the external access nor a constant binds it, and no check or OnWrite is called.
 
 #### func (TagServer) SetAccess
 
@@ -971,7 +989,33 @@ Set replaces the whole value of a tag; the value's type and size must be the tag
 func (ts *TagServer) SetAccess(name string, a ExternalAccess) error
 ```
 
-SetAccess sets the external access of a tag; read/write until then. A tag with AccessNone is not in the tag list and is answered as one that does not exist (0x05). A write to a tag with AccessReadOnly is refused with general status 0x0F, before CheckWrite, as cB-Sigma's enip refuses it: what a controller answers in the two cases is not in 1756-PM020H.
+SetAccess sets the external access of a tag; read/write until then. A tag with AccessNone is not in the tag list and is answered as one that does not exist (0x05). A write to a tag with AccessReadOnly is refused with general status 0x0F, before CheckWrite, as cB-Sigma's enip refuses it: what a controller answers in the two cases is not in 1756-PM020H. An alias has its own access and never more than what it stands for has left.
+
+#### func (TagServer) SetAll
+
+```go
+func (ts *TagServer) SetAll(values []TagWrite) error
+```
+
+SetAll sets several values in one step, in their order: a request sees all of them or none. A name is one that [ParseTag](#func-parsetag) takes: a tag, an alias, an element, a member or a bit, and a value of several elements begins there. Any value that does not fit leaves all as they were. Like Set it is the controller's own doing.
+
+A client that reads several tags still asks for each on its own: a call between two of its reads gives it values from before and after.
+
+#### func (TagServer) SetConstant
+
+```go
+func (ts *TagServer) SetConstant(name string, constant bool) error
+```
+
+SetConstant says whether a tag is a constant: no originator writes it, and Set does. A refused write is answered with general status 0x0F. A client is not told which tags are constants: 1756-PM020H has nothing about them.
+
+#### func (TagServer) SetMemberAccess
+
+```go
+func (ts *TagServer) SetMemberAccess(id uint16, member string, a ExternalAccess) error
+```
+
+SetMemberAccess sets the external access of a member of the template id, in every tag of that type; read/write until then. A structure with a member that is not read/write, in a type nested in it too, cannot be written as a whole, and one with a member of AccessNone cannot be read as a whole (1756-PM020H, page 33). A refused access to a member or a whole is answered with general status 0x0F, as SetAccess does; the manual has no status for it. A controller does not tell a client the access of a member, and neither does the emulation.
 
 ### type TagServerOption
 
