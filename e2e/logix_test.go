@@ -281,6 +281,28 @@ func TestLogixAliases(t *testing.T) {
 		t.Errorf("write of the whole structure: %v", st)
 	}
 
+	// A BOOL above bit 7 of its host is one BOOL for a binding too.
+	must(t, ts.AddTemplate(logix.Template{ID: 0x200, Name: "Status", Handle: 0x2000, Size: 4, Members: []logix.Member{
+		{Name: "ZZZZZZZZZZStatus0", Type: logix.NewAtomicType(cip.TypeDINT, 0, 0)},
+		{Name: "Done", Type: logix.NewAtomicType(cip.TypeBOOL, 0, 0), Info: 29},
+	}}))
+	must(t, ts.AddStructTag("State", 0x200))
+	must(t, ts.AddAlias("Done", "State.Done"))
+	for _, name := range []string{"State.Done", "Done"} {
+		must(t, ts.Set("State", logix.Value{Handle: 0x2000, Count: 1, Data: make([]byte, 4)}))
+		done, err := logix.Bind[bool](ctx, lc, name)
+		must(t, err)
+		must(t, done.Write(ctx, true))
+		if on, err := done.Read(ctx); err != nil || !on {
+			t.Errorf("%s: %v %v", name, on, err)
+		}
+		if v, _ := ts.Get("State"); v.Data[3] != 0x20 {
+			t.Errorf("%s: the host is % X", name, v.Data)
+		}
+	}
+	rate, err = logix.Bind[float32](ctx, lc, "Rate")
+	must(t, err)
+
 	with := logix.NewTagServer()
 	must(t, with.AddTag("Rate", cip.TypeDINT))
 	must(t, ts.Replace(with))

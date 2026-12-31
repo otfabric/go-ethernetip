@@ -224,7 +224,9 @@ packet, can still see values from before and after.
 `Replace` gives the emulation the tags, templates and program name of
 another `TagServer` in one step, as a download would. A request that waits
 for `CheckRead` or `CheckWrite` meanwhile answers 0x10 and touches neither
-database. The connections stay, and a client that kept instance numbers may
+database. The database is moved, not copied: the other `TagServer` is empty
+afterwards, keeps its program name, checks and limits, and may be filled
+again; its checks and `OnWrite` do not come along. The connections stay, and a client that kept instance numbers may
 reach another tag with them: what a controller does with either is not
 documented.
 

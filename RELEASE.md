@@ -26,12 +26,19 @@ third milestone of [docs/ROADMAP.md](docs/ROADMAP.md).
 - **logix**: `TagServer.SetAll` sets several values in one step.
 - **logix**: `TagServer.Replace` changes the tags, templates and program
   name for those of another `TagServer` in one step, with another change
-  mark.
+  mark. The other one gives them away and is empty afterwards.
 
 ### Changed
 
 - **logix**: the emulation's tag list has the octets of an element in
   attribute 7 of the Symbol object, as recorded controllers do; it was 0.
+
+### Fixed
+
+- **logix**: the emulation served a BOOL member at bit 8 to 31 of its host
+  as an array of DWORDs. It is one BOOL, as `Template.Decode` and `Bind` read
+  it (1756-PM020H, page 47). `AddTemplate` refuses a bit above 31; an array
+  of BOOL needs a type with a dimension.
 
 ---
 

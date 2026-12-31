@@ -290,7 +290,8 @@ func (ts *TagServer) CheckWrite(f func(ctx context.Context, name string, v Value
 
 // AddTemplate adds a structure template. Its ID (1 to 0x0FFF) and handle
 // must be unique, it has at most 65535 members (attribute 2 is 16 bits)
-// and its members must fit its size.
+// and its members must fit its size. Info of a BOOL member that is no array is
+// its bit, 0 to 31, from the octet at Offset on.
 func (ts *TagServer) AddTemplate(t Template) error {
 	if t.ID == 0 || t.ID > 0x0FFF || t.Size == 0 || t.Name == "" {
 		return fmt.Errorf("%w: template %q id %d size %d", ethernetip.ErrInvalidOption, t.Name, t.ID, t.Size)
@@ -358,11 +359,11 @@ func (ts *TagServer) SetMemberAccess(id uint16, member string, a ExternalAccess)
 	if t == nil {
 		return fmt.Errorf("%w: no template %d", ethernetip.ErrInvalidOption, id)
 	}
-	access := slices.Clone(ts.members[id])
-	if access == nil {
-		access = slices.Repeat([]ExternalAccess{AccessReadWrite}, len(t.Members))
+	before := ts.members[id]
+	if before == nil {
+		before = slices.Repeat([]ExternalAccess{AccessReadWrite}, len(t.Members))
 	}
-	found := false
+	access, found := slices.Clone(before), false
 	for i := range t.Members {
 		if strings.EqualFold(t.Members[i].Name, member) {
 			access[i], found = a, true
@@ -371,7 +372,7 @@ func (ts *TagServer) SetMemberAccess(id uint16, member string, a ExternalAccess)
 	switch {
 	case !found:
 		return fmt.Errorf("%w: template %q has no member %q", ethernetip.ErrInvalidOption, t.Name, member)
-	case slices.Equal(access, ts.members[id]):
+	case slices.Equal(access, before):
 		return nil
 	}
 	ts.members[id] = access
@@ -400,8 +401,11 @@ func (ts *TagServer) memberSize(m Member) (int64, error) {
 		}
 		return int64(sub.Size) * count, nil
 	case m.Type.Atomic() == cip.TypeBOOL:
-		if m.Type.Dims() == 0 && m.Info < 8 {
-			return 1, nil
+		if m.Type.Dims() == 0 {
+			if m.Info > 31 {
+				return 0, fmt.Errorf("bit %d of a BOOL, above 31", m.Info)
+			}
+			return int64(m.Info/8) + 1, nil // to the octet that has the bit
 		}
 		return (int64(m.Info) + 31) / 32 * 4, nil
 	}
@@ -575,11 +579,20 @@ func (ts *TagServer) SetConstant(name string, constant bool) error {
 
 // Replace gives the emulation the tags, templates and program name of with,
 // in one step, as a download gives a controller another project. The checks,
-// OnWrite and the limits of ts stay; with is empty after it and may be filled
-// again. The change mark becomes one that ts did not have before. Instance
-// numbers are those of with, so that a number a client kept can lead to
-// another tag, or to none. A request that waited for CheckRead or CheckWrite
-// meanwhile is answered with general status 0x10 and changes nothing.
+// OnWrite and the limits of ts stay. The change mark becomes one that ts did
+// not have before. Instance numbers are those of with, so that a number a
+// client kept can lead to another tag, or to none. A request that waited for
+// CheckRead or CheckWrite meanwhile is answered with general status 0x10 and
+// changes nothing.
+//
+// The database is moved, not copied: with gives it away and has none of its
+// tags and templates after it, only STRING, so that the two never share a
+// value. It keeps its program name, checks, OnWrite and limits, gets another
+// change mark, and may be filled and used again; what is to be served twice is
+// built twice. The checks and OnWrite of with do not come along. If with
+// serves clients itself, they see the empty database, and a request that waits
+// in one of its checks is answered with 0x10 too. A Replace that returns an
+// error has changed neither.
 //
 // The connections stay: whether a controller keeps them is not documented.
 func (ts *TagServer) Replace(with *TagServer) error {
@@ -610,10 +623,7 @@ func (ts *TagServer) Get(name string) (Value, error) {
 	if e == nil {
 		return Value{}, fmt.Errorf("%w: no tag %q", ethernetip.ErrInvalidOption, name)
 	}
-	t, fail := ts.resolve(e, nil, true)
-	if fail != nil {
-		return Value{}, fmt.Errorf("%w: tag %q", ethernetip.ErrInvalidOption, name)
-	}
+	t, _ := ts.resolve(e, nil, true) // a tag's own name resolves: AddAlias checked it
 	return e.value(e.elements(), t.get(e.elements())), nil
 }
 
@@ -644,10 +654,7 @@ func (ts *TagServer) Set(name string, v Value) error {
 	if v.Type != want.Type || v.Handle != want.Handle || len(v.Data) != n*e.elemSize() {
 		return fmt.Errorf("%w: %s for tag %q of %s[%d]", ErrType, v, name, want.Type, n)
 	}
-	t, fail := ts.resolve(e, nil, true)
-	if fail != nil {
-		return fmt.Errorf("%w: tag %q", ethernetip.ErrInvalidOption, name)
-	}
+	t, _ := ts.resolve(e, nil, true) // as in Get
 	t.set(0, v.Data)
 	return nil
 }
@@ -898,8 +905,11 @@ func (ts *TagServer) resolve(e *tagEntry, path cip.Path, admin bool) (target, *c
 				return t, &errNoTag
 			}
 			t.typ, t.handle, t.elemSize = 0, tmpl.Handle, int(tmpl.Size)
-		case m.Type.Atomic() == cip.TypeBOOL && m.Type.Dims() == 0 && m.Info < 8:
-			t.typ, t.elemSize, t.bit = cip.TypeBOOL, 1, int(m.Info)
+		case m.Type.Atomic() == cip.TypeBOOL && m.Type.Dims() == 0:
+			// Bit 0 to 7 of a SINT host, and up to 31 from the start of a
+			// wider one (1756-PM020H, page 47), as Template.Decode reads it.
+			t.off += int(m.Info / 8)
+			t.typ, t.elemSize, t.bit = cip.TypeBOOL, 1, int(m.Info%8)
 		default:
 			t.typ, t.elemSize = m.Type.Atomic(), m.Type.Atomic().Size()
 		}

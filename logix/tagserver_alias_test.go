@@ -299,6 +299,98 @@ func TestTagServerMemberAccess(t *testing.T) {
 	wantStatus(t, "late", h.write("Late", Value{Handle: 0x3333, Count: 1, Data: make([]byte, 4)}), cip.StatusPrivilegeViolation)
 }
 
+// wideTemplate has BOOLs in a DINT host, as the control words of predefined
+// structures, next to an array of BOOL.
+func wideTemplate() Template {
+	bit := func(name string, n uint16) Member {
+		return Member{Name: name, Type: NewAtomicType(cip.TypeBOOL, 0, 0), Info: n, Offset: 4}
+	}
+	return Template{ID: 0x40, Name: "Wide", Handle: 0x4444, Size: 16, Members: []Member{
+		{Name: "Pre", Type: NewAtomicType(cip.TypeDINT, 0, 0)}, {Name: "ZZZZZZZZZZWide1", Type: NewAtomicType(cip.TypeDINT, 0, 0), Offset: 4},
+		bit("B0", 0), bit("B7", 7), bit("B8", 8), bit("B15", 15), bit("B16", 16), bit("B29", 29), bit("B31", 31),
+		{Name: "Arr", Type: NewAtomicType(cip.TypeBOOL, 1, 0), Info: 40, Offset: 8},
+	}}
+}
+
+// A BOOL member is one BOOL at every bit of its host, by its name and by an
+// alias, and the same bit in the decoded structure.
+func TestTagServerWideBits(t *testing.T) {
+	h := newHarness(t)
+	wide := wideTemplate()
+	must(t, h.ts.AddTemplate(wide))
+	must(t, h.ts.AddStructTag("W", wide.ID, 2))
+	for _, m := range wide.Members[2:9] {
+		alias := "Alias" + m.Name
+		must(t, h.ts.AddAlias(alias, "W[1]."+m.Name))
+		must(t, h.ts.AddAlias("Again"+m.Name, alias))
+		if got := h.list("")[alias]; got.Type != NewAtomicType(cip.TypeBOOL, 0, 0) || got.Dims != [3]uint32{} || h.sizes[alias] != 1 {
+			t.Errorf("%s is listed as %+v with %d octets", alias, got, h.sizes[alias])
+		}
+		for _, name := range []string{"W[1]." + m.Name, alias, "Again" + m.Name} {
+			must(t, h.ts.SetAll([]TagWrite{{"W", Value{Handle: wide.Handle, Count: 2, Data: make([]byte, 32)}}}))
+			wantOK(t, name, h.write(name, ints(t, cip.TypeBOOL, 1)))
+			if r := wantOK(t, name, h.read(name, 1)); !bytes.Equal(r.Data, []byte{0xC1, 0, 1}) {
+				t.Errorf("%s: % X", name, r.Data)
+			}
+			wantBeyond(t, name, h.read(name, 2))
+			wantStatus(t, name, h.write(name, Value{Type: cip.TypeBOOL, Count: 1}), cip.StatusNotEnoughData)
+			wantStatus(t, name, h.read(name+"[0]", 1), cip.StatusPathSegmentError)
+			wantStatus(t, name, h.write(name, ints(t, cip.TypeDWORD, 1)), cip.StatusGeneralError, ExtTypeMismatch)
+			v, err := h.ts.Get("W")
+			must(t, err)
+			want := make([]byte, 32)
+			want[16+4+m.Info/8] = 1 << (m.Info % 8)
+			if !bytes.Equal(v.Data, want) {
+				t.Errorf("%s: the tag is % X, want % X", name, v.Data, want)
+			}
+			fields, err := wide.Decode(v.Data[16:], nil)
+			must(t, err)
+			for _, f := range fields {
+				if b, _ := f.Value.Bool(0); f.Value.Type == cip.TypeBOOL && b != (f.Name == m.Name) {
+					t.Errorf("%s: %s decodes as %v", name, f.Name, b)
+				}
+			}
+			wantOK(t, name, h.write(name, ints(t, cip.TypeBOOL, 0)))
+			if v, _ := h.ts.Get("W"); !bytes.Equal(v.Data, make([]byte, 32)) {
+				t.Errorf("%s: cleared, the tag is % X", name, v.Data)
+			}
+		}
+	}
+	if err := h.ts.AddAlias("Below", "W[0].B31.0"); !errors.Is(err, ethernetip.ErrInvalidOption) {
+		t.Errorf("a bit of a BOOL: %v", err)
+	}
+	// An array of BOOL stays one of DWORDs.
+	must(t, h.ts.AddAlias("Arr", "W[0].Arr"))
+	wantOK(t, "array", h.write("Arr[1]", ints(t, cip.TypeDWORD, 0x80)))
+	if got := h.list("")["Arr"]; got.Type != NewAtomicType(cip.TypeDWORD, 1, 0) || got.Dims[0] != 40 {
+		t.Errorf("Arr is listed as %+v", got)
+	}
+
+	// The access of one bit is its own; the bits beside it stay as they were.
+	on := ints(t, cip.TypeBOOL, 1)
+	must(t, h.ts.SetMemberAccess(wide.ID, "B29", AccessReadOnly))
+	must(t, h.ts.SetMemberAccess(wide.ID, "B15", AccessNone))
+	for _, name := range []string{"W[1].B29", "AliasB29", "AgainB29"} {
+		wantOK(t, name, h.read(name, 1))
+		wantStatus(t, name, h.write(name, on), cip.StatusPrivilegeViolation)
+	}
+	for _, name := range []string{"W[1].B15", "AliasB15", "AgainB15"} {
+		wantStatus(t, name, h.read(name, 1), cip.StatusPrivilegeViolation)
+		wantStatus(t, name, h.write(name, on), cip.StatusPrivilegeViolation)
+	}
+	for _, name := range []string{"W[1].B8", "AliasB31", "AgainB16"} {
+		wantOK(t, name, h.write(name, on))
+	}
+	wantStatus(t, "whole", h.read("W", 1), cip.StatusPrivilegeViolation)
+	l := h.list("")
+	if _, ok := l["AliasB15"]; ok || l["AliasB29"].Access != AccessReadOnly || l["AliasB31"].Access != AccessReadWrite {
+		t.Errorf("listed %+v", l)
+	}
+	if v, _ := h.ts.Get("W"); !bytes.Equal(v.Data[20:24], []byte{0, 1, 1, 0x80}) {
+		t.Errorf("the host is % X", v.Data[20:24])
+	}
+}
+
 func TestTagServerConstant(t *testing.T) {
 	h := newHarness(t)
 	h.ts.CheckWrite(func(context.Context, string, Value) cip.GeneralStatus {
@@ -420,8 +512,13 @@ func TestTagServerReplace(t *testing.T) {
 		if len(with.tags) != 0 || with.ChangeMark() == NewTagServer().ChangeMark() {
 			t.Error("the other server is not empty with a new mark")
 		}
+		// What the other server gets after it is its own.
 		must(t, with.AddTag("Count", cip.TypeSINT))
 		must(t, with.SetAccess("Count", AccessNone))
+		must(t, with.Set("Count", ints(t, cip.TypeSINT, 99)))
+		if with.programName != name {
+			t.Errorf("the other server's program name is %q", with.programName)
+		}
 	}
 	if r := wantOK(t, "new type", h.read("Alias", 1)); !bytes.Equal(r.Data, []byte{0xC3, 0, 12, 0}) {
 		t.Errorf("% X", r.Data)
@@ -474,6 +571,7 @@ func TestTagServerMark(t *testing.T) {
 		{false, func() error { _ = h.ts.AddAlias("Alias", "Speed"); return nil }},
 		{true, func() error { return h.ts.SetConstant("Count", true) }},
 		{false, func() error { return h.ts.SetConstant("Count", true) }},
+		{false, func() error { return h.ts.SetMemberAccess(0x10, "A", AccessReadWrite) }},
 		{true, func() error { return h.ts.SetMemberAccess(0x10, "A", AccessReadOnly) }},
 		{false, func() error { return h.ts.SetMemberAccess(0x10, "a", AccessReadOnly) }},
 		{true, func() error { return h.ts.Replace(NewTagServer()) }},

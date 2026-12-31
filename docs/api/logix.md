@@ -907,7 +907,7 @@ AddTag adds an atomic tag (dims empty) or array (up to three dimensions). name m
 func (ts *TagServer) AddTemplate(t Template) error
 ```
 
-AddTemplate adds a structure template. Its ID (1 to 0x0FFF) and handle must be unique, it has at most 65535 members (attribute 2 is 16 bits) and its members must fit its size.
+AddTemplate adds a structure template. Its ID (1 to 0x0FFF) and handle must be unique, it has at most 65535 members (attribute 2 is 16 bits) and its members must fit its size. Info of a BOOL member that is no array is its bit, 0 to 31, from the octet at Offset on.
 
 #### func (TagServer) Attach
 
@@ -963,7 +963,9 @@ OnWrite sets a function called with the full name of a tag after an originator w
 func (ts *TagServer) Replace(with *TagServer) error
 ```
 
-Replace gives the emulation the tags, templates and program name of with, in one step, as a download gives a controller another project. The checks, OnWrite and the limits of ts stay; with is empty after it and may be filled again. The change mark becomes one that ts did not have before. Instance numbers are those of with, so that a number a client kept can lead to another tag, or to none. A request that waited for CheckRead or CheckWrite meanwhile is answered with general status 0x10 and changes nothing.
+Replace gives the emulation the tags, templates and program name of with, in one step, as a download gives a controller another project. The checks, OnWrite and the limits of ts stay. The change mark becomes one that ts did not have before. Instance numbers are those of with, so that a number a client kept can lead to another tag, or to none. A request that waited for CheckRead or CheckWrite meanwhile is answered with general status 0x10 and changes nothing.
+
+The database is moved, not copied: with gives it away and has none of its tags and templates after it, only STRING, so that the two never share a value. It keeps its program name, checks, OnWrite and limits, gets another change mark, and may be filled and used again; what is to be served twice is built twice. The checks and OnWrite of with do not come along. If with serves clients itself, they see the empty database, and a request that waits in one of its checks is answered with 0x10 too. A Replace that returns an error has changed neither.
 
 The connections stay: whether a controller keeps them is not documented.
 
