@@ -689,11 +689,62 @@ func (ts *TagServer) Set(name string, v Value) error {
 func (ts *TagServer) SetAll(values []TagWrite) error {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
+	targets, err := ts.targets(values)
+	if err != nil {
+		return err
+	}
+	setAll(targets, values)
+	return nil
+}
+
+// CheckAll reports whether logic could set these values, and sets none: it
+// fails as SetAll does, and for a constant, which no logic writes. The mark is
+// that of the tags it was checked against, for [TagServer.SetAllAt].
+func (ts *TagServer) CheckAll(values []TagWrite) (ChangeMark, error) {
+	ts.mu.RLock()
+	defer ts.mu.RUnlock()
+	targets, err := ts.targets(values)
+	if err != nil {
+		return ChangeMark{}, err
+	}
+	for i, t := range targets {
+		if t.constant {
+			return ChangeMark{}, fmt.Errorf("%w: %q is a constant", ethernetip.ErrInvalidOption, values[i].Tag)
+		}
+	}
+	return ts.mark, nil
+}
+
+// SetAllAt is SetAll for the tags that had the change mark at. When they were
+// replaced or declared in another way since ([TagServer.ChangeMark]), it
+// returns [ErrChanged] and sets nothing.
+func (ts *TagServer) SetAllAt(at ChangeMark, values []TagWrite) error {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	if ts.mark != at {
+		return ErrChanged
+	}
+	targets, err := ts.targets(values)
+	if err != nil {
+		return err
+	}
+	setAll(targets, values)
+	return nil
+}
+
+func setAll(targets []target, values []TagWrite) {
+	for i, t := range targets {
+		t.set(0, values[i].Value.Data)
+	}
+}
+
+// targets returns where the values go, or why one does not fit. ts.mu is held.
+func (ts *TagServer) targets(values []TagWrite) ([]target, error) {
 	targets := make([]target, len(values))
 	for i, w := range values {
 		tp, err := ParseTag(w.Tag)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		of, rest, fail := ts.find(tp.Path)
 		var t target
@@ -701,18 +752,15 @@ func (ts *TagServer) SetAll(values []TagWrite) error {
 			t, fail = ts.resolve(of, rest, true)
 		}
 		if fail != nil || !t.takeBit(tp.Bit) {
-			return fmt.Errorf("%w: no tag %q", ethernetip.ErrInvalidOption, w.Tag)
+			return nil, fmt.Errorf("%w: no tag %q", ethernetip.ErrInvalidOption, w.Tag)
 		}
 		v := w.Value
 		if v.Type != t.typ || v.Handle != t.handle || v.Count < 1 || v.Count > t.avail || len(v.Data) != v.Count*t.elemSize {
-			return fmt.Errorf("%w: %s for tag %q", ErrType, v, w.Tag)
+			return nil, fmt.Errorf("%w: %s for tag %q", ErrType, v, w.Tag)
 		}
 		targets[i] = t
 	}
-	for i, t := range targets {
-		t.set(0, values[i].Value.Data)
-	}
-	return nil
+	return targets, nil
 }
 
 // Attach registers the emulation on a server: the symbol handler, the

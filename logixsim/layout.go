@@ -216,6 +216,9 @@ func (l *layouter) place(t *l5x.DataType) (*Layout, string) {
 			return nil, fmt.Sprintf("member %s: %s", m.Name, fmt.Sprintf(format, args...))
 		}
 		if m.Host != "" {
+			if (logix.Member{Name: m.Name}).Hidden() {
+				return no("its name is that of a hidden member, and the file does not hide it")
+			}
 			at, ok := hosts[strings.ToLower(m.Host)]
 			if !ok || m.Bit < 0 || m.Bit > 7 {
 				return no("bit %d of %s, which is no single hidden SINT before it", m.Bit, m.Host)
@@ -223,6 +226,13 @@ func (l *layouter) place(t *l5x.DataType) (*Layout, string) {
 			used[RuleBit] = true
 			ms = append(ms, logix.Member{Name: m.Name, Type: logix.NewAtomicType(cip.TypeBOOL, 0, 0), Info: uint16(m.Bit), Offset: uint32(at)})
 			continue
+		}
+		// A client knows a hidden member by its name (logix.Member.Hidden).
+		switch named := (logix.Member{Name: m.Name}).Hidden(); {
+		case m.Hidden && !named:
+			return no("it is hidden in the file, and its name does not tell a client")
+		case named && !m.Hidden:
+			return no("its name is that of a hidden member, and the file does not hide it")
 		}
 		if m.Dimension < 0 || m.Dimension > math.MaxUint16 {
 			return no("an array of %d elements", m.Dimension)

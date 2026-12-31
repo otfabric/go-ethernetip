@@ -5,7 +5,7 @@ package logixsim
 import (
 	"context"
 	"fmt"
-	"strings"
+	"math"
 	"sync"
 	"time"
 
@@ -38,69 +38,50 @@ type Scenario struct {
 type Player struct {
 	mu       sync.Mutex
 	tags     *logix.TagServer
+	mark     logix.ChangeMark // of the tags the scenario was checked against
 	scenario Scenario
 	now      time.Duration
 	start    time.Duration // of this round
 	next     int           // step
+	beyond   bool          // the scenario goes on after the last time there is
+	ended    error         // the tags are others now
 }
 
-// Play checks a scenario against the project and returns a player that stands
-// before its first step. Nothing is set yet. It fails when a name is not
-// served, a value does not fit, or a step writes a constant, which no logic can
-// do; a tag without external access can be set.
+// Play checks a scenario against the tags that the controller has now, and
+// returns a player that stands before its first step. Nothing is set yet. It
+// fails when a name is not served, a value does not fit, or a step writes a
+// constant, or a tag that may be one, which no logic can do; a tag without
+// external access can be set.
+//
+// The player is for these tags. When they are replaced, or a tag, type, access
+// or constant changes ([logix.TagServer.ChangeMark]), it has ended: Advance and
+// Run set nothing more and return [logix.ErrChanged]. Play again then.
 func (c *Controller) Play(s Scenario) (*Player, error) {
-	invalid := func(i int, format string, args ...any) error {
-		return fmt.Errorf("%w: step %d: %s", ethernetip.ErrInvalidOption, i, fmt.Sprintf(format, args...))
-	}
+	p := &Player{tags: c.tags, mark: c.tags.ChangeMark(), scenario: Scenario{Steps: make([]Step, len(s.Steps)), Repeat: s.Repeat}}
 	last := time.Duration(0)
-	// The values are tried on another controller of the same project.
-	try := &Controller{project: c.project, constant: map[string]bool{}}
-	ts, err := try.build()
-	if err != nil {
-		return nil, err
-	}
 	for i, step := range s.Steps {
 		if step.At < last {
-			return nil, invalid(i, "%v is before %v", step.At, last)
+			return nil, fmt.Errorf("%w: step %d: %v is before %v", ethernetip.ErrInvalidOption, i, step.At, last)
 		}
 		last = step.At
-		for _, w := range step.Set {
-			if try.constant[strings.ToLower(tagOf(w.Tag))] {
-				return nil, invalid(i, "%s is a constant, or may be one", w.Tag)
-			}
-		}
-		if err := ts.SetAll(step.Set); err != nil {
-			return nil, fmt.Errorf("step %d: %w", i, err)
-		}
-	}
-	if s.Repeat != 0 && (s.Repeat < time.Millisecond || s.Repeat <= last || len(s.Steps) == 0) {
-		return nil, fmt.Errorf("%w: a scenario that repeats after %v, with its last step at %v", ethernetip.ErrInvalidOption, s.Repeat, last)
-	}
-	p := &Player{tags: c.tags, scenario: s}
-	p.scenario.Steps = make([]Step, len(s.Steps))
-	for i, step := range s.Steps {
 		set := make([]logix.TagWrite, len(step.Set))
 		for k, w := range step.Set {
 			w.Value.Data = append([]byte(nil), w.Value.Data...)
 			set[k] = w
 		}
 		p.scenario.Steps[i] = Step{At: step.At, Set: set}
-	}
-	return p, nil
-}
-
-// tagOf returns the full name of the tag that a name begins with.
-func tagOf(name string) string {
-	from := 0
-	if strings.HasPrefix(strings.ToLower(name), "program:") {
-		if from = strings.IndexByte(name, '.') + 1; from == 0 {
-			return name
+		mark, err := c.tags.CheckAll(set)
+		if err == nil && mark != p.mark {
+			err = logix.ErrChanged
+		}
+		if err != nil {
+			return nil, fmt.Errorf("step %d: %w", i, err)
 		}
 	}
-	if i := strings.IndexAny(name[from:], ".["); i >= 0 {
-		return name[:from+i]
+	if s.Repeat != 0 && (s.Repeat < time.Millisecond || s.Repeat <= last || len(s.Steps) == 0) {
+		return nil, fmt.Errorf("%w: a scenario that repeats after %v, with its last step at %v", ethernetip.ErrInvalidOption, s.Repeat, last)
 	}
-	return name
+	return p, nil
 }
 
 // Now returns the time of the scenario.
@@ -110,50 +91,73 @@ func (p *Player) Now() time.Duration {
 	return p.now
 }
 
+// add returns the sum of two times that are not negative, and false when a
+// Duration cannot hold it.
+func add(a, b time.Duration) (time.Duration, bool) { return a + b, a <= math.MaxInt64-b }
+
 // Advance moves the time of the scenario by d and does the steps that are due,
 // in their order, one at the present time included: Advance(0) does those at 0.
-// With it a test needs no waiting and has the same result each time. A step
-// fails only when the tags of the controller were replaced, and is then not
-// done again.
+// With it a test needs no waiting and has the same result each time.
+//
+// A negative d, and one that leads to a time above what a time.Duration holds
+// (292 years), is an error and changes nothing. After [logix.ErrChanged]
+// the time stands still, at the step that was not done.
 func (p *Player) Advance(d time.Duration) error {
 	if d < 0 {
 		return fmt.Errorf("%w: time does not go back (%v)", ethernetip.ErrInvalidOption, d)
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.to(p.now + d)
+	return p.by(p.now, d)
 }
 
-func (p *Player) to(now time.Duration) error {
-	for {
+// by moves the time to d after from.
+func (p *Player) by(from, d time.Duration) error {
+	now, ok := add(from, d)
+	if !ok {
+		return fmt.Errorf("%w: %v after %v is no time a scenario can have", ethernetip.ErrInvalidOption, d, from)
+	}
+	if p.ended == nil && p.tags.ChangeMark() != p.mark {
+		p.ended = logix.ErrChanged
+	}
+	for p.ended == nil {
 		at, ok := p.due()
 		if !ok || at > now {
 			p.now = max(p.now, now)
 			return nil
 		}
 		p.now = max(p.now, at)
-		step := p.scenario.Steps[p.next]
-		if p.next++; p.next == len(p.scenario.Steps) && p.scenario.Repeat > 0 {
-			p.next, p.start = 0, p.start+p.scenario.Repeat
+		// The tags are compared again, together with setting them.
+		if err := p.tags.SetAllAt(p.mark, p.scenario.Steps[p.next].Set); err != nil {
+			p.ended = fmt.Errorf("step at %v: %w", at, err)
+			break
 		}
-		if err := p.tags.SetAll(step.Set); err != nil {
-			return fmt.Errorf("step at %v: %w", at, err)
+		if p.next++; p.next == len(p.scenario.Steps) && p.scenario.Repeat > 0 {
+			if start, ok := add(p.start, p.scenario.Repeat); ok {
+				p.start, p.next = start, 0
+			} else {
+				p.beyond = true
+			}
 		}
 	}
+	return p.ended
 }
 
-// due returns the time of the next step, and false after the last one.
+// due returns the time of the next step, and false when there is none.
 func (p *Player) due() (time.Duration, bool) {
 	if p.next >= len(p.scenario.Steps) {
 		return 0, false
 	}
-	return p.start + p.scenario.Steps[p.next].At, true
+	at, ok := add(p.start, p.scenario.Steps[p.next].At)
+	p.beyond = p.beyond || !ok
+	return at, ok
 }
 
 // Run plays the scenario in real time from where it stands, until its last
 // step, which returns nil, or until ctx ends, which returns its error. After
-// Run it can go on, with Run or Advance. Steps that are late, because the computer was busy or
-// asleep, are done at once and in their order.
+// that it can go on, with Run or Advance. Steps that are late, because the
+// computer was busy or asleep, are done at once and in their order. It fails as
+// Advance does; that the tags changed is seen when the next step is due.
 func (p *Player) Run(ctx context.Context) error {
 	began, from := time.Now(), p.Now()
 	timer := time.NewTimer(0)
@@ -165,11 +169,17 @@ func (p *Player) Run(ctx context.Context) error {
 		case <-timer.C:
 		}
 		p.mu.Lock()
-		err := p.to(from + time.Since(began))
+		err := p.by(from, time.Since(began))
 		at, more := p.due()
+		beyond := p.beyond
 		p.mu.Unlock()
-		if err != nil || !more {
+		switch {
+		case err != nil:
 			return err
+		case beyond:
+			return fmt.Errorf("%w: the next step is at no time a scenario can have", ethernetip.ErrInvalidOption)
+		case !more:
+			return nil
 		}
 		timer.Reset(at - from - time.Since(began))
 	}

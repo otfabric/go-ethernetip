@@ -5,6 +5,7 @@ package logixsim
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -136,18 +137,115 @@ func TestDemo(t *testing.T) {
 	if v, err := readDINT(ctx, lc, "Pump.Speed"); err != nil || v != 7 {
 		t.Errorf("Pump.Speed %d, %v", v, err)
 	}
-	for _, name := range []string{"Produced", "Pump.Faulted", "PumpFaulted", "FirstTotal", "MaxSpeed", "Program:Main.Speed", "Secret", "Program:Main.Hidden"} {
-		if err := writeDINT(ctx, lc, name, 1); err == nil {
-			t.Errorf("%s was written", name)
+}
+
+func boolean(v byte) logix.Value {
+	return logix.Value{Type: cip.TypeBOOL, Count: 1, Data: []byte{v}}
+}
+
+// refused is a write that is right in all but the access.
+type refused struct {
+	tag    string
+	value  logix.Value
+	status cip.GeneralStatus
+}
+
+// open gives every tag and member of the controller read/write access and
+// makes no tag a constant. Nothing else changes.
+func open(t *testing.T, c *Controller) {
+	t.Helper()
+	for _, name := range c.Report().Served {
+		must(t, c.Tags().SetAccess(name, logix.AccessReadWrite))
+		must(t, c.Tags().SetConstant(name, false))
+	}
+	for _, l := range c.Report().Layouts {
+		all := map[string]logix.ExternalAccess{}
+		for _, m := range l.Template.Members {
+			all[m.Name] = logix.AccessReadWrite
+		}
+		must(t, c.Tags().SetAllMemberAccess(l.Template.ID, all))
+	}
+}
+
+// checkRefused writes what the project does not allow: each write is refused
+// with its status and changes no tag. That it is the access, and not the name, the type
+// or the count, shows a second controller of the project: with its access
+// opened, it takes the same writes.
+func checkRefused(t *testing.T, p *l5x.Project, writes []refused) {
+	t.Helper()
+	c := simulate(t, p)
+	ctx, cl := dial(t, c)
+	lc := logix.NewClient(cl)
+	values := func() map[string]string {
+		all := map[string]string{}
+		for _, name := range c.Report().Served {
+			v, err := c.Tags().Get(name)
+			must(t, err)
+			all[name] = string(v.Data)
+		}
+		return all
+	}
+	before := values()
+	for _, w := range writes {
+		var e *ethernetip.CIPError
+		if err := lc.Write(ctx, w.tag, w.value); !errors.As(err, &e) || e.Status != w.status {
+			t.Errorf("%s: %v, want status %v", w.tag, err, w.status)
 		}
 	}
+	if !maps.Equal(values(), before) {
+		t.Error("a refused write changed a value")
+	}
+	other := simulate(t, p)
+	open(t, other)
+	_, cl = dial(t, other)
+	lc = logix.NewClient(cl)
+	for _, w := range writes {
+		if err := lc.Write(ctx, w.tag, w.value); err != nil {
+			t.Errorf("%s, with the access open: %v", w.tag, err)
+		}
+	}
+}
+
+func TestAccess(t *testing.T) {
+	const denied, absent = cip.StatusPrivilegeViolation, cip.StatusPathDestinationUnknown
+	p := file(t, demoFile)
+	pump, err := simulate(t, p).Tags().Get("Pump")
+	must(t, err)
+	checkRefused(t, p, []refused{
+		{"Produced", dint(1), denied},            // Read Only
+		{"MaxSpeed", dint(1), denied},            // a constant
+		{"FirstTotal", dint(1), denied},          // an alias that is Read Only
+		{"Program:Main.Speed", dint(1), denied},  // the same in a program
+		{"Pump.Faulted", boolean(1), denied},     // a member, one bit of a host
+		{"Fans[1].Faulted", boolean(0), denied},  // in an array
+		{"PumpFaulted", boolean(1), denied},      // an alias of the member
+		{"Pump", pump, denied},                   // the whole, with such a member
+		{"Secret", dint(1), absent},              // None
+		{"Program:Main.Hidden", dint(1), absent}, // None in a program
+	})
+
+	ctx, cl := dial(t, simulate(t, p))
+	lc := logix.NewClient(cl)
 	for _, name := range []string{"Secret", "Program:Main.Hidden"} {
-		if _, err := readDINT(ctx, lc, name); err == nil {
-			t.Errorf("%s was read", name)
+		var e *ethernetip.CIPError
+		if _, err := lc.Read(ctx, name, 1); !errors.As(err, &e) || e.Status != absent {
+			t.Errorf("%s was read, %v", name, err)
 		}
 	}
-	if err := writeDINT(ctx, lc, "LineSpeed", 5); err != nil {
-		t.Error(err)
+	// The host of the bits has no name for a client, which would change them all.
+	host := logix.Value{Type: cip.TypeSINT, Count: 1, Data: []byte{2}}
+	var e *ethernetip.CIPError
+	if err := lc.Write(ctx, "Pump.ZZZZZZZZZZMotor1", host); !errors.As(err, &e) || e.Status != absent {
+		t.Errorf("the host of Read Only bits: %v", err)
+	}
+	// What the project allows, next to what it does not.
+	for name, v := range map[string]logix.Value{"LineSpeed": dint(5), "Pump.Speed": dint(5), "Pump.Running": boolean(0), "Fans[1].Running": boolean(1)} {
+		if err := lc.Write(ctx, name, v); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if v, err := lc.Read(ctx, "Fans[1].Faulted", 1); err != nil || v.Data[0] == 0 {
+		t.Errorf("Fans[1].Faulted changed with its neighbour: %v, %v", v, err)
 	}
 }
 
@@ -178,7 +276,7 @@ func decorated(s string) string { return `<Data Format="Decorated">` + s + `</Da
 func TestFindings(t *testing.T) {
 	const open = `Constant="false" ` + rw
 	value := decorated(`<DataValue DataType="DINT" Value="5"/>`)
-	c := simulate(t, project(t, `<DataTypes>`+typeOf("Wide", "X LINT")+
+	p := project(t, `<DataTypes>`+typeOf("Wide", "X LINT")+
 		`<DataType Name="Shy" Family="NoFamily" Class="User"><Members><Member Name="A" DataType="DINT"/><Member Name="B" DataType="DINT" `+rw+`/></Members></DataType></DataTypes><Tags>`+
 		tag("Good", "DINT", open, value)+
 		tag("W", "Wide", open, "")+
@@ -199,7 +297,8 @@ func TestFindings(t *testing.T) {
 		`</Tags><Programs><Program Name="Main"><Tags>`+
 		tag("In", "DINT", open+` Usage="InOut"`, "")+
 		tag("Local", "DINT", open, value)+
-		`</Tags></Program></Programs>`))
+		`</Tags></Program></Programs>`)
+	c := simulate(t, p)
 	want := `type Wide no-layout left out
 type Shy.A access
 tag W no-layout left out
@@ -246,11 +345,12 @@ tag Safe excluded left out`
 	if v, err := readDINT(ctx, lc, "MayBeConstant"); err != nil || v != 5 {
 		t.Errorf("MayBeConstant %d, %v", v, err)
 	}
-	for _, name := range []string{"MayBeConstant", "AliasOfConstant"} {
-		if err := writeDINT(ctx, lc, name, 1); err == nil {
-			t.Errorf("%s was written", name)
-		}
-	}
+	checkRefused(t, p, []refused{
+		{"NoAccess", dint(1), cip.StatusPathDestinationUnknown},
+		{"MayBeConstant", dint(1), cip.StatusPrivilegeViolation},
+		{"AliasOfConstant", dint(1), cip.StatusPrivilegeViolation},
+		{"S.A", dint(1), cip.StatusPrivilegeViolation},
+	})
 	if err := writeDINT(ctx, lc, "S.B", 1); err != nil {
 		t.Error(err)
 	}
@@ -286,7 +386,7 @@ func TestNewWithoutProject(t *testing.T) {
 func TestStartValues(t *testing.T) {
 	const open = `Constant="false" ` + rw
 	one := func(typ, v string) string { return decorated(`<DataValue DataType="` + typ + `" Value="` + v + `"/>`) }
-	c := simulate(t, project(t, `<DataTypes>`+typeOf("Pair", "Z SINT hidden", "On BIT Z 5", "Flags BOOL[32]", "Tiny SINT[2]", "N DINT")+
+	c := simulate(t, project(t, `<DataTypes>`+typeOf("Pair", "ZZZZZZZZZZPair0 SINT hidden", "On BIT ZZZZZZZZZZPair0 5", "Flags BOOL[32]", "Tiny SINT[2]", "N DINT")+
 		`<DataType Name="Short" Family="StringFamily" Class="User"><Members><Member Name="LEN" DataType="DINT" `+rw+`/><Member Name="DATA" DataType="SINT" Dimension="4" `+rw+`/></Members></DataType></DataTypes><Tags>`+
 		tag("B", "BOOL", open, one("BOOL", "1"))+
 		tag("S", "SINT", open, one("SINT", "-2"))+

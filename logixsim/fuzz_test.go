@@ -22,7 +22,7 @@ func FuzzNew(f *testing.F) {
 	f.Add(string(b))
 	const open = `Constant="false" ` + rw
 	for _, s := range []string{
-		`<DataTypes>` + typeOf("T", "Z SINT hidden", "A BIT Z 7", "B BOOL[32]", "C TIMER", "D STRING", "E INT", "F SINT", "G SINT", "H INT") + `</DataTypes><Tags>` +
+		`<DataTypes>` + typeOf("T", "ZZZZZZZZZZT0 SINT hidden", "A BIT ZZZZZZZZZZT0 7", "B BOOL[32]", "C TIMER", "D STRING", "E INT", "F SINT", "G SINT", "H INT") + `</DataTypes><Tags>` +
 			tag("X", "T", open+` Dimensions="2 2"`, "") + alias("Y", "X[1,1].C.PRE.3") + alias("Q", "X[0,1].B[31]") + `</Tags>`,
 		`<Tags>` + tag("B", "BOOL", open+` Dimensions="32"`, decorated(`<Array DataType="BOOL" Dimensions="32"><Element Index="[3]" Value="1"/></Array>`)) + alias("C", "B[3]") + `</Tags>`,
 		`<Programs><Program Name="P"><Tags>` + tag("S", "STRING", open, `<Data Format="String" Length="2">'ab'</Data>`) + `</Tags></Program></Programs>`,
@@ -65,6 +65,11 @@ func FuzzNew(f *testing.F) {
 			sizes[l.Template.ID] = l.Template.Size
 			end := uint32(0)
 			for _, m := range l.Template.Members {
+				if d, ok := p.Type(l.Type); ok {
+					if x, ok := d.Member(m.Name); !ok || x.Hidden != m.Hidden() {
+						t.Fatalf("%s.%s: hidden in one only", l.Type, m.Name)
+					}
+				}
 				size := uint32(m.Type.Atomic().Size())
 				if m.Type.IsStruct() {
 					size = sizes[m.Type.Template()]

@@ -314,6 +314,7 @@ that no example shows is refused, with every type and tag that contains it**:
 |---|---|
 | BOOLs in a hidden SINT; single SINT, INT, DINT, REAL; arrays of them; arrays of BOOL (multiples of 32) | LINT, LREAL, USINT, UINT, UDINT, ULINT, dates and times as members |
 | A single user-defined structure, STRING, TIMER or COUNTER in a structure | An array of structures or STRINGs in a structure; CONTROL and other predefined types; types of modules and Add-On Instructions |
+| | A member that the file hides and whose name does not start with `ZZZZZZZZZZ` or `__`, or the other way round: a client knows a hidden member by its name, and could write the bits in it past their access |
 | | An INT directly after a single SINT at a multiple of 4, which is also where BOOLs end; an array of INT after an odd number of single INTs; an array of SINT that would not start at a multiple of 4 |
 
 As a tag of its own each atomic type but dates and times is served, and an
@@ -333,8 +334,12 @@ err = player.Advance(10 * time.Second) // a test: no waiting, the same each time
 err = player.Run(ctx)                  // or in real time
 ```
 
-`Play` checks every step first: the names, the types, and that no constant is
-written. All values of a step change together. A scenario can set a tag that no
+`Play` checks every step first against the tags the controller has then: the
+names, the types, and that no constant is written. The player is for these
+tags. When they are replaced, or a tag, type, access or constant changes, it
+has ended: it sets nothing more and returns `logix.ErrChanged`. Call `Play`
+again for the new ones. A time above what a `time.Duration` holds is an error.
+All values of a step change together. A scenario can set a tag that no
 client may access, as logic can. A name is that of the emulation: an element
 of an array of BOOL is a bit of a DWORD (`Flags[1].5` for the BOOL 37).
 

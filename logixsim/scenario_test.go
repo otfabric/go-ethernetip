@@ -5,6 +5,7 @@ package logixsim
 import (
 	"context"
 	"errors"
+	"math"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -115,19 +116,126 @@ func TestRun(t *testing.T) {
 	})
 }
 
-// The tags can be replaced under a player: a step then fails and is not tried
-// again.
-func TestTagsReplaced(t *testing.T) {
+// A player is for the declarations it was checked against. After another
+// database, or a change of this one, it does nothing more.
+func TestPlayerEndsWithItsDatabase(t *testing.T) {
+	other := func(constant bool) *logix.TagServer {
+		ts := logix.NewTagServer()
+		must(t, ts.AddTag("LineSpeed", cip.TypeDINT))
+		must(t, ts.SetConstant("LineSpeed", constant))
+		return ts
+	}
+	for name, change := range map[string]func(ts *logix.TagServer) error{
+		"replaced, a constant now": func(ts *logix.TagServer) error { return ts.Replace(other(true)) },
+		"replaced, no constant":    func(ts *logix.TagServer) error { return ts.Replace(other(false)) },
+		"made a constant":          func(ts *logix.TagServer) error { return ts.SetConstant("LineSpeed", true) },
+		"another tag":              func(ts *logix.TagServer) error { return ts.AddTag("New", cip.TypeDINT) },
+	} {
+		c := simulate(t, file(t, demoFile))
+		p, err := c.Play(Scenario{Repeat: 2 * time.Second, Steps: ramp(0).Steps[:1]})
+		must(t, err)
+		must(t, p.Advance(time.Second))
+		must(t, change(c.Tags()))
+		must(t, c.Tags().Set("LineSpeed", dint(7)))
+		for range 2 {
+			if err := p.Advance(time.Second); !errors.Is(err, logix.ErrChanged) || p.Now() != time.Second {
+				t.Errorf("%s: %v at %v", name, err, p.Now())
+			}
+		}
+		if err := p.Run(context.Background()); !errors.Is(err, logix.ErrChanged) {
+			t.Errorf("%s: %v", name, err)
+		}
+		speed(t, c, 7)
+	}
+}
+
+// A database that comes while a player runs is never written by it.
+func TestPlayerAndReplaceConcurrent(t *testing.T) {
+	for range 50 {
+		c := simulate(t, file(t, demoFile))
+		p, err := c.Play(Scenario{Repeat: time.Millisecond, Steps: ramp(0).Steps[:1]})
+		must(t, err)
+		done := make(chan error)
+		go func() {
+			for {
+				if err := p.Advance(time.Millisecond); err != nil {
+					done <- err
+					return
+				}
+			}
+		}()
+		ts := logix.NewTagServer()
+		must(t, ts.AddTag("LineSpeed", cip.TypeDINT))
+		must(t, ts.Set("LineSpeed", dint(7)))
+		must(t, c.Tags().Replace(ts))
+		if err := <-done; !errors.Is(err, logix.ErrChanged) {
+			t.Fatal(err)
+		}
+		speed(t, c, 7)
+	}
+}
+
+// Play checks against the tags the controller has now, not those of the project
+// it was made of.
+func TestPlayAfterReplace(t *testing.T) {
+	c := simulate(t, file(t, demoFile))
+	ts := logix.NewTagServer()
+	must(t, ts.AddTag("LineSpeed", cip.TypeDINT))
+	must(t, ts.AddTag("New", cip.TypeDINT))
+	must(t, ts.SetConstant("LineSpeed", true))
+	must(t, ts.AddAlias("Same", "LineSpeed"))
+	must(t, c.Tags().Replace(ts))
+	one := func(name string) Scenario { return Scenario{Steps: []Step{{Set: []logix.TagWrite{set(name, 5)}}}} }
+	for _, name := range []string{"LineSpeed", "Same", "Setpoint"} {
+		if _, err := c.Play(one(name)); !errors.Is(err, ethernetip.ErrInvalidOption) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	p, err := c.Play(one("New"))
+	must(t, err)
+	must(t, p.Advance(0))
+	if v, err := c.Tags().Get("New"); err != nil || v.Data[0] != 5 {
+		t.Errorf("%v, %v", v, err)
+	}
+}
+
+// Time that cannot be represented is an error, and changes nothing.
+func TestTimeOverflow(t *testing.T) {
+	const end = time.Duration(math.MaxInt64)
 	c := simulate(t, file(t, demoFile))
 	p, err := c.Play(ramp(0))
 	must(t, err)
-	must(t, c.Tags().Replace(logix.NewTagServer()))
-	for i := range 3 {
-		if err := p.Advance(time.Second); err == nil {
-			t.Errorf("step %d on no tags", i)
+	must(t, p.Advance(time.Second))
+	must(t, c.Tags().Set("LineSpeed", dint(7)))
+	for _, d := range []time.Duration{end, end - time.Second + 1} {
+		if err := p.Advance(d); !errors.Is(err, ethernetip.ErrInvalidOption) || p.Now() != time.Second {
+			t.Errorf("%v: %v at %v", d, err, p.Now())
 		}
 	}
-	must(t, p.Run(context.Background()))
+	must(t, p.Advance(end-time.Second))
+	if err := p.Advance(1); !errors.Is(err, ethernetip.ErrInvalidOption) || p.Now() != end {
+		t.Errorf("%v at %v", err, p.Now())
+	}
+	speed(t, c, 7)
+
+	// The second step of the third round, and then the third round itself, is
+	// after the last time there is.
+	for _, last := range []time.Duration{end/2 - 1, 1} {
+		p, err = c.Play(Scenario{Repeat: end / 2, Steps: []Step{{At: 0, Set: []logix.TagWrite{set("LineSpeed", 1)}}, {At: last, Set: []logix.TagWrite{set("LineSpeed", 2)}}}})
+		must(t, err)
+		must(t, p.Advance(end))
+		if p.Now() != end {
+			t.Errorf("at %v", p.Now())
+		}
+		must(t, p.Advance(0))
+		if err := p.Run(context.Background()); !errors.Is(err, ethernetip.ErrInvalidOption) {
+			t.Errorf("a scenario that repeats has ended: %v", err)
+		}
+	}
+	p, err = c.Play(Scenario{Repeat: end, Steps: []Step{{Set: []logix.TagWrite{set("LineSpeed", 3)}}}})
+	must(t, err)
+	must(t, p.Advance(end))
+	speed(t, c, 3)
 }
 
 // An element of an array of BOOL is a bit of a DWORD in a scenario, as for a

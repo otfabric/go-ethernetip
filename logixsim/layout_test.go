@@ -195,6 +195,27 @@ func TestLayoutsOfTags(t *testing.T) {
 	}
 }
 
+// A template tells a client that a member is hidden by its name only. What the
+// file and the name say has to agree: a host that a client can name would let it
+// write BOOLs that are Read Only.
+func TestLayoutHidden(t *testing.T) {
+	seen := func(s string) string { return strings.Replace(s, ` Hidden="true"`, ` Hidden="false"`, 1) }
+	for _, c := range []struct{ why, typ string }{
+		{"member Bits: it is hidden in the file, and its name does not tell a client", typeOf("T", "Bits SINT hidden", "On BIT Bits 0")},
+		{"member zzzzzzzzzzT0: it is hidden in the file, and its name does not tell a client", typeOf("T", "zzzzzzzzzzT0 SINT hidden", "On BIT zzzzzzzzzzT0 0")},
+		{"member Spare: it is hidden in the file, and its name does not tell a client", typeOf("T", "Spare DINT hidden")},
+		{"member ZZZZZZZZZZT0: its name is that of a hidden member, and the file does not hide it", seen(typeOf("T", "ZZZZZZZZZZT0 SINT hidden"))},
+		{"member __X: its name is that of a hidden member, and the file does not hide it", seen(typeOf("T", "__X DINT hidden"))},
+	} {
+		if got, why := offsets(t, c.typ); why != c.why {
+			t.Errorf("%q, %q, want %q", got, why, c.why)
+		}
+	}
+	if got, why := offsets(t, typeOf("T", "ZZZZZZZZZZT0 SINT hidden", "On BIT ZZZZZZZZZZT0 0", "__X DINT hidden")); got != "0 0 4 8" {
+		t.Errorf("%q, %q", got, why)
+	}
+}
+
 func TestLayoutLimits(t *testing.T) {
 	// 65535 REALs in each of a chain of types: above 16 MiB.
 	chain := []string{typeOf("L0", "A REAL[65535]")}

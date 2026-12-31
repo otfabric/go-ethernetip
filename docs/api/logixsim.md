@@ -96,9 +96,7 @@ Layouts returns the simulated layouts of the data types of a project, a type aft
 
 ```go
 type Controller struct {
-
-	// by full name in lower case; an alias of one too
-
+	// contains filtered or unexported fields
 }
 ```
 
@@ -136,7 +134,9 @@ Identity returns an identity for the server (server.WithIdentity) that says that
 func (c *Controller) Play(s Scenario) (*Player, error)
 ```
 
-Play checks a scenario against the project and returns a player that stands before its first step. Nothing is set yet. It fails when a name is not served, a value does not fit, or a step writes a constant, which no logic can do; a tag without external access can be set.
+Play checks a scenario against the tags that the controller has now, and returns a player that stands before its first step. Nothing is set yet. It fails when a name is not served, a value does not fit, or a step writes a constant, or a tag that may be one, which no logic can do; a tag without external access can be set.
+
+The player is for these tags. When they are replaced, or a tag, type, access or constant changes ([logix.TagServer.ChangeMark](https://pkg.go.dev/github.com/otfabric/go-ethernetip/logix#TagServer.ChangeMark)), it has ended: Advance and Run set nothing more and return [logix.ErrChanged](https://pkg.go.dev/github.com/otfabric/go-ethernetip/logix#ErrChanged). Play again then.
 
 #### func (Controller) Report
 
@@ -222,8 +222,12 @@ Layout is the simulated layout of a data type.
 ```go
 type Player struct {
 
+	// of the tags the scenario was checked against
+
 	// of this round
 	// step
+	// the scenario goes on after the last time there is
+	// the tags are others now
 
 }
 ```
@@ -236,7 +240,9 @@ Player plays a scenario. It is safe for concurrent use.
 func (p *Player) Advance(d time.Duration) error
 ```
 
-Advance moves the time of the scenario by d and does the steps that are due, in their order, one at the present time included: Advance(0) does those at 0. With it a test needs no waiting and has the same result each time. A step fails only when the tags of the controller were replaced, and is then not done again.
+Advance moves the time of the scenario by d and does the steps that are due, in their order, one at the present time included: Advance(0) does those at 0. With it a test needs no waiting and has the same result each time.
+
+A negative d, and one that leads to a time above what a time.Duration holds (292 years), is an error and changes nothing. After [logix.ErrChanged](https://pkg.go.dev/github.com/otfabric/go-ethernetip/logix#ErrChanged) the time stands still, at the step that was not done.
 
 #### func (Player) Now
 
@@ -252,7 +258,7 @@ Now returns the time of the scenario.
 func (p *Player) Run(ctx context.Context) error
 ```
 
-Run plays the scenario in real time from where it stands, until its last step, which returns nil, or until ctx ends, which returns its error. After Run it can go on, with Run or Advance. Steps that are late, because the computer was busy or asleep, are done at once and in their order.
+Run plays the scenario in real time from where it stands, until its last step, which returns nil, or until ctx ends, which returns its error. After that it can go on, with Run or Advance. Steps that are late, because the computer was busy or asleep, are done at once and in their order. It fails as Advance does; that the tags changed is seen when the next step is due.
 
 ### type Report
 

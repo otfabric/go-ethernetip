@@ -220,7 +220,9 @@ lists one as a tag with the type of its target and the access that is left.
 
 `SetAll` sets several values in one step: a request sees all or none of
 them. A client that reads them with several requests, or several in one
-packet, can still see values from before and after.
+packet, can still see values from before and after. `CheckAll` says whether
+logic could set them, constants included, and gives the change mark it holds
+for; `SetAllAt` sets them only while the tags have that mark.
 
 `Replace` gives the emulation the tags, templates and program name of
 another `TagServer` in one step, as a download would. A request that waits

@@ -113,10 +113,9 @@ type Report struct {
 
 // Controller is a simulated controller.
 type Controller struct {
-	project  *l5x.Project
-	tags     *logix.TagServer
-	constant map[string]bool // by full name in lower case; an alias of one too
-	report   Report
+	project *l5x.Project
+	tags    *logix.TagServer
+	report  Report
 }
 
 // New makes a simulated controller of a project. What it cannot have is left
@@ -131,7 +130,7 @@ func New(p *l5x.Project) (*Controller, error) {
 	if p == nil {
 		return nil, fmt.Errorf("%w: no project", ethernetip.ErrInvalidOption)
 	}
-	c := &Controller{project: p, constant: map[string]bool{}}
+	c := &Controller{project: p}
 	c.report = Report{Source: p.Source, Complete: p.Complete()}
 	var err error
 	if c.tags, err = c.build(); err != nil {
@@ -322,7 +321,6 @@ func (b *builder) admit(n named, a l5x.Access, constant l5x.Flag) {
 	}
 	if constant != l5x.No {
 		b.check(b.ts.SetConstant(n.full, true))
-		b.constant[strings.ToLower(n.full)] = true
 	}
 	if constant == l5x.Unknown {
 		b.note(n, CodeConstant, "whether it is a constant is not known: no client may write it")
