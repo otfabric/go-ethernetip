@@ -10,4 +10,4 @@ Status, Date, Context, Decision, Consequences, Alternatives
 |---|---|---|
 | [0001](0001-dtls-adapter-module.md) | DTLS for CIP Security I/O: github.com/pion/dtls/v4 in an isolated adapter module | Proposed; accepted in principle 2026-11-30; implementation blocked on ODVA Volume 8 |
 | [0002](0002-l5x-project-model.md) | A controller project from an L5X file, as declarations | Accepted 2026-12-30 |
-| [0003](0003-logix-snapshots.md) | Snapshots of Logix tag values, as a file | Proposed 2026-12-31 |
+| [0003](0003-logix-snapshots.md) | Snapshots of Logix tag values, as a file | Accepted 2026-12-31 |

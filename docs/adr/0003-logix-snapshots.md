@@ -1,8 +1,8 @@
 # ADR 0003: Snapshots of Logix tag values, as a file
 
-- **Status:** Proposed on 2026-12-31. On the same day the maintainer approved
-  the direction, subject to amendments: they are in points 4, 5, 8, 9, 11, 12
-  and 13. Implemented by package `logixsnapshot` and not released.
+- **Status:** Accepted on 2026-12-31, with the amendments of the maintainer's
+  review: they are in points 4, 5, 8, 9, 11, 12 and 13. Implemented by package
+  `logixsnapshot`, in v0.25.0.
 - **Date:** 2026-12-31
 - **Deciders:** the maintainer
 - **Supersedes:** nothing.
