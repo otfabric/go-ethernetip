@@ -178,7 +178,9 @@ type Sockaddr struct {
 // AFInet is the address family of IPv4.
 const AFInet = 2
 
-// SockaddrOf returns the Sockaddr of an IPv4 address and port.
+// SockaddrOf returns the Sockaddr of an IPv4 address and port, an
+// IPv4-mapped IPv6 one included. It panics for any other address, as
+// [netip.Addr.As4] does: a Sockaddr has no room for one.
 func SockaddrOf(ap netip.AddrPort) Sockaddr {
 	return Sockaddr{Family: AFInet, Port: ap.Port(), Addr: ap.Addr().Unmap().As4()}
 }

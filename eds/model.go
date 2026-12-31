@@ -4,6 +4,7 @@ package eds
 
 import (
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -25,6 +26,21 @@ type Device struct {
 	ProductName string
 	Catalog     string
 }
+
+// ErrInvalid reports a file that parses but in which an entry a typed view
+// reads is missing or has a value that it cannot have, or an argument from
+// which no file, path text or code can be made. The error's text names the
+// line or the argument.
+var ErrInvalid = errors.New("eds: invalid content")
+
+// invalidError is an error that matches ErrInvalid and whatever it wraps.
+type invalidError struct{ error }
+
+func (e invalidError) Is(target error) bool { return target == ErrInvalid }
+func (e invalidError) Unwrap() error        { return errors.Unwrap(e.error) }
+
+// invalidf is fmt.Errorf for an ErrInvalid.
+func invalidf(format string, args ...any) error { return invalidError{fmt.Errorf(format, args...)} }
 
 func parseUint(f Field, bits int) (uint64, error) {
 	if f.Kind != FieldToken {
@@ -173,7 +189,7 @@ func keyString(s *Section, kw string) string {
 func (f *File) Device() (Device, error) {
 	s := f.Section("Device")
 	if s == nil {
-		return Device{}, fmt.Errorf("eds: no [Device] section")
+		return Device{}, invalidf("eds: no [Device] section")
 	}
 	var d Device
 	var err error
@@ -199,7 +215,7 @@ func (f *File) Device() (Device, error) {
 	d.Revision.Major = u8("MajRev")
 	d.Revision.Minor = u8("MinRev")
 	if err != nil {
-		return d, fmt.Errorf("eds: %w", err)
+		return d, invalidf("eds: %w", err)
 	}
 	d.VendorName = keyString(s, "VendName")
 	d.TypeName = keyString(s, "ProdTypeStr")
@@ -297,7 +313,7 @@ func (f *File) Params() ([]Param, error) {
 		for i := 0; i+1 < len(ne.e.Fields); i += 2 {
 			v, err := parseInt(ne.e.Fields[i])
 			if err != nil {
-				return nil, fmt.Errorf("eds: line %d: Enum%d value %d: %w", ne.e.Line, ne.n, i/2, err)
+				return nil, invalidf("eds: line %d: Enum%d value %d: %w", ne.e.Line, ne.n, i/2, err)
 			}
 			vals = append(vals, EnumValue{Value: v, Name: ne.e.Fields[i+1].Value})
 			hex[ne.n] = append(hex[ne.n], base(strings.TrimSpace(ne.e.Fields[i].Value)) == 16)
@@ -319,13 +335,13 @@ func (f *File) Params() ([]Param, error) {
 		if d := e.Field(paramDescriptor); d.Kind == FieldToken {
 			v, err := parseU16(d)
 			if err != nil {
-				return nil, fmt.Errorf("eds: line %d: Param%d descriptor: %w", e.Line, ne.n, err)
+				return nil, invalidf("eds: line %d: Param%d descriptor: %w", e.Line, ne.n, err)
 			}
 			p.Descriptor = v
 		}
 		t, err := parseU8(e.Field(paramType))
 		if err != nil {
-			return nil, fmt.Errorf("eds: line %d: Param%d data type: %w", e.Line, ne.n, err)
+			return nil, invalidf("eds: line %d: Param%d data type: %w", e.Line, ne.n, err)
 		}
 		p.Type = cip.DataType(t)
 		if bits := 8 * p.Type.Size(); p.Type.IsSigned() && bits > 0 && bits < 64 {
@@ -339,7 +355,7 @@ func (f *File) Params() ([]Param, error) {
 		}
 		sz, err := parseSize(e.Field(paramSize), 16, math.MaxUint16)
 		if err != nil {
-			return nil, fmt.Errorf("eds: line %d: Param%d data size: %w", e.Line, ne.n, err)
+			return nil, invalidf("eds: line %d: Param%d data size: %w", e.Line, ne.n, err)
 		}
 		p.Size = sz
 		out = append(out, p)
@@ -353,11 +369,11 @@ func ParseEPATH(s string) (cip.Path, error) {
 	var b []byte
 	for tok := range strings.FieldsSeq(s) {
 		if len(tok) != 2 {
-			return nil, fmt.Errorf("eds: EPATH octet %q", tok)
+			return nil, invalidf("eds: EPATH octet %q", tok)
 		}
 		v, err := hex.DecodeString(tok)
 		if err != nil {
-			return nil, fmt.Errorf("eds: EPATH octet %q", tok)
+			return nil, invalidf("eds: EPATH octet %q", tok)
 		}
 		b = append(b, v...)
 	}
@@ -414,21 +430,21 @@ func (f *File) Assemblies() ([]Assembly, error) {
 		if p := e.Field(1); strings.TrimSpace(p.Value) != "" {
 			path, err := ParseEPATH(p.Value)
 			if err != nil {
-				return nil, fmt.Errorf("eds: line %d: Assem%d path: %w", e.Line, ne.n, err)
+				return nil, invalidf("eds: line %d: Assem%d path: %w", e.Line, ne.n, err)
 			}
 			a.Path = path
 		}
 		if sz := e.Field(2); sz.Kind == FieldToken {
 			v, err := parseSize(sz, 16, MaxAssemblySize)
 			if err != nil {
-				return nil, fmt.Errorf("eds: line %d: Assem%d size: %w", e.Line, ne.n, err)
+				return nil, invalidf("eds: line %d: Assem%d size: %w", e.Line, ne.n, err)
 			}
 			a.Size = v
 		}
 		if d := e.Field(3); d.Kind == FieldToken {
 			v, err := parseU16(d)
 			if err != nil {
-				return nil, fmt.Errorf("eds: line %d: Assem%d descriptor: %w", e.Line, ne.n, err)
+				return nil, invalidf("eds: line %d: Assem%d descriptor: %w", e.Line, ne.n, err)
 			}
 			a.Descriptor = v
 		}
@@ -437,7 +453,7 @@ func (f *File) Assemblies() ([]Assembly, error) {
 			if e.Fields[i].Kind == FieldToken {
 				v, err := parseSize(e.Fields[i], 32, 8*MaxAssemblySize)
 				if err != nil {
-					return nil, fmt.Errorf("eds: line %d: Assem%d member size: %w", e.Line, ne.n, err)
+					return nil, invalidf("eds: line %d: Assem%d member size: %w", e.Line, ne.n, err)
 				}
 				bits = v
 			}
@@ -484,7 +500,7 @@ func (f *File) Connections() ([]Connection, error) {
 		for i, dst := range []*uint32{&c.TriggerTransport, &c.Params} {
 			v, err := parseU32(e.Field(i))
 			if err != nil {
-				return nil, fmt.Errorf("eds: line %d: Connection%d field %d: %w", e.Line, ne.n, i+1, err)
+				return nil, invalidf("eds: line %d: Connection%d field %d: %w", e.Line, ne.n, i+1, err)
 			}
 			*dst = v
 		}

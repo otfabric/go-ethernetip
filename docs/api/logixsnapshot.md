@@ -161,7 +161,9 @@ type Options struct {
 	// a tag of a program, an element or a member. At least one, each once.
 	Tags []string
 	// Project is compared with the controller, when it is not nil, and noted in
-	// the snapshot. The outcome of the comparison does not change what is read.
+	// the snapshot. The outcome of the comparison does not change what is read;
+	// a request of the comparison that the controller refuses, such as that of
+	// a template which no tag of the snapshot needs, is an error of Take.
 	Project *l5x.Project
 	// Client are options for the client of the controller, such as
 	// [logix.WithMaxData].

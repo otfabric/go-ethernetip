@@ -111,13 +111,13 @@ func Build(s Spec) (*File, error) {
 	byInst := map[uint32]int{}
 	for _, a := range s.Assemblies {
 		if a.Instance == 0 || a.Size < 0 {
-			return nil, fmt.Errorf("eds: assembly %d of %d octets", a.Instance, a.Size)
+			return nil, invalidf("eds: assembly %d of %d octets", a.Instance, a.Size)
 		}
 		if a.Size > MaxAssemblySize {
-			return nil, fmt.Errorf("eds: assembly %d of %d octets: above %d", a.Instance, a.Size, MaxAssemblySize)
+			return nil, invalidf("eds: assembly %d of %d octets: above %d", a.Instance, a.Size, MaxAssemblySize)
 		}
 		if _, dup := byInst[a.Instance]; dup {
-			return nil, fmt.Errorf("eds: assembly %d twice", a.Instance)
+			return nil, invalidf("eds: assembly %d twice", a.Instance)
 		}
 		path, err := FormatEPATH(cip.ObjectPath(cip.ClassAssembly, a.Instance))
 		if err != nil {
@@ -134,10 +134,10 @@ func Build(s Spec) (*File, error) {
 	cm := Section{Name: "Connection Manager"}
 	for i, c := range s.Connections {
 		if _, ok := byInst[c.Output]; !ok {
-			return nil, fmt.Errorf("eds: connection %q: no assembly %d", c.Name, c.Output)
+			return nil, invalidf("eds: connection %q: no assembly %d", c.Name, c.Output)
 		}
 		if _, ok := byInst[c.Input]; !ok {
-			return nil, fmt.Errorf("eds: connection %q: no assembly %d", c.Name, c.Input)
+			return nil, invalidf("eds: connection %q: no assembly %d", c.Name, c.Input)
 		}
 		p := cip.Path{cip.ClassSegment(cip.ClassAssembly)}
 		if c.Config != 0 {
@@ -183,7 +183,7 @@ func (s Spec) rpis() (us []int64, param []int, err error) {
 		if v == 0 && c.RPI == 0 {
 			v = defaultRPI
 		} else if v <= 0 || v > maxRPI || time.Duration(v)*time.Microsecond != c.RPI {
-			return nil, nil, fmt.Errorf("eds: connection %q: RPI %v: want whole microseconds up to an hour", c.Name, c.RPI)
+			return nil, nil, invalidf("eds: connection %q: RPI %v: want whole microseconds up to an hour", c.Name, c.RPI)
 		}
 		if number[v] == 0 {
 			us = append(us, v)
@@ -212,7 +212,7 @@ func (s Spec) checkText() error {
 	}
 	for _, t := range texts {
 		if i := strings.IndexFunc(t.v, unicode.IsControl); i >= 0 {
-			return fmt.Errorf("eds: %s %q: control character at offset %d", t.what, t.v, i)
+			return invalidf("eds: %s %q: control character at offset %d", t.what, t.v, i)
 		}
 	}
 	return nil

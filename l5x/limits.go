@@ -5,7 +5,9 @@ package l5x
 // Limits bound what [Parse] accepts from an untrusted file. A file above one
 // of them fails with [ErrLimit].
 type Limits struct {
-	// FileSize is the size of the file in octets.
+	// FileSize is the size of the file in octets. It is also what bounds the
+	// attributes of one element, which the XML decoder reads as a whole: a
+	// file made of them takes several times its size in memory.
 	FileSize int64
 	// Depth is the depth of nested XML elements.
 	Depth int

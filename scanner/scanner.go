@@ -393,11 +393,11 @@ func (s *Scanner) DroppedLogEntries() uint64 { return s.logLane.Dropped() }
 // encode), ErrRefused (an allow-list of the client refused it),
 // ErrUnsupported (the target does not support the service or path),
 // ErrProtocol (a reply the scanner refuses, such as an actual packet
-// interval of 0) or ErrClosed (the client was closed). Other failures (the session lost or refused, no answer, a
-// Forward_Open refused with a CIP status, such as a target that still holds
-// the connection or is out of connections) are retried. When the reopening
-// ends, the connection ends too: Done is closed, and Err returns an error
-// that wraps the last failure.
+// interval of 0) or ErrClosed (the client was closed). Other failures (the
+// session lost or refused, no answer, a Forward_Open refused with a CIP
+// status, such as a target that still holds the connection or is out of
+// connections) are retried. When the reopening ends, the connection ends
+// too: Done is closed, and Err returns an error that wraps the last failure.
 type Reconnect struct {
 	// MinDelay is d before the first attempt. Zero means 100 ms.
 	MinDelay time.Duration

@@ -50,7 +50,7 @@ func GenerateGo(f *File, opts GenerateOptions) ([]byte, error) {
 		opts.Package = "device"
 	}
 	if !token.IsIdentifier(opts.Package) {
-		return nil, fmt.Errorf("eds: package name %q", opts.Package)
+		return nil, invalidf("eds: package name %q", opts.Package)
 	}
 	dev, err := f.Device()
 	if err != nil {

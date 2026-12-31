@@ -141,7 +141,9 @@ WithoutChangeCheck makes a binding do without class 0xAC, for a target that does
 
 ```go
 type Binding[T any] struct {
-	// contains filtered or unexported fields
+
+	// leavesErr says why there are no leaves: there are too many.
+
 }
 ```
 
@@ -227,7 +229,10 @@ type ChangeMark struct {
 	Attr3, Attr4, Attr10 uint32
 	// Locked is set instead of the values when the controller answered with
 	// general status 0x10: it is password locked, and its memory cannot be
-	// altered until it is unlocked.
+	// altered until it is unlocked. Two locked marks are equal, although the
+	// controller may have been unlocked, changed and locked again between
+	// them: while it stays locked, only the session and the types tell a
+	// [Binding] of a change.
 	Locked bool
 }
 ```

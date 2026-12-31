@@ -3,6 +3,7 @@
 package eds
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -170,5 +171,27 @@ func TestLayoutNames(t *testing.T) {
 	}
 	if len(seen) != len(refs) {
 		t.Errorf("%d names for %d members", len(seen), len(refs))
+	}
+}
+
+// Every error of a typed view, of Build and of a path matches ErrInvalid;
+// one of the syntax does not.
+func TestErrInvalid(t *testing.T) {
+	bad := mustParse(t, "[Device]\nVendCode=x;\n[Params]\nParam1=0,,,x;\n[Assembly]\nAssem1=\"a\",\"zz\",1;\n[Connection Manager]\nConnection1=x;\n")
+	_, device := bad.Device()
+	_, params := bad.Params()
+	_, assemblies := bad.Assemblies()
+	_, connections := bad.Connections()
+	_, path := ParseEPATH("zz")
+	_, build := Build(Spec{Assemblies: []SpecAssembly{{}}})
+	_, code := GenerateGo(bad, GenerateOptions{Package: "1"})
+	for name, err := range map[string]error{"Device": device, "Params": params, "Assemblies": assemblies, "Connections": connections,
+		"ParseEPATH": path, "Build": build, "GenerateGo": code} {
+		if !errors.Is(err, ErrInvalid) || errors.Is(err, ErrSyntax) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := ParseString("[Device"); !errors.Is(err, ErrSyntax) || errors.Is(err, ErrInvalid) {
+		t.Errorf("syntax: %v", err)
 	}
 }

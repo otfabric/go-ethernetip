@@ -451,7 +451,7 @@ DecodeSockaddr decodes the 16 octets at the start of b.
 func SockaddrOf(ap netip.AddrPort) Sockaddr
 ```
 
-SockaddrOf returns the Sockaddr of an IPv4 address and port.
+SockaddrOf returns the Sockaddr of an IPv4 address and port, an IPv4-mapped IPv6 one included. It panics for any other address, as [netip.Addr.As4](https://pkg.go.dev/net/netip#Addr.As4) does: a Sockaddr has no room for one.
 
 #### func (Sockaddr) AddrPort
 

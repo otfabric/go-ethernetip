@@ -27,14 +27,15 @@ timeout rules.
   `Close` called from such a callback returns without waiting for the
   goroutine it runs on; it waits for the others. A `Close` on another
   goroutine waits for a callback in progress within its bound
-  (`WithCloseTimeout`), and past it counts it (`Abandoned`), except an I/O
-  `OnWrite`, `OnInput` and `OnData`, and `OnState` on the caller of `Open`
-  or `Close`. `OnWrite` for I/O data, `OnInput` and `OnData` run on a
+  (`WithCloseTimeout`), and past it counts it (`Abandoned`), except
+  `OnState` on the caller of `Open` or `Close`. `OnWrite` for I/O data, `OnInput` and `OnData` run on a
   delivery goroutine of their assembly, `IO` or connection, with the
   latest data: data that arrives meanwhile replaces data not yet
   delivered, which is counted (`Assembly.Superseded`, `IO.Superseded`,
-  `implicit.Stats.Overwritten` and `OnData`'s `missed`); `Close` does not
-  wait for such a call in progress, and nothing is delivered after it.
+  `implicit.Stats.Overwritten` and `OnData`'s `missed`); `Close` still
+  delivers the data that waits, after the call in progress and within its
+  bound, and nothing is delivered after it returned. The calls of `OnWrite`
+  for the explicit requests of two sessions may overlap.
   An I/O connection sends the data of `implicit.Connection.SetProduced`
   (`IO.SetOutput` on a scanner); `implicit.Stats.Repeated` counts the
   productions without new data. A
@@ -53,6 +54,8 @@ timeout rules.
   | `client.Client.Do`, `client.Client.GetAttributeSingle` and the other requests; `client.Conn` (Class 3); `logix.Client.Read` | the reply's data | the caller: a copy, not changed by later requests | `TestResponseDataOwned` (client) |
   | `scanner.IO.Input`, `server.Assembly.Data` | the last data | the caller: a copy | `TestInputOwned`, `TestAssemblyDataCopied` (server) |
   | `scanner.IO.SetOutput`, `server.Assembly.SetData`, `implicit.Connection.SetProduced` | the data given | copied: the caller may reuse its slice | `TestAssemblyDataCopied`, `TestSetProducedCopies`, `TestSetOutputCopies` |
+  | `scanner.IOConfig` (`ConfigData`, `Output`, `Key`, `OutputFormat`, `Reconnect`) | the configuration given to `Open` | copied: a reopening sends what `Open` was called with | `TestOpenCopiesItsConfiguration` |
+  | `client.WithRoute`, `client.ConnectionOptions.Path` | the path given | borrowed for the life of the client or connection: do not change it | |
   | `implicit.Config.OnData`, `scanner.IOConfig.OnInput`, `server.Assembly.OnWrite` | the data | borrowed for the call: copy what you keep | `TestOnDataBorrowed`, `TestOnInputBorrowed` |
   | `server.Object.ServeCIP` (`Request.Data`), `server.Attribute.Set` | the request data | borrowed until the handler returns: it aliases the session's read buffer | `TestSetDataLifetime` |
   | `server.SecurityEvent`, `server.Operation` (`ForwardOpen`, configuration data), `client.RefusedError.Path` | the event or decision data | the callee: a copy | the server's and client's security tests |

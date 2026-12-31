@@ -179,8 +179,11 @@ const seqSize = 2
 
 // Conn is a connected (Class 3) explicit messaging connection. Requests
 // are sent with SendUnitData, one at a time, in the order they are made.
-// A Conn is safe for concurrent use. It ends with Close, when the
-// session is lost, or when the target times it out for inactivity.
+// A Conn is safe for concurrent use. It ends with Close and with the
+// session it was opened in: a Conn is not opened again on the client's next
+// session. A target that timed the connection out for inactivity does not
+// say so: requests on it then get no answer (ErrTimeout), and the
+// application opens another.
 type Conn struct {
 	c    *Client
 	s    *session
