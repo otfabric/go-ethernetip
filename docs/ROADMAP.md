@@ -47,9 +47,10 @@ exact commit, the independent evidence, what differs and what is left.
 | M1 (done on 2026-12-30, see [acceptance](#acceptance-of-m1)) | Checked access to tags | L1 to L8, C3, H1 to H7 | A Go type is compared with the controller before the first value, a change is noticed before a write, several tags have one outcome each |
 | M2 (done on 2026-12-31, see [acceptance](#acceptance-of-m2)) | Project from L5X, Go code | L9, L10, C1, C2 | `inspect`, `validate`, `compare` and generated Go code from a project |
 | M3 (done on 2026-12-31, see [acceptance](#acceptance-of-m3)) | Simulated controller, image | L11, L12, C4 to C7, H8 | A controller from a project and a scenario; the same simulated controller read by independent clients and by generated code |
-| M4 | Snapshots, guides | L13, C8 | Data of chosen tags saved, compared and checked against a project; three guides |
+| M4 (done on 2026-12-31, see [acceptance](#acceptance-of-m4)) | Snapshots, guides | L13, C8 | Data of chosen tags saved, compared and checked against a project; three guides |
 | M5 | Gaps with evidence, hardening, freeze | From the list of that time | A hardening round over the three repositories; then the API is frozen |
 | M6 | Other families and services | P5 to P8 | Assessment only, on demand |
+| Outstanding | [A physical controller](#outstanding-a-physical-controller) | — | What M1 to M4 do, compared with a Logix controller. Not done; no milestone waits for it |
 
 ### Pull requests
 
@@ -296,15 +297,95 @@ snapshot is not part of it.
 16. Snapshots in the library (L13): package `logixsnapshot`
     ([docs/SNAPSHOT.md](SNAPSHOT.md), [ADR 0003](adr/0003-logix-snapshots.md),
     accepted). In v0.25.0.
-17. ethernetipctl: `snapshot` and `tag watch` (C8).
+17. ethernetipctl: `snapshot take`, `inspect` and `compare`, and `tag watch`
+    (C8). In ethernetipctl v0.17.0 (ethernetipctl#66, #67).
 18. Guides: test without a controller; Go code from L5X; compare a running
-    controller with a project.
+    controller with a project. In
+    [ethernetipctl](https://github.com/otfabric/ethernetipctl/blob/v0.17.0/docs/guides/README.md),
+    whose suite runs their commands.
+
+#### Acceptance of M4
+
+M4 was closed on 2026-12-31, after its parts were released and what was
+published was tested together.
+
+| What | Version | Commit |
+|---|---|---|
+| go-ethernetip (`logixsnapshot`) | v0.25.0 | eb1f723 |
+| ethernetipctl (`snapshot`, `tag watch`, guides) | v0.17.0 | ab6c010 |
+| Image, `ghcr.io/otfabric/ethernetipctl:0.17.0` | `sha256:b552de83dd6930f4dfe682cb3a1b95089634c79fa5766aeb156dbf9c185d7843` | ab6c010 |
+| — linux/amd64 | `sha256:3b36ca3ae09da6e5d4ba8ed7c03b92e4b183d26446482970e107a62c0247a7f7` | |
+| — linux/arm64 | `sha256:98f47310a3cf0beb9884ae613a0aeeffd561d2667bdd3203ab62a07654631884` | |
+| ethernetip-interop | v0.11.0, unchanged | d6e268e |
+
+| Asked for | What there is |
+|---|---|
+| Format | Version 1, typed, every value with its bits, one form for one content; identity of the controller, fingerprint of the project where one is given, types and times. Files of version 1 are fixtures that are not edited: from v0.25.0 on the format is a contract |
+| Consistency | A change of the tags that the controller tells, or a lost connection, leaves no snapshot. Every tag has the times it was read between; nothing says that a snapshot is of one instant |
+| Comparison | Equal, changed, incompatible, missing, added, unreadable and indeterminate apart. Types and values are answered each by itself; the device and the fingerprint are shown and decide nothing |
+| Watch | Up to 100 named tags, at 100 ms or more, one outcome for each tag and round. It ends with a signal, `--count` or `--duration`; no round begins after `--duration`, and a controller that stops to answer is an error |
+| Safety | Reads only. There is no restore |
+| Files | Read within limits, written whole or not at all, an existing one kept without `--force` |
+
+| Run | Result |
+|---|---|
+| Suite of ethernetipctl at the released code: CI, native amd64 and arm64 | passed |
+| The same suite against the published digests: arm64, and amd64 emulated | 56 passed, 3 skipped, 0 failed on each |
+
+The suite takes a snapshot of the published simulator (v0.16.0, by digest),
+has an independent client write to it, and looks at what the comparison and
+the watch then say. The three skipped are operations that a client does not
+have, as for M3.
+
+**What was published:**
+
+- The module of v0.25.0 has the files of the tag and its sum is in the public
+  checksum database. Additions only against v0.24.0.
+- The seven archives of v0.17.0 match their checksums. Each binary names
+  commit ab6c010, an unmodified tree and go-ethernetip v0.25.0 with the public
+  sum. The new commands were run on macOS arm64 and amd64 (Rosetta) and Linux
+  amd64, arm64 and armv7 (containers, in part emulated). The Windows binaries
+  were not run.
+- The image is pulled without an account and has a build provenance that
+  names the release workflow and commit ab6c010. `latest` is the same digest;
+  the digest of 0.16.0 is unchanged.
+
+**Known differences:** none new. That of libplctag with a lost answer
+([M3](#acceptance-of-m3)) stays; its report is not sent.
+
+What M4 does not do, open and not covered by any figure:
+
+| | Why | Where |
+|---|---|---|
+| A physical controller | Nothing of M4 was compared with one | [Outstanding](#outstanding-a-physical-controller) |
+| A snapshot of one instant | Many tags take more than one request, and nothing establishes that a controller answers even one request from one instant | — |
+| A change on a controller without class 0xAC, or one undone between two looks | The controller does not tell it. Where the class is missing, the snapshot and the watch say so | [LIMITATIONS.md](LIMITATIONS.md) |
+| A value that changes and changes back between two rounds | The watch polls | — |
+| Restore | Needs a record and a decision of its own | Below |
 
 **M5** Candidates that a recording shows, to be decided then: the server
 refuses a Class 3 Forward_Open to the Message Router with a connection
 point (0x0315), which a recorded Logix controller accepts. The external
 access of a tag has no recording; what would settle it is
 [a project with its recording](../testdata/captures/README.md#a-project-with-its-recording).
+
+#### Outstanding: a physical controller
+
+Open. Nothing of M1 to M4 was compared with a physical Logix controller: the
+evidence is official documents, recordings of real controllers, independent
+implementations and simulation. What it would settle:
+
+- the layouts that are computed or simulated, and the types that are left
+  out for want of evidence;
+- the external access of a tag and of a member, and the status of a refused
+  write;
+- the change of class 0xAC during a download and an online edit;
+- snapshot, watch and comparison with a project on a running controller.
+
+It needs a controller that is not in production and its owner's consent; [a
+project with its recording](../testdata/captures/README.md#a-project-with-its-recording)
+would settle a part of it. Until then no document says that a controller was
+tested.
 
 A restore of data is not in this list. It needs a record of its own and
 an explicit decision.

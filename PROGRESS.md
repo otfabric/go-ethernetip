@@ -11,12 +11,15 @@ project from an L5X file, after
 [ADR 0002](docs/adr/0002-l5x-project-model.md);
 [acceptance](docs/ROADMAP.md#acceptance-of-m2). Closed the same day: M3, a
 simulated controller from a project, and its image;
-[acceptance](docs/ROADMAP.md#acceptance-of-m3).
+[acceptance](docs/ROADMAP.md#acceptance-of-m3). And M4, snapshots of chosen
+tags and a watch, both only reading;
+[acceptance](docs/ROADMAP.md#acceptance-of-m4). Outstanding: a comparison
+with a [physical controller](docs/ROADMAP.md#outstanding-a-physical-controller).
 
 The table under Status ends on 2026-12-11. The releases since then are
 in [RELEASE.md](RELEASE.md) and in the release notes of ethernetip-interop
-and ethernetipctl; on 2026-12-31 they are go-ethernetip v0.24.0,
-ethernetipctl v0.16.0 and ethernetip-interop v0.11.0.
+and ethernetipctl; on 2026-12-31 they are go-ethernetip v0.25.0,
+ethernetipctl v0.17.0 and ethernetip-interop v0.11.0.
 
 ## Decisions
 
@@ -103,12 +106,12 @@ These wait for a decision of the project owner; nothing is in progress.
    - Also open: no reference implementation among the interop stacks
      supports CIP Security, so a peer for interop tests would have to be
      found (a commercial device, or a stack added to ethernetip-interop).
-2. **Hardware validation** (optional): a run against a real ControlLogix
+2. **Hardware validation** (outstanding,
+   [roadmap](docs/ROADMAP.md#outstanding-a-physical-controller)): a run against a real ControlLogix
    or CompactLogix and a commercial adapter, to check behaviour that only
    the ODVA specifications define and no reference exercises.
 
 ## Next actions
 
-M1, M2 and M3 of [docs/ROADMAP.md](docs/ROADMAP.md) are closed. M4,
-snapshots and guides (points 16 to 18), has started: the library part is
-package `logixsnapshot`, not released. See also [Open issues](#open-issues-owner-decisions).
+M1 to M4 of [docs/ROADMAP.md](docs/ROADMAP.md) are closed. M5 (gaps with
+evidence, hardening, freeze) has not started. See also [Open issues](#open-issues-owner-decisions).
