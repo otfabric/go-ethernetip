@@ -2,7 +2,6 @@
 
 ## v0.24.0
 
-**Status:** draft
 **Date:** 2026-12-31
 **Previous release:** v0.23.0
 
@@ -10,8 +9,11 @@
 
 The emulation of a Logix controller holds what a project declares besides
 tags and types: aliases, the access of members, constants. A project from an
-L5X file can be served as a simulated controller. In work: the third
-milestone of [docs/ROADMAP.md](docs/ROADMAP.md).
+L5X file can be served as a simulated controller. The library part of the
+third milestone of [docs/ROADMAP.md](docs/ROADMAP.md). It is a simulation:
+no logic runs, and nothing here was compared with a physical controller.
+The API has additions only; see Changed and Fixed for what the emulation
+does otherwise.
 
 ## Changes
 
