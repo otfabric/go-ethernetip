@@ -287,11 +287,15 @@ func TestTagServerMemberAccess(t *testing.T) {
 	for _, err := range []error{
 		h.ts.SetMemberAccess(0x99, "A", AccessReadOnly), h.ts.SetMemberAccess(0x10, "Nope", AccessReadOnly), h.ts.SetMemberAccess(0x10, "A", AccessUnknown),
 		h.ts.SetConstant("Nope", true),
+		h.ts.SetAllMemberAccess(0x10, map[string]ExternalAccess{"A": AccessNone, "Nope": AccessNone}),
+		h.ts.SetAllMemberAccess(0x10, map[string]ExternalAccess{"A": AccessNone, "a": AccessReadOnly}),
 	} {
 		if !errors.Is(err, ethernetip.ErrInvalidOption) {
 			t.Errorf("%v", err)
 		}
 	}
+	// Nothing of a refused call is left.
+	wantOK(t, "after an error", h.read("Outs[0].In.A", 1))
 	// A template that comes later inherits what is in it.
 	must(t, h.ts.SetMemberAccess(0x10, "A", AccessReadOnly))
 	must(t, h.ts.AddTemplate(Template{ID: 0x30, Name: "Late", Handle: 0x3333, Size: 4, Members: []Member{{Name: "In", Type: NewStructType(0x10, 0)}}}))

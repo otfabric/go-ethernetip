@@ -268,6 +268,76 @@ name keeps its form, with its first letter in upper case (`pump_1` is
 `TagPump_1`), so that the code can be searched for the names of the project;
 two names that would be one get a number.
 
+## Simulated controller
+
+Package [`logixsim`](https://pkg.go.dev/github.com/otfabric/go-ethernetip/logixsim)
+serves a project as a simulated controller, for tests of a client without a
+controller:
+
+```go
+sim, err := logixsim.New(p)
+for _, f := range sim.Report().Findings {
+	fmt.Println(f.Kind, f.Name, f.Code, f.LeftOut, f.Msg)
+}
+srv, err := server.New(server.WithIdentity(sim.Identity()))
+sim.Attach(srv)
+err = srv.ListenAndServe("127.0.0.1:44818")
+```
+
+It has the tags, data types, aliases, external access and constants of the
+project, and the values in the file. **It is not the controller**: no logic
+runs, it has no modules, and the layout of its structures is a simulated one.
+Its identity says that it is simulated and names no vendor. It lets in every
+client that reaches it; `server.WithAuthorizer` says who may.
+
+`Report` lists what differs from the project, each with a code
+(`FindingCodes`) and the line of the file:
+
+| | Codes |
+|---|---|
+| Left out: a client does not find it | `no-layout`, `type` (dates and times), `dimensions`, `size` (a tag above 16 MiB, all tags above 64 MiB), `alias` (its target is left out or not described), `no-storage` (an InOut parameter), `name`, `excluded` (safety, and what the reader left out) |
+| Served, in another way than the project tells | `value`: the start value is not known in whole. What is not known starts as zero, a zero of the simulation and not of the project. `access`, `constant`: the file does not say, so nobody may access it, or write it |
+
+A tag of a program is served as `Program:Main.Speed`, which 1756-PM020H says a
+client does not reach and the independent implementations do.
+
+### Simulated layout
+
+An L5X file has no offsets, and no document has the rules for them. `Rules`
+returns those used here, each with the example of the manual or the recording
+it was found in; `Layouts` returns the result for each type. They give back,
+octet for octet, both complete examples of 1756-PM020H, the ten types in the
+recorded download to a 1756-L61, and are not claimed beyond that. **A member
+that no example shows is refused, with every type and tag that contains it**:
+
+| Placed | Not placed |
+|---|---|
+| BOOLs in a hidden SINT; single SINT, INT, DINT, REAL; arrays of them; arrays of BOOL (multiples of 32) | LINT, LREAL, USINT, UINT, UDINT, ULINT, dates and times as members |
+| A single user-defined structure, STRING, TIMER or COUNTER in a structure | An array of structures or STRINGs in a structure; CONTROL and other predefined types; types of modules and Add-On Instructions |
+| | An INT directly after a single SINT at a multiple of 4, which is also where BOOLs end; an array of INT after an odd number of single INTs; an array of SINT that would not start at a multiple of 4 |
+
+As a tag of its own each atomic type but dates and times is served, and an
+array of a type with a layout. A template's number and its handle are of
+the simulation: how a controller calculates a handle is not known.
+
+### Scenarios
+
+A scenario sets values at given times, in place of the logic:
+
+```go
+player, err := sim.Play(logixsim.Scenario{
+	Steps:  []logixsim.Step{{At: 0, Set: start}, {At: 10 * time.Second, Set: full}},
+	Repeat: time.Minute,
+})
+err = player.Advance(10 * time.Second) // a test: no waiting, the same each time
+err = player.Run(ctx)                  // or in real time
+```
+
+`Play` checks every step first: the names, the types, and that no constant is
+written. All values of a step change together. A scenario can set a tag that no
+client may access, as logic can. A name is that of the emulation: an element
+of an array of BOOL is a bit of a DWORD (`Flags[1].5` for the BOOL 37).
+
 ## Limits
 
 A file is untrusted input. `Limits` bounds its size, depth, records, names

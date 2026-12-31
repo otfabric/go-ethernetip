@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"sort"
@@ -350,8 +351,22 @@ func (ts *TagServer) leastMember(t *Template) ExternalAccess {
 // it. A controller does not tell a client the access of a member, and neither
 // does the emulation.
 func (ts *TagServer) SetMemberAccess(id uint16, member string, a ExternalAccess) error {
-	if a < AccessReadWrite || a > AccessNone {
-		return fmt.Errorf("%w: external access %d", ethernetip.ErrInvalidOption, a)
+	return ts.SetAllMemberAccess(id, map[string]ExternalAccess{member: a})
+}
+
+// SetAllMemberAccess is [TagServer.SetMemberAccess] for several members of a
+// template, by name, in one step: all of them or, with an error, none.
+func (ts *TagServer) SetAllMemberAccess(id uint16, access map[string]ExternalAccess) error {
+	lower := make(map[string]ExternalAccess, len(access))
+	for _, member := range slices.Sorted(maps.Keys(access)) {
+		a, key := access[member], strings.ToLower(member)
+		if a < AccessReadWrite || a > AccessNone {
+			return fmt.Errorf("%w: external access %d", ethernetip.ErrInvalidOption, a)
+		}
+		if _, ok := lower[key]; ok {
+			return fmt.Errorf("%w: member %q twice", ethernetip.ErrInvalidOption, member)
+		}
+		lower[key] = a
 	}
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
@@ -363,23 +378,27 @@ func (ts *TagServer) SetMemberAccess(id uint16, member string, a ExternalAccess)
 	if before == nil {
 		before = slices.Repeat([]ExternalAccess{AccessReadWrite}, len(t.Members))
 	}
-	access, found := slices.Clone(before), false
+	after, found := slices.Clone(before), map[string]bool{}
 	for i := range t.Members {
-		if strings.EqualFold(t.Members[i].Name, member) {
-			access[i], found = a, true
+		key := strings.ToLower(t.Members[i].Name)
+		if a, ok := lower[key]; ok {
+			after[i], found[key] = a, true
 		}
 	}
-	switch {
-	case !found:
-		return fmt.Errorf("%w: template %q has no member %q", ethernetip.ErrInvalidOption, t.Name, member)
-	case slices.Equal(access, before):
+	for _, member := range slices.Sorted(maps.Keys(lower)) {
+		if !found[member] {
+			return fmt.Errorf("%w: template %q has no member %q", ethernetip.ErrInvalidOption, t.Name, member)
+		}
+	}
+	if slices.Equal(after, before) {
 		return nil
 	}
-	ts.members[id] = access
-	for _, id := range ts.order {
+	ts.members[id] = after
+	// A template stands after those it contains: none before this one has it.
+	for _, id := range ts.order[slices.Index(ts.order, id):] {
 		ts.whole[id] = ts.leastMember(ts.templates[id])
 	}
-	ts.changed("member access", id, strings.ToLower(member), a)
+	ts.changed("member access", id, after)
 	return nil
 }
 

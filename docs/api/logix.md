@@ -1003,6 +1003,14 @@ SetAll sets several values in one step, in their order: a request sees all of th
 
 A client that reads several tags still asks for each on its own: a call between two of its reads gives it values from before and after.
 
+#### func (TagServer) SetAllMemberAccess
+
+```go
+func (ts *TagServer) SetAllMemberAccess(id uint16, access map[string]ExternalAccess) error
+```
+
+SetAllMemberAccess is [TagServer.SetMemberAccess](#func-tagserver-setmemberaccess) for several members of a template, by name, in one step: all of them or, with an error, none.
+
 #### func (TagServer) SetConstant
 
 ```go

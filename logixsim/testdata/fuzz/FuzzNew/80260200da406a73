@@ -1,0 +1,2 @@
+go test fuzz v1
+string("<RSLogix5000Content SchemaRevision=\"1.0\"SoftwareRevision=\"35.00\"ContainsContext=\"false\"><Controller><Programs><Program Name=\"A\"><Tags><Tag Name=\"0\"TagType=\"Base\"DataType=\"STRING\"A0000000000000=\"0000000000\"><Data A00000=\"000000\"></Data></Tag></Tags></Program></Programs></Controller></RSLogix5000Content>")

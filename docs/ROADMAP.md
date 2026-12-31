@@ -199,7 +199,12 @@ What M2 does not do, open and not covered by any figure:
     In v0.24.0. Left out: the bit position of a BOOL tag and a member by
     its number, which no client has needed so far
     ([recorded gaps](GAP-ANALYSIS.md#7-what-wireshark-dissects-and-the-library-does-not)).
-12. Twin: project, simulated layout, scenarios, clock (L12).
+12. Twin: project, simulated layout, scenarios, clock (L12). Package
+    `logixsim`, in v0.24.0
+    ([docs/L5X.md](L5X.md#simulated-controller)). Left out for want of
+    evidence: 64-bit and unsigned members, arrays of structures in a
+    structure, an INT directly after BOOLs. Who may connect is for
+    point 14, which names the clients.
 13. Faults: refused, late, lost answer, connection lost, restart, a
     second project (L12).
 14. ethernetipctl: `adapter --project --scenario --check`, admission of

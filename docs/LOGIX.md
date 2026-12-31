@@ -201,6 +201,7 @@ octets of an element as attribute 7, as recorded controllers do.
 that type. A structure with a member that is not read/write, at any depth,
 cannot be written as a whole, and one with a member of `AccessNone` cannot
 be read as a whole (1756-PM020H, page 33); its other members can.
+`SetAllMemberAccess` sets several members of a template in one step.
 `SetConstant` makes a tag one that no client writes.
 
 What a controller answers for a refused access is not in 1756-PM020H: 0x0F
@@ -229,6 +230,9 @@ afterwards, keeps its program name, checks and limits, and may be filled
 again; its checks and `OnWrite` do not come along. The connections stay, and a client that kept instance numbers may
 reach another tag with them: what a controller does with either is not
 documented.
+
+A project from an L5X file fills a `TagServer` by itself:
+[Simulated controller](L5X.md#simulated-controller).
 
 Class 0xAC is served: every tag, alias, template, access and constant that
 is added or changed, and `Replace`, gives it other values (`ChangeMark`), so
