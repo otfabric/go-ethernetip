@@ -3,6 +3,7 @@
 package scanner
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -29,7 +30,7 @@ func bigOwner(rpi time.Duration) IOConfig {
 // several connection timeouts, stores each new output, and counts what
 // OnWrite missed. Once released, OnWrite sees the latest output.
 func TestBlockedOnWriteTimesOutNothing(t *testing.T) {
-	testenv.Undisturbed(t, 80*time.Millisecond, func(t testing.TB) {
+	testenv.Undisturbed(t, 80*time.Millisecond, func(t *testenv.Attempt) {
 		a := startAdapter(t, "127.0.0.1:0")
 		entered := make(chan struct{})
 		release, free := gate(t)
@@ -49,6 +50,7 @@ func TestBlockedOnWriteTimesOutNothing(t *testing.T) {
 		})
 		s := newScanner(t, dial(t, a.addr))
 		const rpi = 5 * time.Millisecond
+		alive := t.Timed() // the two connections
 		blocked, err := s.Open(ctxT(t), expiring(rpi))
 		if err != nil {
 			t.Fatal(err)
@@ -65,25 +67,29 @@ func TestBlockedOnWriteTimesOutNothing(t *testing.T) {
 		// Each connection times out after 64 RPIs without data: wait for
 		// three timeouts' worth of datagrams at the target on both.
 		const datagrams = 3 * 64
-		start := [2]uint64{}
-		for i, io := range []*IO{blocked, other} {
-			st, _ := a.srv.IOStats(io.Info().OTConnID)
-			start[i] = st.Received
-		}
-		eventually(t, testenv.LeakWait, "datagrams at the target", func() bool {
-			for i, io := range []*IO{blocked, other} {
-				st, ok := a.srv.IOStats(io.Info().OTConnID)
-				if !ok || st.Received < start[i]+datagrams {
-					return false
+		// received is the lesser of the datagrams received on the two.
+		var received uint64
+		check := func() {
+			t.Helper()
+			least := uint64(math.MaxUint64)
+			for _, io := range []*IO{blocked, other} {
+				if st := io.State(); st != ethernetip.StateConnected {
+					alive.Fatalf("state %v while OnWrite blocks", st)
 				}
+				st, ok := a.srv.IOStats(io.Info().OTConnID)
+				if !ok {
+					alive.Fatalf("the target timed out a connection while OnWrite blocks")
+				}
+				least = min(least, st.Received)
 			}
-			return true
-		})
-		for _, io := range []*IO{blocked, other} {
-			if st := io.State(); st != ethernetip.StateConnected {
-				t.Fatalf("state %v while OnWrite blocks", st)
+			if least > received {
+				received = least
+				alive.Progress()
 			}
 		}
+		check()
+		end := received + datagrams
+		eventually(t, testenv.LeakWait, "datagrams at the target", func() bool { check(); return received >= end })
 		if n := len(a.srv.Connections()); n != 2 {
 			t.Fatalf("%d connections at the target, want 2", n)
 		}
@@ -95,7 +101,7 @@ func TestBlockedOnWriteTimesOutNothing(t *testing.T) {
 			if err := blocked.SetOutput(want); err != nil {
 				t.Fatal(err)
 			}
-			eventually(t, testenv.LeakWait, "the output stored at the target", func() bool { return string(a.out.Data()) == string(want) })
+			eventually(t, testenv.LeakWait, "the output stored at the target", func() bool { check(); return string(a.out.Data()) == string(want) })
 		}
 		if n := a.out.Superseded(); n < 2 {
 			t.Fatalf("%d outputs counted as superseded, want at least 2", n)

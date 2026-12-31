@@ -25,7 +25,7 @@ import (
 // data and do not time out; the data that arrived meanwhile is delivered
 // once, the latest, with the number of datagrams it replaced.
 func TestBlockedOnDataKeepsConnections(t *testing.T) {
-	testenv.Undisturbed(t, 125*time.Millisecond, func(t testing.TB) {
+	testenv.Undisturbed(t, 125*time.Millisecond, func(t *testenv.Attempt) {
 		e := listen(t)
 		p := newPeer(t, e.LocalAddr())
 		// The timeout must leave room for a shared runner's stalls: a round
@@ -41,6 +41,7 @@ func TestBlockedOnDataKeepsConnections(t *testing.T) {
 		}
 		slow := make(chan delivery, 4)
 		var first sync.Once
+		alive := t.Timed() // a and b
 		a := open(t, e, Config{Class: 1, ConsumedID: 0x60, ConsumeFormat: FormatModeless, ConsumeSize: 1, Timeout: timeout,
 			OnData: func(b []byte, _ bool, missed uint64) {
 				first.Do(func() { close(entered); <-release })
@@ -59,13 +60,13 @@ func TestBlockedOnDataKeepsConnections(t *testing.T) {
 		for i := range rounds {
 			p.send(0x60, uint32(i+2), []byte{byte(i + 2), 0, byte(i + 2)})
 			p.send(0x61, uint32(i+1), []byte{byte(i + 1), 0, byte(i + 1)})
-			if v := received(t, got, "data while another connection's OnData blocks"); v != byte(i+1) {
+			if v := receivedAlive(t, alive, b, got, "data while another connection's OnData blocks"); v != byte(i+1) {
 				t.Fatalf("OnData got %d, want %d", v, i+1)
 			}
 			time.Sleep(timeout / 4)
 		}
 		if a.TimedOut() || b.TimedOut() {
-			t.Fatalf("timed out while OnData blocked: %v, %v", a.TimedOut(), b.TimedOut())
+			alive.Fatalf("timed out while OnData blocked: %v, %v", a.TimedOut(), b.TimedOut())
 		}
 		waitFor(t, "the datagrams received", func() bool { return a.Stats().Received == rounds+1 })
 		free()

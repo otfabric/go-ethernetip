@@ -525,25 +525,29 @@ func TestFirstTimeout(t *testing.T) {
 }
 
 func TestTrafficKeepsAlive(t *testing.T) {
-	testenv.Undisturbed(t, 50*time.Millisecond, func(t testing.TB) {
+	testenv.Undisturbed(t, 50*time.Millisecond, func(t *testenv.Attempt) {
 		e := listen(t)
 		p := newPeer(t, e.LocalAddr())
 		var got dataLog
+		alive := t.Timed()
 		c := open(t, e, Config{Class: 1, ConsumedID: 1, ConsumeFormat: FormatModeless, ConsumeSize: 1,
 			Timeout: 200 * time.Millisecond, consume: got.onData})
-		// Datagrams over about three timeouts, each well within one.
-		end := time.Now().Add(600 * time.Millisecond)
-		for seq := uint32(1); time.Now().Before(end); seq++ {
+		// Datagrams over three timeouts or more, each well within one:
+		// counted, as a stall would use up a time.
+		for seq := uint32(1); seq <= 60; seq++ {
 			p.send(1, seq, []byte{byte(seq), byte(seq >> 8), 1})
-			waitFor(t, "data", func() bool { return got.n() == int(seq) })
-			if c.TimedOut() {
-				t.Fatal("timed out despite traffic")
-			}
+			waitFor(t, "data", func() bool {
+				if c.TimedOut() {
+					alive.Fatal("timed out despite traffic")
+				}
+				return got.n() == int(seq)
+			})
+			alive.Progress()
 			time.Sleep(10 * time.Millisecond) // pacing of the producer, not a wait
 		}
 		select {
 		case <-c.Done():
-			t.Fatal("closed despite traffic")
+			alive.Fatal("closed despite traffic")
 		default:
 		}
 	})

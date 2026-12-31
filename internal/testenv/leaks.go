@@ -148,7 +148,7 @@ func stacks() []string {
 	all := strings.Split(string(buf), "\n\n")
 	// The first is the caller's.
 	return slices.DeleteFunc(all[1:], func(s string) bool {
-		return strings.Contains(s, "testenv.undisturbed(") || strings.Contains(s, "testenv.watchStalls.func1(")
+		return strings.Contains(s, "testenv.undisturbed(") || strings.Contains(s, "testenv.(*stallWatch).watch(")
 	})
 }
 

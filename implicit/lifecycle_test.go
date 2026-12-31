@@ -192,7 +192,7 @@ func TestCloseWaitsForOnDataWithinBound(t *testing.T) {
 	for _, endpoint := range []bool{false, true} {
 		for _, inTime := range []bool{false, true} {
 			t.Run(fmt.Sprintf("endpoint %v, returns in time %v", endpoint, inTime), func(t *testing.T) {
-				testenv.Undisturbed(t, bound/4, func(t testing.TB) {
+				testenv.Undisturbed(t, bound/4, func(t *testenv.Attempt) {
 					e := listen(t, WithCloseTimeout(bound))
 					p := newPeer(t, e.LocalAddr())
 					entered, release := make(chan struct{}), make(chan struct{})
@@ -212,7 +212,12 @@ func TestCloseWaitsForOnDataWithinBound(t *testing.T) {
 					// Data that arrives meanwhile waits in the mailbox.
 					p.send(0x41, 2, []byte{2, 0, 8})
 					waitFor(t, "the second datagram", func() bool { return c.Stats().Received == 2 })
+					// Whether OnData returns within the bound depends on time; what
+					// happens past the bound does not.
+					took := t.Timed()
+					inBound := testing.TB(t)
 					if inTime {
+						inBound = took
 						time.AfterFunc(bound/4, unblock)
 					}
 					start := time.Now()
@@ -224,6 +229,7 @@ func TestCloseWaitsForOnDataWithinBound(t *testing.T) {
 						c.Close()
 					}
 					el := time.Since(start)
+					took.End()
 					want := uint64(1)
 					if inTime {
 						want = 0
@@ -231,10 +237,10 @@ func TestCloseWaitsForOnDataWithinBound(t *testing.T) {
 						t.Errorf("Close returned after %v, bound %v", el, bound)
 					}
 					if n, r := e.Abandoned(), e.AbandonedRunning(); n != want || r != want {
-						t.Errorf("Abandoned = %d, AbandonedRunning = %d, want %d", n, r, want)
+						inBound.Errorf("Abandoned = %d, AbandonedRunning = %d, want %d", n, r, want)
 					}
 					if n := c.Abandoned(); n != want {
-						t.Errorf("Connection.Abandoned = %d, want %d", n, want)
+						inBound.Errorf("Connection.Abandoned = %d, want %d", n, want)
 					}
 					_ = e.Close() // the receiving goroutine ends
 					if !inTime {
@@ -250,7 +256,7 @@ func TestCloseWaitsForOnDataWithinBound(t *testing.T) {
 						wantCalls, wantDiscarded = 2, 0
 					}
 					if n, d := calls.Load(), c.Stats().Discarded; n != wantCalls || d != wantDiscarded {
-						t.Errorf("OnData called %d times, %d discarded; want %d and %d", n, d, wantCalls, wantDiscarded)
+						inBound.Errorf("OnData called %d times, %d discarded; want %d and %d", n, d, wantCalls, wantDiscarded)
 					}
 				})
 			})

@@ -448,7 +448,7 @@ func (d *stallDialer) DialContext(ctx context.Context, network, addr string) (ne
 func TestSessionLostOnWriteFailure(t *testing.T) {
 	for _, auto := range []bool{true, false} {
 		t.Run("auto="+strconv.FormatBool(auto), func(t *testing.T) {
-			testenv.Undisturbed(t, connGrace/4, func(t testing.TB) {
+			testenv.Undisturbed(t, connGrace/4, func(t *testenv.Attempt) {
 				_, addr := startServer(t)
 				d := &stallDialer{}
 				opts := []Option{WithDialer(d)}
@@ -461,14 +461,16 @@ func TestSessionLostOnWriteFailure(t *testing.T) {
 				if _, err := c.Identity(ctx); err != nil {
 					t.Fatal(err)
 				}
+				took := t.Timed() // the reader ends within connGrace
 				d.first.failWrites.Store(true)
 				if _, err := c.Identity(ctx); !errors.Is(err, ethernetip.ErrConnectionLost) {
 					t.Fatalf("request on a broken connection = %v, want ErrConnectionLost", err)
 				}
 				_, err := c.Identity(ctx)
+				took.End()
 				if auto {
 					if err != nil {
-						t.Fatalf("request after the failed write: %v", err)
+						took.Fatalf("request after the failed write: %v", err)
 					}
 					if c.State() != ethernetip.StateConnected {
 						t.Errorf("state %v after reconnecting", c.State())

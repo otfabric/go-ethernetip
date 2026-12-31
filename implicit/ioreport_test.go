@@ -70,7 +70,7 @@ func entered(t testing.TB, ch <-chan struct{}, what string) {
 // of one connection, another connection of the endpoint receives its data
 // for ten of its timeouts and does not time out.
 func TestIOReceivedHookBlocks(t *testing.T) {
-	testenv.Undisturbed(t, 25*time.Millisecond, func(t testing.TB) {
+	testenv.Undisturbed(t, 25*time.Millisecond, func(t *testenv.Attempt) {
 		m := newHeldIO(false)
 		e := listen(t, WithMetrics(m))
 		var free func()
@@ -79,6 +79,7 @@ func TestIOReceivedHookBlocks(t *testing.T) {
 		const timeout = 100 * time.Millisecond
 		open(t, e, Config{Class: 1, ConsumedID: 0x53, ConsumeFormat: FormatModeless, ConsumeSize: 1, Timeout: time.Hour})
 		got := make(chan byte, 64)
+		alive := t.Timed()
 		c := open(t, e, Config{Class: 1, ConsumedID: 0x54, ConsumeFormat: FormatModeless, ConsumeSize: 1, Timeout: timeout,
 			consume: func(b []byte, _ bool) { got <- b[0] }})
 		p.send(0x53, 1, []byte{1, 0, 0})
@@ -86,13 +87,13 @@ func TestIOReceivedHookBlocks(t *testing.T) {
 		const rounds = 10
 		for i := range rounds {
 			p.send(0x54, uint32(i+1), []byte{byte(i + 1), 0, byte(i + 1)})
-			if b := received(t, got, "data while OnIOReceived blocks"); b != byte(i+1) {
+			if b := receivedAlive(t, alive, c, got, "data while OnIOReceived blocks"); b != byte(i+1) {
 				t.Fatalf("OnData got %d, want %d", b, i+1)
 			}
 			time.Sleep(timeout / 4)
 		}
 		if c.TimedOut() {
-			t.Fatal("the connection timed out while OnIOReceived blocked")
+			alive.Fatal("the connection timed out while OnIOReceived blocked")
 		}
 		free()
 		waitFor(t, "the datagrams reported", func() bool { return m.received.Load() == rounds+1 })

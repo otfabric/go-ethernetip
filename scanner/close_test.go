@@ -272,12 +272,13 @@ func TestShutdownClosesConnectionsWithinOneBound(t *testing.T) {
 	const n, bound = 10, 100 * time.Millisecond
 	for _, shutdown := range []bool{false, true} {
 		t.Run(map[bool]string{false: "Close", true: "Shutdown"}[shutdown], func(t *testing.T) {
-			testenv.Undisturbed(t, bound, func(t testing.TB) {
+			testenv.Undisturbed(t, bound, func(t *testenv.Attempt) {
 				f := newFakeTarget(t, func(fo cip.ForwardOpen) (cip.ForwardOpenReply, []encap.Item) { return okReply(fo), nil })
 				s := newScanner(t, dial(t, f.ln.Addr().String()), WithCloseTimeout(bound))
 				release, free := gate(t)
 				timingOut(t, s, n, release)
 				name := map[bool]string{false: "Close", true: "Shutdown"}[shutdown]
+				took := t.Timed()
 				start := time.Now()
 				done := make(chan error, 1)
 				go func() {
@@ -295,13 +296,15 @@ func TestShutdownClosesConnectionsWithinOneBound(t *testing.T) {
 					t.Logf("returned once released: %v", <-done)
 					t.Fatalf("%s has not returned 3s after it was called while %d OnState calls block (WithCloseTimeout %v)", name, n, bound)
 				}
+				el := time.Since(start)
+				took.End()
 				if shutdown && (!errors.Is(err, ethernetip.ErrClosed) || !errors.Is(err, context.DeadlineExceeded)) {
 					t.Errorf("Shutdown = %v, want ErrClosed and DeadlineExceeded", err)
 				} else if !shutdown && err != nil {
 					t.Errorf("Close = %v", err)
 				}
-				if el := time.Since(start); el > 6*bound {
-					t.Errorf("%s took %v to close %d connections whose OnState blocks, want one bound (WithCloseTimeout %v)", name, el, n, bound)
+				if el > 6*bound {
+					took.Errorf("%s took %v to close %d connections whose OnState blocks, want one bound (WithCloseTimeout %v)", name, el, n, bound)
 				}
 				if a := s.Abandoned(); a != n {
 					t.Errorf("Abandoned = %d, want %d", a, n)

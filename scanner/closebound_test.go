@@ -107,7 +107,7 @@ func TestCloseRunsNoClientHookOnItsCaller(t *testing.T) {
 // the Forward_Closes go out together, under one deadline, not one after
 // the other each under the client's timeout.
 func TestShutdownForwardClosesWithinOneBound(t *testing.T) {
-	testenv.Undisturbed(t, 100*time.Millisecond, func(t testing.TB) {
+	testenv.Undisturbed(t, 100*time.Millisecond, func(t *testenv.Attempt) {
 		const bound = 100 * time.Millisecond
 		var armed atomic.Bool
 		release := make(chan struct{})
@@ -140,12 +140,14 @@ func TestShutdownForwardClosesWithinOneBound(t *testing.T) {
 			}
 		}
 		armed.Store(true)
+		took := t.Timed()
 		start := time.Now()
 		err = s.Shutdown(context.Background())
 		el := time.Since(start)
+		took.End()
 		unblock()
 		if el > 400*time.Millisecond {
-			t.Fatalf("Shutdown(context.Background()) with WithCloseTimeout %v and 3 unanswered Forward_Closes took %v (= %v)", bound, el, err)
+			took.Fatalf("Shutdown(context.Background()) with WithCloseTimeout %v and 3 unanswered Forward_Closes took %v (= %v)", bound, el, err)
 		}
 		eventually(t, testenv.LeakWait, "AbandonedRunning 0", func() bool { return s.AbandonedRunning() == 0 })
 	})

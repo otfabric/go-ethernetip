@@ -43,15 +43,20 @@ func (m *heldDrops) OnIODropped(net.Addr, string) {
 	})
 }
 
-func received(t testing.TB, ch <-chan byte, what string) byte {
+// receivedAlive returns the next value of ch, which c delivers to; that c
+// does not time out meanwhile is what alive measures.
+func receivedAlive(t testing.TB, alive *testenv.Timed, c *Connection, ch <-chan byte, what string) byte {
 	t.Helper()
 	select {
+	case <-c.Done():
+		alive.Fatalf("the connection timed out, waiting for %s", what)
 	case b := <-ch:
+		alive.Progress()
 		return b
 	case <-time.After(testenv.LeakWait):
 		t.Fatalf("%s not delivered", what)
-		return 0
 	}
+	return 0
 }
 
 // TestDropHookBlocks (C1): while OnIODropped blocks, an established
@@ -59,7 +64,7 @@ func received(t testing.TB, ch <-chan byte, what string) byte {
 // datagrams dropped meanwhile are counted; once the hook returns, they are
 // reported by fewer calls than drops.
 func TestDropHookBlocks(t *testing.T) {
-	testenv.Undisturbed(t, 25*time.Millisecond, func(t testing.TB) {
+	testenv.Undisturbed(t, 25*time.Millisecond, func(t *testenv.Attempt) {
 		m := newHeldDrops()
 		e := listen(t, WithMetrics(m))
 		var free func()
@@ -67,6 +72,7 @@ func TestDropHookBlocks(t *testing.T) {
 		p := newPeer(t, e.LocalAddr())
 		got := make(chan byte, 64)
 		const timeout = 100 * time.Millisecond
+		alive := t.Timed()
 		c := open(t, e, Config{Class: 1, ConsumedID: 0x54, ConsumeFormat: FormatModeless, ConsumeSize: 1, Timeout: timeout,
 			consume: func(b []byte, _ bool) { got <- b[0] }})
 		p.send(0x99, 1, []byte{1, 0, 0})
@@ -79,13 +85,13 @@ func TestDropHookBlocks(t *testing.T) {
 		for i := range rounds {
 			p.send(0x99, uint32(i+2), []byte{1, 0, 0}) // dropped while the hook blocks
 			p.send(0x54, uint32(i+1), []byte{byte(i + 1), 0, byte(i + 1)})
-			if b := received(t, got, "data while OnIODropped blocks"); b != byte(i+1) {
+			if b := receivedAlive(t, alive, c, got, "data while OnIODropped blocks"); b != byte(i+1) {
 				t.Fatalf("OnData got %d, want %d", b, i+1)
 			}
 			time.Sleep(timeout / 4)
 		}
 		if c.TimedOut() {
-			t.Fatal("the connection timed out while OnIODropped blocked")
+			alive.Fatal("the connection timed out while OnIODropped blocked")
 		}
 		waitFor(t, "the drops counted", func() bool { return e.Stats().UnknownConnection == rounds+1 })
 		free()

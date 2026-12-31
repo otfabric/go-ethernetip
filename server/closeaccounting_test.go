@@ -142,7 +142,7 @@ func TestShutdownAccountsForPendingOnWrite(t *testing.T) {
 		{"past the bound: counted", 100 * time.Millisecond, 400 * time.Millisecond},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			testenv.Undisturbed(t, 50*time.Millisecond, func(t testing.TB) {
+			testenv.Undisturbed(t, 50*time.Millisecond, func(t *testenv.Attempt) {
 				s, err := New(WithCloseTimeout(tc.bound))
 				if err != nil {
 					t.Fatal(err)
@@ -161,6 +161,7 @@ func TestShutdownAccountsForPendingOnWrite(t *testing.T) {
 				a.writeIO(nil, []byte{1, 0, 0, 0}, true)
 				<-entered
 				a.writeIO(nil, []byte{2, 0, 0, 0}, true)
+				took := t.Timed() // the bound of Shutdown and the hold
 				done := make(chan struct{})
 				go func() { defer close(done); _ = s.Shutdown(context.Background()) }()
 				time.Sleep(tc.hold)
@@ -170,9 +171,10 @@ func TestShutdownAccountsForPendingOnWrite(t *testing.T) {
 				case <-time.After(testenv.LeakWait):
 					t.Fatal("Shutdown has not returned")
 				}
+				took.End()
 				if tc.bound > tc.hold {
 					if got.Load() != 2 || a.Discarded() != 0 || s.Abandoned() != 0 {
-						t.Fatalf("the write waiting for OnWrite when Shutdown began: last delivered %d, Discarded %d, Abandoned %d; want 2, 0, 0",
+						took.Fatalf("the write waiting for OnWrite when Shutdown began: last delivered %d, Discarded %d, Abandoned %d; want 2, 0, 0",
 							got.Load(), a.Discarded(), s.Abandoned())
 					}
 					return
@@ -182,7 +184,7 @@ func TestShutdownAccountsForPendingOnWrite(t *testing.T) {
 					time.Sleep(time.Millisecond)
 				}
 				if a.Discarded() != 1 || s.Abandoned() != 1 || got.Load() != 1 {
-					t.Fatalf("past the bound: Discarded %d, Abandoned %d, last delivered %d; want 1, 1, 1",
+					took.Fatalf("past the bound: Discarded %d, Abandoned %d, last delivered %d; want 1, 1, 1",
 						a.Discarded(), s.Abandoned(), got.Load())
 				}
 			})
@@ -266,7 +268,7 @@ func (m *blockedDrop) OnIODropped(net.Addr, string) {
 // that wait: their lanes deliver them on goroutines of their own meanwhile,
 // and none is dropped.
 func TestSecurityEventsNotHeldByBlockedShutdownConsumer(t *testing.T) {
-	testenv.Undisturbed(t, 100*time.Millisecond, func(t testing.TB) {
+	testenv.Undisturbed(t, 100*time.Millisecond, func(t *testenv.Attempt) {
 		m := &blockedDrop{entered: make(chan struct{}), release: make(chan struct{})}
 		var reported atomic.Int64
 		var once sync.Once
@@ -295,11 +297,13 @@ func TestSecurityEventsNotHeldByBlockedShutdownConsumer(t *testing.T) {
 		}
 		p.send(encap.CommandListServices)
 		p.answered("discovery")
+		took := t.Timed() // the events have the bound of Shutdown
 		if !returnsWithin(testenv.LeakWait, func() { _ = s.Shutdown(context.Background()) }) {
 			t.Fatalf("Shutdown has not returned after %v", testenv.LeakWait)
 		}
+		took.End()
 		if r, d := reported.Load(), s.DroppedEvents(); r != queued+1 || d != 0 {
-			t.Fatalf("%d security events made while OnIODropped blocks; %d reported, %d dropped, want all reported",
+			took.Fatalf("%d security events made while OnIODropped blocks; %d reported, %d dropped, want all reported",
 				queued+1, r, d)
 		}
 	})

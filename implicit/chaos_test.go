@@ -76,7 +76,7 @@ func lossy(seed int64, drop, dup, reorder float64, off *atomic.Bool) func([]byte
 // consumer never takes an older value for a newer one, and the data
 // converges once the network behaves.
 func TestChaosExchange(t *testing.T) {
-	testenv.Undisturbed(t, 125*time.Millisecond, func(t testing.TB) {
+	testenv.Undisturbed(t, 125*time.Millisecond, func(t *testenv.Attempt) {
 		seed := chaosSeed(t)
 		a, b := listen(t), listen(t)
 		var off atomic.Bool
@@ -92,7 +92,18 @@ func TestChaosExchange(t *testing.T) {
 		}
 		var gotMu sync.Mutex
 		var got []uint32
+		// Checked at the end of every attempt, however it ends.
+		t.Cleanup(func() {
+			gotMu.Lock()
+			defer gotMu.Unlock()
+			for i := 1; i < len(got); i++ {
+				if got[i] < got[i-1] {
+					t.Fatalf("value %d after %d: an old datagram was taken for new", got[i], got[i-1])
+				}
+			}
+		})
 		var timeouts atomic.Int32
+		alive := t.Timed() // the connection, in both directions
 		cb, err := b.Open(Config{Class: 1, ConsumedID: 1, ConsumeSize: 4, Timeout: 500 * time.Millisecond,
 			ProducedID: 2, Destination: a.LocalAddr(), ProduceRPI: 2 * time.Millisecond, ProduceSize: 4,
 			consume: func(d []byte, _ bool) {
@@ -113,7 +124,19 @@ func TestChaosExchange(t *testing.T) {
 		}
 		defer ca.Close()
 
+		var na, nb uint64 // received
+		check := func() {
+			t.Helper()
+			if n := timeouts.Load(); n != 0 {
+				alive.Fatalf("%d timeouts", n)
+			}
+			if a, b := ca.Stats().Received, cb.Stats().Received; a > na && b > nb {
+				na, nb = a, b
+				alive.Progress()
+			}
+		}
 		for range 150 {
+			check()
 			mu.Lock()
 			counter++
 			mu.Unlock()
@@ -125,6 +148,7 @@ func TestChaosExchange(t *testing.T) {
 		mu.Unlock()
 		deadline := time.Now().Add(5 * time.Second)
 		for {
+			check()
 			gotMu.Lock()
 			n := len(got)
 			last := uint32(0)
@@ -140,16 +164,9 @@ func TestChaosExchange(t *testing.T) {
 			}
 			time.Sleep(5 * time.Millisecond)
 		}
-		if n := timeouts.Load(); n != 0 {
-			t.Fatalf("%d timeouts", n)
-		}
+		check()
 		gotMu.Lock()
 		defer gotMu.Unlock()
-		for i := 1; i < len(got); i++ {
-			if got[i] < got[i-1] {
-				t.Fatalf("value %d after %d: an old datagram was taken for new", got[i], got[i-1])
-			}
-		}
 		st := cb.Stats()
 		if st.Dropped == 0 && st.Duplicates == 0 {
 			t.Fatalf("no faults observed: %+v", st)
