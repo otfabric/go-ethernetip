@@ -325,6 +325,13 @@ func (d *decoder) value(typ string, n, depth int) Value {
 		d.delim('[')
 		v := Value{Parts: make([]Value, 0, min(n, 1024))}
 		for d.err == nil && !d.is(json.Delim(']')) {
+			if len(v.Parts) == cap(v.Parts) && len(v.Parts) < n {
+				// Twice what was read, and never more than there can be: append
+				// alone would copy a long array many times.
+				more := make([]Value, len(v.Parts), min(n, 2*len(v.Parts)))
+				copy(more, v.Parts)
+				v.Parts = more
+			}
 			v.Parts = append(v.Parts, d.value(typ, 0, depth+1))
 		}
 		return v
