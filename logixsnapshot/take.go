@@ -48,26 +48,30 @@ type Options struct {
 // [logix.ErrChanged] when the tags of the controller, its identity or the
 // connection changed meanwhile.
 //
+// That the connection was opened again is seen only when d has the methods
+// Session and LocalAddr of a [client.Client]. A [client.Conn] ends with its
+// session. Any other d can connect again unseen.
+//
 // A structure is read in one request where 1756-PM020H allows that, and
 // otherwise member by member: a predefined or Add-On type, one that contains
 // such a type, and one with a member without external access. The values are
 // not of one instant, and those of a structure need not be either.
 func Take(ctx context.Context, d client.Doer, opts Options) (*Snapshot, error) {
-	s, err := take(ctx, d, opts)
+	s, err := take(ctx, d, opts, newClock())
 	if err != nil {
 		return nil, fmt.Errorf("logixsnapshot: %w", err)
 	}
 	return s, nil
 }
 
-func take(ctx context.Context, d client.Doer, opts Options) (*Snapshot, error) {
+func take(ctx context.Context, d client.Doer, opts Options, clock clock) (*Snapshot, error) {
 	if d == nil || len(opts.Tags) == 0 {
 		return nil, fmt.Errorf("%w: %d tags of a controller", ethernetip.ErrInvalidOption, len(opts.Tags))
 	}
 	if len(opts.Tags) > MaxTags {
 		return nil, fmt.Errorf("%w: %d tags", ErrLimit, len(opts.Tags))
 	}
-	c := &collector{d: d, opts: opts.Client, lists: map[string]*list{}, structures: map[uint16]*structure{}, named: map[string]*structure{}}
+	c := &collector{d: d, clock: clock, opts: opts.Client, lists: map[string]*list{}, structures: map[uint16]*structure{}, named: map[string]*structure{}}
 	var wanted []*wantedTag
 	for _, name := range opts.Tags {
 		p, err := logix.ParseTag(name)
@@ -95,7 +99,7 @@ func take(ctx context.Context, d client.Doer, opts Options) (*Snapshot, error) {
 	if c.lc, err = logix.New(d, append(slices.Clone(opts.Client), logix.WithExternalAccess())...); err != nil {
 		return nil, err
 	}
-	s := &Snapshot{Started: now()}
+	s := &Snapshot{Started: clock.now()}
 	link := linkOf(d)
 	if s.Controller, err = c.identity(ctx); err != nil {
 		return nil, err
@@ -116,7 +120,7 @@ func take(ctx context.Context, d client.Doer, opts Options) (*Snapshot, error) {
 		if err := c.find(ctx, w); err != nil {
 			return nil, err
 		}
-		w.tag.From, w.tag.To = s.Started, later()
+		w.tag.From, w.tag.To = s.Started, clock.later()
 	}
 	for _, w := range wanted {
 		if report != nil {
@@ -129,7 +133,7 @@ func take(ctx context.Context, d client.Doer, opts Options) (*Snapshot, error) {
 	if err := c.unchanged(ctx, s, before, markErr == nil, link); err != nil {
 		return nil, err
 	}
-	s.Finished = later()
+	s.Finished = clock.later()
 	if s.Types, err = c.types(wanted); err != nil {
 		return nil, err
 	}
@@ -137,17 +141,32 @@ func take(ctx context.Context, d client.Doer, opts Options) (*Snapshot, error) {
 		s.Tags = append(s.Tags, w.tag)
 	}
 	// What Take returns can be written.
-	if _, err := s.encode(); err != nil {
+	if err := s.valid(); err != nil {
 		return nil, err
 	}
 	return s, nil
 }
 
-// now is the time in the resolution of the file, without the monotonic clock.
-func now() time.Time { return time.Now().UTC().Truncate(time.Microsecond) }
+// clock gives the times of one snapshot. The clock of the computer can be set
+// while the tags are read, back as well as forward: it is read once, and what
+// passed since is measured by one that nobody can set.
+type clock struct {
+	started time.Time            // by the clock of the computer
+	passed  func() time.Duration // since then; never less than before
+}
+
+func newClock() clock {
+	t := time.Now()
+	return clock{t.Round(0).UTC(), func() time.Duration { return time.Since(t) }}
+}
+
+// now is the time in the resolution of the file.
+func (c clock) now() time.Time { return inFile(c.started.Add(c.passed())) }
 
 // later is now rounded up: a time after what just ended.
-func later() time.Time { return time.Now().UTC().Add(time.Microsecond - 1).Truncate(time.Microsecond) }
+func (c clock) later() time.Time {
+	return inFile(c.started.Add(c.passed() + time.Microsecond - 1))
+}
 
 // nameOf writes the name of a path in the one form that the file has.
 func nameOf(p cip.Path) string {
@@ -177,6 +196,15 @@ func nameOf(p cip.Path) string {
 		}
 	}
 	return b.String()
+}
+
+// nameAfter is what a path adds to the name of a tag.
+func nameAfter(rest cip.Path) string {
+	s := nameOf(rest)
+	if s != "" && s[0] != '[' {
+		return "." + s
+	}
+	return s
 }
 
 // linkOf names the connection that a doer has now. A client that connected
@@ -245,9 +273,10 @@ func refusal(err error) *Unreadable {
 
 // collector reads tags for one snapshot.
 type collector struct {
-	d    client.Doer
-	opts []logix.ClientOption
-	lc   *logix.Client
+	d     client.Doer
+	clock clock
+	opts  []logix.ClientOption
+	lc    *logix.Client
 
 	lists      map[string]*list
 	structures map[uint16]*structure
@@ -472,6 +501,8 @@ func (c *collector) structure(ctx context.Context, id uint16) (*structure, error
 		return st, nil // two structures of one name
 	} else if other == nil {
 		c.named[fold(name)] = st
+	} else {
+		st.name = other.name // it may be in another case
 	}
 	st.whole, st.bad = layoutClear(t, st), nil
 	return st, nil
@@ -551,10 +582,14 @@ func (c *collector) find(ctx context.Context, w *wantedTag) error {
 	if err != nil {
 		return err
 	}
+	rest := path[1:] // what of the name was not looked at yet
 	bad := func(u *Unreadable) error {
+		// The rest of the name stays as the caller wrote it.
+		w.tag.Name += nameAfter(rest)
 		w.tag.Dims, w.tag.Value = nil, Value{Unreadable: u}
 		return nil
 	}
+	w.tag.Name = w.base
 	if l.bad != nil {
 		return bad(l.bad)
 	}
@@ -587,20 +622,20 @@ func (c *collector) find(ctx context.Context, w *wantedTag) error {
 		return bad(u)
 	}
 	for _, d := range dims {
-		if d == 0 || d > MaxValues*32 {
+		if d == 0 || d > maxNumber {
 			return bad(unreadable(CodeSize))
 		}
 		w.tag.Dims = append(w.tag.Dims, int(d))
 	}
 	// Then along the name.
-	for rest := path[1:]; len(rest) > 0; {
+	for len(rest) > 0 {
 		if s, ok := rest[0].(cip.SymbolSegment); ok {
 			if n.st == nil || w.tag.Dims != nil {
-				return c.noMember(w)
+				return bad(unreadable(CodeNoMember))
 			}
 			i := slices.IndexFunc(n.st.fields, func(f field) bool { return fold(f.name) == fold(s.Name) })
 			if i < 0 {
-				return c.noMember(w)
+				return bad(unreadable(CodeNoMember))
 			}
 			f := n.st.fields[i]
 			w.tag.Name += "." + f.name
@@ -611,7 +646,7 @@ func (c *collector) find(ctx context.Context, w *wantedTag) error {
 			continue
 		}
 		if len(rest) < len(w.tag.Dims) || len(w.tag.Dims) == 0 {
-			return c.noMember(w)
+			return bad(unreadable(CodeNoMember))
 		}
 		if n.atom == cip.TypeBOOL {
 			return fmt.Errorf("%w: %q is in an array of BOOL, which is read in words: take the array", ethernetip.ErrInvalidOption, w.given)
@@ -620,7 +655,7 @@ func (c *collector) find(ctx context.Context, w *wantedTag) error {
 		for i, d := range w.tag.Dims {
 			s, ok := rest[i].(cip.LogicalSegment)
 			if !ok || int64(s.Value) >= int64(d) {
-				return c.noMember(w)
+				return bad(unreadable(CodeNoMember))
 			}
 			index[i] = strconv.FormatUint(uint64(s.Value), 10)
 		}
@@ -628,13 +663,6 @@ func (c *collector) find(ctx context.Context, w *wantedTag) error {
 		rest, w.tag.Dims = rest[len(index):], nil
 	}
 	w.node, w.tag.Type = n, n.name
-	return nil
-}
-
-// noMember is for a name that goes on where the tag does not. It has the name
-// that the caller gave.
-func (c *collector) noMember(w *wantedTag) error {
-	w.tag.Name, w.tag.Dims, w.tag.Value = nameOf(w.path), nil, Value{Unreadable: unreadable(CodeNoMember)}
 	return nil
 }
 

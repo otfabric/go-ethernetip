@@ -19,13 +19,16 @@ was not used with a physical one. The API has additions only.
 
 - **logixsnapshot**: a new package. `Take` reads the tags you name, with their
   types and the time of each, and says of every value that it could not read
-  why. When the tags, the identity or the connection change meanwhile there is
-  no snapshot (`logix.ErrChanged`). `Snapshot.Write` and `Parse` have one file
-  format, version 1: JSON in which every value comes back with the same bits,
-  64-bit integers, NaN and infinity included, and one state has one text.
+  why. When the tags or the identity change meanwhile, or the connection as far
+  as the `client.Doer` tells, there is no snapshot (`logix.ErrChanged`). `Snapshot.Write` and `Parse` have one file
+  format, version 1, and one set of checks: JSON in which the logical values of
+  the supported types come back with the same bits, 64-bit integers, NaN and
+  infinity included, and one state has one text. It is no image of the memory of
+  the controller and no protection against manipulation.
   `Compare` tells whether the types agree and whether the values are equal,
   each by itself, and beside them whether the identity and the project
-  fingerprint are the same. See [docs/SNAPSHOT.md](docs/SNAPSHOT.md) and
+  fingerprint are the same. What neither snapshot knows, such as the external
+  access of a tag, is indeterminate and not compatible. See [docs/SNAPSHOT.md](docs/SNAPSHOT.md) and
   [ADR 0003](docs/adr/0003-logix-snapshots.md).
 - **logix**: `Client.Kind` tells how a listed tag may be read: as a whole, by
   its members only, or not at all.

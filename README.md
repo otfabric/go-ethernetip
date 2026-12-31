@@ -351,7 +351,7 @@ refuse, delay and lose requests, so that a test sees what its client does then. 
 ```go
 s, err := logixsnapshot.Take(ctx, c, logixsnapshot.Options{Tags: []string{"LineSpeed", "Pump"}})
 err = s.Write(file)
-report := logixsnapshot.Compare(before, s) // types and values, each by itself
+report, err := logixsnapshot.Compare(before, s) // types and values, each by itself
 ```
 
 A snapshot has the values of the tags you name, with their types and times,

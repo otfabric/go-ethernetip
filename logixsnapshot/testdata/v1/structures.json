@@ -1,0 +1,77 @@
+{
+  "format": "otfabric-logix-snapshot",
+  "version": 1,
+  "started": "2026-12-31T12:00:00.000000Z",
+  "finished": "2026-12-31T12:00:01.500000Z",
+  "changes": "none",
+  "controller": {"vendor": 65535, "device_type": 65535, "product_code": 65535, "major": 255, "minor": 255, "serial": "0xFFFFFFFF", "name": ""},
+  "project": {"fingerprint": "l5x1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "complete": false},
+  "types": [
+    {"name": "Empty", "members": []},
+    {"name": "Limits", "members": [
+      {"name": "Low", "type": "REAL"},
+      {"name": "High", "type": "REAL"}
+    ]},
+    {"name": "Pump", "members": [
+      {"name": "Name", "type": "STRING"},
+      {"name": "Running", "type": "BOOL"},
+      {"name": "Hours", "type": "LINT"},
+      {"name": "Limit", "type": "Limits", "elements": 2},
+      {"name": "Alarms", "type": "BOOL", "elements": 32},
+      {"name": "Spare", "type": "Empty"}
+    ]}
+  ],
+  "tags": [
+    {
+      "name": "Pumps",
+      "type": "Pump",
+      "dims": [1, 2],
+      "access": "read-write",
+      "from": "2026-12-31T12:00:00.000001Z",
+      "to": "2026-12-31T12:00:01.000000Z",
+      "project": {"outcome": "indeterminate", "codes": ["constant", "member-access"]},
+      "value": [
+        {
+          "Name": "North",
+          "Running": true,
+          "Hours": "9223372036854775807",
+          "Limit": [
+            {
+              "Low": "-0",
+              "High": "12.5"
+            },
+            {
+              "Low": "NaN:7FC00001",
+              "High": "+Inf"
+            }
+          ],
+          "Alarms": [false, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false],
+          "Spare": {}
+        },
+        {
+          "Name": {"$unreadable": "refused", "status": "0x0F"},
+          "Running": false,
+          "Hours": {"$unreadable": "refused", "status": "0xFF", "extended": "0x2105"},
+          "Limit": [
+            {"$unreadable": "mismatch"},
+            {
+              "Low": "0",
+              "High": {"$unreadable": "size"}
+            }
+          ],
+          "Alarms": {"$unreadable": "type"},
+          "Spare": {}
+        }
+      ]
+    },
+    {
+      "name": "Pumps[0,1].Limit[1].High",
+      "type": "REAL",
+      "access": "read-write",
+      "from": "2026-12-31T12:00:01.000000Z",
+      "to": "2026-12-31T12:00:01.500000Z",
+      "project": {"outcome": "compatible", "codes": []},
+      "value": "0.5"
+    }
+  ]
+}

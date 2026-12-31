@@ -1,0 +1,54 @@
+{
+  "format": "otfabric-logix-snapshot",
+  "version": 1,
+  "started": "2026-12-31T12:00:00.000000Z",
+  "finished": "2026-12-31T12:00:00.000000Z",
+  "changes": "not-told",
+  "types": [],
+  "tags": [
+    {
+      "name": "Clock",
+      "access": "read-write",
+      "from": "2026-12-31T12:00:00.000000Z",
+      "to": "2026-12-31T12:00:00.000000Z",
+      "value": {"$unreadable": "type"}
+    },
+    {
+      "name": "Huge",
+      "type": "DINT",
+      "dims": [2147483647, 2147483647, 2147483647],
+      "access": "none",
+      "from": "2026-12-31T12:00:00.000000Z",
+      "to": "2026-12-31T12:00:00.000000Z",
+      "value": {"$unreadable": "size"}
+    },
+    {
+      "name": "Nope",
+      "access": "unknown",
+      "from": "2026-12-31T12:00:00.000000Z",
+      "to": "2026-12-31T12:00:00.000000Z",
+      "value": {"$unreadable": "not-listed"}
+    },
+    {
+      "name": "Refused",
+      "access": "unknown",
+      "from": "2026-12-31T12:00:00.000000Z",
+      "to": "2026-12-31T12:00:00.000000Z",
+      "value": {"$unreadable": "refused", "status": "0x08"}
+    },
+    {
+      "name": "Task:Main",
+      "access": "unknown",
+      "from": "2026-12-31T12:00:00.000000Z",
+      "to": "2026-12-31T12:00:00.000000Z",
+      "value": {"$unreadable": "system"}
+    },
+    {
+      "name": "Text.LEN",
+      "access": "read-only",
+      "from": "2026-12-31T12:00:00.000000Z",
+      "to": "2026-12-31T12:00:00.000000Z",
+      "value": {"$unreadable": "no-member"}
+    }
+  ]
+}

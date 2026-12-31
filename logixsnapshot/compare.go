@@ -12,12 +12,13 @@ import (
 )
 
 // Schema is how the types of two snapshots compare: data type, dimensions,
-// members and external access. It says nothing about values.
+// members, and the external access of the tag. It says nothing about values, and
+// nothing about the access of a single member, which a controller does not tell.
 type Schema uint8
 
 // The outcomes for a type.
 const (
-	// SchemaIndeterminate: one of the two does not tell.
+	// SchemaIndeterminate: one of the two does not tell, or neither does.
 	SchemaIndeterminate Schema = iota
 	// SchemaCompatible: what both tell agrees.
 	SchemaCompatible
@@ -102,7 +103,7 @@ const (
 	DiffDimensions = "dimensions"
 	// DiffMember: a member that only one of the structures has.
 	DiffMember = "member"
-	// DiffAccess: the external access.
+	// DiffAccess: the external access differs, or is not known in one or both.
 	DiffAccess = "access"
 	// DiffListed: the controller lists the tag in one and not in the other.
 	DiffListed = "listed"
@@ -168,7 +169,24 @@ type Report struct {
 // see [Report]. Two values are equal when they have the same bits: there is no
 // tolerance, -0 is not 0, and a NaN equals one with the same bits. In a
 // structure whose members differ, those that both have are compared, by name.
-func Compare(before, after *Snapshot) *Report {
+//
+// The error is for a snapshot that a program put together and that
+// [Snapshot.Write] refuses: nothing can be said of it. Those of [Take] and
+// [Parse] are in order.
+func Compare(before, after *Snapshot) (*Report, error) {
+	for _, s := range []*Snapshot{before, after} {
+		if s == nil {
+			return nil, fmt.Errorf("%w: there is none", ErrFormat)
+		}
+		if err := s.valid(); err != nil {
+			return nil, err
+		}
+	}
+	return compare(before, after), nil
+}
+
+// compare compares two snapshots that are in order.
+func compare(before, after *Snapshot) *Report {
 	c := &comparison{a: before.typeMap(), b: after.typeMap(), same: map[string]bool{}, reports: map[string]*TypeReport{}, indices: map[*Type]map[string]int{}}
 	r := &Report{Identity: identityRelation(before, after), Project: projectRelation(before.Project, after.Project)}
 	in := map[string]*[2]*Tag{}
@@ -196,10 +214,6 @@ func Compare(before, after *Snapshot) *Report {
 }
 
 func (r *Report) total() {
-	if len(r.Tags) == 0 {
-		r.Outcome = OutcomeIndeterminate
-		return
-	}
 	r.Outcome, r.Schema, r.Values = OutcomeEqual, SchemaCompatible, ValuesEqual
 	for i := range r.Tags {
 		t := &r.Tags[i]
@@ -326,12 +340,13 @@ func (c *comparison) tag(a, b *Tag) TagReport {
 		r.Schema = SchemaIncompatible
 		add(DiffType, a.typeText(), b.typeText())
 	}
-	if a.Access != b.Access {
-		if a.Access != logix.AccessUnknown && b.Access != logix.AccessUnknown {
-			r.Schema = SchemaIncompatible
-		} else {
-			r.Schema = worseSchema(r.Schema, SchemaIndeterminate)
-		}
+	switch {
+	case a.Access == logix.AccessUnknown || b.Access == logix.AccessUnknown:
+		// Not known in both is not the same in both.
+		r.Schema = worseSchema(r.Schema, SchemaIndeterminate)
+		add(DiffAccess, a.Access.String(), b.Access.String())
+	case a.Access != b.Access:
+		r.Schema = SchemaIncompatible
 		add(DiffAccess, a.Access.String(), b.Access.String())
 	}
 	unreadable := c.values(r, place{&where{name: r.Name}, a.Type, a.Dims, &a.Value}, place{&where{name: r.Name}, b.Type, b.Dims, &b.Value})
@@ -388,11 +403,7 @@ func (c *comparison) sameType(a, b string) bool {
 	if same, ok := c.same[key]; ok {
 		return same
 	}
-	c.same[key] = true // for a type in itself, which no snapshot has
 	ta, tb := c.a[key], c.b[key]
-	if ta == nil || tb == nil {
-		return false
-	}
 	r := &TypeReport{Name: tb.Name}
 	add := func(code, member, before, after string) {
 		r.Differences = append(r.Differences, Difference{Code: code, Path: tb.Name + "." + member, Before: before, After: after})
@@ -457,10 +468,6 @@ func (c *comparison) values(r *TagReport, a, b place) (unreadable bool) {
 		r.Values = worseValues(r.Values, ValuesIndeterminate)
 		return false
 	case b.dims != nil:
-		if len(a.v.Parts) != len(b.v.Parts) {
-			r.Values = worseValues(r.Values, ValuesIndeterminate)
-			return false
-		}
 		for i := range b.v.Parts {
 			at := &where{up: b.at, i: i, dims: b.dims}
 			unreadable = c.values(r, place{at, a.typ, nil, &a.v.Parts[i]}, place{at, b.typ, nil, &b.v.Parts[i]}) || unreadable
@@ -471,10 +478,6 @@ func (c *comparison) values(r *TagReport, a, b place) (unreadable bool) {
 			r.Values = ValuesChanged
 			r.Differences = append(r.Differences, Difference{Code: DiffValue, Path: b.at.String(), Before: a.v.Text, After: b.v.Text})
 		}
-		return false
-	}
-	if len(a.v.Parts) != len(ta.Members) || len(b.v.Parts) != len(tb.Members) {
-		r.Values = worseValues(r.Values, ValuesIndeterminate) // made by hand, and not in order
 		return false
 	}
 	ma := c.index(ta)

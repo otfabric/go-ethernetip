@@ -53,9 +53,9 @@ CIP status; the sentinels below reach code that calls the packages directly.
 | `l5x.ErrNotFound` | the project has no tag, member, element or bit of that name | `Project.Lookup` | no |
 | `l5x.ErrUnresolved` | a name that the file does not describe: a tag of a module, of another program by a leading backslash, of a safety part, or a member of a type that is not in the file | `Project.Lookup` | no |
 | `logixproject.ErrNoSelection` | a selection without a tag | `FingerprintSelection`, `WriteSelection` | no |
-| `logixsnapshot.ErrFormat` | a file that is not a snapshot or not in the one form of its version, or a snapshot that a program put together and that does not fit its own types | `logixsnapshot.Parse`, `Snapshot.Write` | no |
+| `logixsnapshot.ErrFormat` | a file that is not a snapshot or not in the one form of its version, or a snapshot that a program put together and that contradicts itself: values that do not fit their types, times that are not in order | `logixsnapshot.Parse`, `Snapshot.Write`, `Compare` | no |
 | `logixsnapshot.ErrVersion` | a snapshot of another version of the format | `logixsnapshot.Parse` | no |
-| `logixsnapshot.ErrLimit` | more tags, types, members, values or octets than a snapshot may have; there is no part of one | `Take`, `Parse`, `Snapshot.Write` | with fewer tags |
+| `logixsnapshot.ErrLimit` | more tags, types, members, values or octets than a snapshot may have; there is no part of one | `Take`, `Parse`, `Snapshot.Write`, `Compare` | with fewer tags |
 | `logix.ErrTagName` | a tag name that does not parse | `logix.ParseTag` | no |
 | `logix.ErrType` | a value used with a type it does not have | `Value` accessors on another type, a template's data that does not fit the structure | no |
 | `logix.ErrMismatch` | a Go type is not the type the controller gives the tag, or the controller answered another type than its template says; every `*logix.MismatchError` matches it and lists the differences by member | `Bind`, `Binding.Read`, `Binding.Write` | no: change the Go type |

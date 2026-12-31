@@ -111,7 +111,7 @@ func minimal(types, tags string) string {
 }
 
 func minimalTag(name, typ, value string) string {
-	return `{"name": "` + name + `", ` + typ + `"access": "unknown", "from": "2026-12-31T00:00:00.000000Z", "to": "2026-12-31T00:00:00.000000Z", "value": ` + value + `}`
+	return `{"name": "` + name + `", ` + typ + `"access": "read-write", "from": "2026-12-31T00:00:00.000000Z", "to": "2026-12-31T00:00:00.000000Z", "value": ` + value + `}`
 }
 
 // repeat joins n texts.
@@ -130,7 +130,12 @@ func TestParseLimits(t *testing.T) {
 	t.Parallel()
 	member := func(i int) string { return fmt.Sprintf(`{"name": "M%06d", "type": "DINT"}`, i) }
 	dint := func(i int) string { return minimalTag(fmt.Sprintf("T%06d", i), `"type": "DINT", `, "0") }
-	typ := func(i int) string { return fmt.Sprintf(`{"name": "Y%06d", "members": []}`, i) }
+	// n types: the last one has a member of each other one.
+	types := func(n int) string {
+		return repeat(n-1, func(i int) string { return fmt.Sprintf(`{"name": "Y%06d", "members": []}`, i) }) +
+			`,{"name": "Z", "members": [` + repeat(n-1, func(i int) string { return fmt.Sprintf(`{"name": "M%06d", "type": "Y%06d"}`, i, i) }) + `]}`
+	}
+	made := func(typ string) string { return minimalTag("T", `"type": "`+typ+`", `, `{"$unreadable": "size"}`) }
 	list := func(n int) string {
 		return minimalTag("T", fmt.Sprintf(`"type": "DINT", "dims": [%d], `, n), "["+repeat(n, func(int) string { return "0" })+"]")
 	}
@@ -140,10 +145,10 @@ func TestParseLimits(t *testing.T) {
 	}{
 		"tags":         {minimal("", repeat(MaxTags, dint)), true},
 		"tags more":    {minimal("", repeat(MaxTags+1, dint)), false},
-		"types":        {minimal(repeat(MaxTypes, typ), dint(0)), true},
-		"types more":   {minimal(repeat(MaxTypes+1, typ), dint(0)), false},
-		"members":      {minimal(`{"name": "Y", "members": [`+repeat(MaxMembers, member)+`]}`, dint(0)), true},
-		"members more": {minimal(`{"name": "Y", "members": [`+repeat(MaxMembers+1, member)+`]}`, dint(0)), false},
+		"types":        {minimal(types(MaxTypes), made("Z")), true},
+		"types more":   {minimal(types(MaxTypes+1), made("Z")), false},
+		"members":      {minimal(`{"name": "Y", "members": [`+repeat(MaxMembers, member)+`]}`, made("Y")), true},
+		"members more": {minimal(`{"name": "Y", "members": [`+repeat(MaxMembers+1, member)+`]}`, made("Y")), false},
 		"values":       {minimal("", list(MaxValues-1)), true},
 		"values more":  {minimal("", list(MaxValues)), false},
 		"file":         {minimal("", dint(0)) + strings.Repeat(" ", MaxFile), false},
@@ -166,17 +171,19 @@ func chain(n int) string {
 }
 
 func TestParseNesting(t *testing.T) {
-	x := minimalTag("T", `"type": "Y000", `, `{"M": 1}`)
-	if _, err := Parse(strings.NewReader(minimal(chain(maxNesting), x))); err != nil {
+	x := func(n int) string {
+		return minimalTag("T", fmt.Sprintf(`"type": "Y%03d", `, n-1), `{"$unreadable": "size"}`)
+	}
+	if _, err := Parse(strings.NewReader(minimal(chain(maxNesting), x(maxNesting)))); err != nil {
 		t.Error(err)
 	}
-	if _, err := Parse(strings.NewReader(minimal(chain(maxNesting+1), x))); !errors.Is(err, ErrFormat) {
+	if _, err := Parse(strings.NewReader(minimal(chain(maxNesting+1), x(maxNesting+1)))); !errors.Is(err, ErrFormat) || !strings.Contains(err.Error(), "nested") {
 		t.Error(err)
 	}
 	// Types that double at each level are compared once each.
 	s, err := Parse(strings.NewReader(minimal(chain(maxNesting), minimalTag("T", `"type": "Y031", `, `{"$unreadable": "size"}`))))
 	must(t, err)
-	if r := Compare(s, s); r.Schema != SchemaCompatible {
+	if r := compared(t, s, s); r.Schema != SchemaCompatible {
 		t.Errorf("%+v", r)
 	}
 }
@@ -224,7 +231,7 @@ func FuzzParse(f *testing.F) {
 	f.Add([]byte(minimal("", minimalTag("T", `"type": "STRING", `, `"a$$$0D$[41]"`))))
 	f.Add([]byte(minimal("", minimalTag("T", `"type": "LREAL", `, `"NaN:7FF0000000000001"`))))
 	f.Add([]byte(minimal(chain(3), minimalTag("T", `"type": "Y001", "dims": [2], `, `[{"M": {"M": 1}, "N": {"M": 2}}, {"$unreadable": "refused", "status": "0xFF", "extended": "0x2105"}]`))))
-	f.Add([]byte(minimal("", minimalTag("T", ``, `{"$unreadable": "not-listed"}`))))
+	f.Add([]byte(strings.Replace(minimal("", minimalTag("T", ``, `{"$unreadable": "not-listed"}`)), "read-write", "unknown", 1)))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		s, err := Parse(bytes.NewReader(b))
 		if err != nil {
@@ -234,7 +241,7 @@ func FuzzParse(f *testing.F) {
 			return
 		}
 		out := file(t, s)
-		if again, err := Parse(bytes.NewReader(out)); err != nil || Compare(s, again).Values == ValuesChanged {
+		if again, err := Parse(bytes.NewReader(out)); err != nil || compared(t, s, again).Values == ValuesChanged {
 			t.Fatal(err)
 		}
 	})

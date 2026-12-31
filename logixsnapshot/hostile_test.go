@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"slices"
 	"strconv"
 	"strings"
@@ -76,19 +77,18 @@ func TestHostileListing(t *testing.T) {
 		tags []logix.Tag
 		want string
 	}{
-		"first dimension 0": {[]logix.Tag{d, grid(0, 5)}, "D DINT read, G size"},
-		"last dimension 0":  {[]logix.Tag{d, grid(5, 0)}, "D DINT read, G size"},
-		"large dimension":   {[]logix.Tag{d, grid(2, 9000000)}, "D DINT read, G size"},
-		"listed twice":      {[]logix.Tag{d, grid(2), grid(2)}, "D DINT read, G type"},
-		"no ASCII":          {[]logix.Tag{d, {Name: "\u212a", Type: d.Type}}, "D DINT read, G not-listed"},
+		"first dimension 0":      {[]logix.Tag{d, grid(0, 5)}, "D DINT read, G size"},
+		"last dimension 0":       {[]logix.Tag{d, grid(5, 0)}, "D DINT read, G size"},
+		"large dimension":        {[]logix.Tag{d, grid(2, 9000000)}, "D DINT read, G size"},
+		"2^32 elements":          {[]logix.Tag{d, grid(65536, 65536)}, "D DINT read, G size"},
+		"a dimension of 32 bits": {[]logix.Tag{d, grid(1 << 31)}, "D DINT read, G size"},
+		"listed twice":           {[]logix.Tag{d, grid(2), grid(2)}, "D DINT read, G type"},
+		"no ASCII":               {[]logix.Tag{d, {Name: "\u212a", Type: d.Type}}, "D DINT read, G not-listed"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, err := Take(ctx, listing(c, tc.tags...), Options{Tags: []string{"D", "G"}})
 			wantStates(t, s, err, tc.want)
 		})
-	}
-	if s, err := Take(ctx, listing(c, d, grid(65536, 65536)), Options{Tags: []string{"G"}}); !errors.Is(err, ErrLimit) || s != nil {
-		t.Errorf("2^32 elements: %v", err)
 	}
 	// U+212A is a K in lower case for Unicode, and not for a controller.
 	s, err := Take(ctx, listing(c, logix.Tag{Name: "\u212a", Type: d.Type}), Options{Tags: []string{"K"}})
@@ -221,7 +221,7 @@ func TestSingleRequests(t *testing.T) {
 	tags := []string{"Grid", "Shape1", "Named1", "Text"}
 	s, err := Take(f.ctx, struct{ client.Doer }{f.c}, Options{Tags: tags})
 	must(t, err)
-	if r := Compare(s, f.take(t, tags...)); r.Outcome != OutcomeEqual {
+	if r := compared(t, s, f.take(t, tags...)); r.Outcome != OutcomeEqual {
 		t.Errorf("%+v", r)
 	}
 }
@@ -273,7 +273,7 @@ func TestLongNameAboveManyValues(t *testing.T) {
 	must(t, err)
 	measure := func(s *Snapshot) uint64 {
 		return testenv.PerCall(t, 2, func() {
-			if r := Compare(s, s); r.Outcome != OutcomeEqual {
+			if r := compared(t, s, s); r.Outcome != OutcomeEqual {
 				t.Error(r.Outcome)
 			}
 		}).Octets
@@ -312,7 +312,7 @@ func TestCompareEvidence(t *testing.T) {
 		"member new":          {not("T.B", unreadable(CodeNoMember)), tag("T.B", "DINT", v("1")), OutcomeIncompatible, SchemaIncompatible},
 		"member in neither":   {not("T.B", unreadable(CodeNoMember)), not("T.B", unreadable(CodeNoMember)), OutcomeUnreadable, SchemaIndeterminate},
 	} {
-		r := Compare(snap(nil, tc.a), snap(nil, tc.b))
+		r := compared(t, snap(nil, tc.a), snap(nil, tc.b))
 		if g := r.Tags[0]; g.Outcome != tc.outcome || g.Schema != tc.schema || len(g.Differences) == 0 {
 			t.Errorf("%s: %+v", name, g)
 		}
@@ -320,7 +320,7 @@ func TestCompareEvidence(t *testing.T) {
 	// A structure that differs is reported beside dimensions that do.
 	motor := func(m ...Member) []Type { return []Type{{Name: "Motor", Members: m}} }
 	a, b := Member{Name: "A", Type: "DINT"}, Member{Name: "B", Type: "DINT"}
-	r := Compare(snap(motor(a, b), tag("Ms", "Motor", v(v("1", "2"), v("3", "4")), 2)), snap(motor(a), tag("Ms", "Motor", v(v("1")), 1)))
+	r := compared(t, snap(motor(a, b), tag("Ms", "Motor", v(v("1", "2"), v("3", "4")), 2)), snap(motor(a), tag("Ms", "Motor", v(v(v("1"))), 1)))
 	if len(r.Types) != 1 || r.Types[0].Name != "Motor" || r.Tags[0].Outcome != OutcomeIncompatible {
 		t.Errorf("%+v", r)
 	}
@@ -332,7 +332,137 @@ func TestDeletedElement(t *testing.T) {
 	before := f.take(t, "Grid[1, 02]")
 	after, err := Take(f.ctx, listing(f.c, logix.Tag{Name: "Other", Type: logix.NewAtomicType(cip.TypeDINT, 0, 0)}), Options{Tags: []string{"Grid[1, 02]"}})
 	must(t, err)
-	if r := Compare(before, after); r.Outcome != OutcomeDifferent || len(r.Tags) != 1 || r.Tags[0].Name != "Grid[1,2]" || r.Tags[0].Outcome != OutcomeMissing {
+	if r := compared(t, before, after); r.Outcome != OutcomeDifferent || len(r.Tags) != 1 || r.Tags[0].Name != "Grid[1,2]" || r.Tags[0].Outcome != OutcomeMissing {
 		t.Errorf("%+v", r)
+	}
+}
+
+// A member or an element keeps its name when the tag has no type that can be
+// read: two of them are two tags, and hold back no other.
+func TestNameOfWhatHasNoType(t *testing.T) {
+	ts := logix.NewTagServer()
+	must(t, ts.AddTemplate(logix.Template{ID: 0x300, Name: "Batch", Handle: 1, Size: 16, Members: []logix.Member{
+		atom("Count", cip.TypeDINT, 0, 0), atom("Target", cip.TypeDINT, 0, 4), atom("Took", cip.TypeLTIME, 0, 8)}}))
+	must(t, ts.AddStructTag("Batch1", 0x300))
+	must(t, ts.AddTag("D", cip.TypeDINT))
+	ctx, c := attach(t, ts.Attach)
+	s, err := Take(ctx, c, Options{Tags: []string{"d", "batch1", "BATCH1.count", "Batch1.target[01].x"}})
+	wantStates(t, s, err, "Batch1 type, Batch1.count type, Batch1.target[1].x type, D DINT read")
+	must(t, contract(t, s))
+	// Read before, and not readable after: that is one tag.
+	f := serve(t)
+	before := f.take(t, "Shape1.Count", "Shape1.Flags")
+	d := doer{Doer: f.c, do: func(_ context.Context, req cip.Request) (cip.Response, error, bool) {
+		if to(req, cip.ClassTemplate) {
+			resp, err := refuse(cip.StatusPathDestinationUnknown)
+			return resp, err, true
+		}
+		return cip.Response{}, nil, false
+	}}
+	after, err := Take(f.ctx, d, Options{Tags: []string{"shape1.Count", "SHAPE1.Flags"}})
+	wantStates(t, after, err, "Shape1.Count refused 0x05, Shape1.Flags refused 0x05")
+	r := compared(t, before, after)
+	if len(r.Tags) != 2 || r.Tags[0].Outcome != OutcomeUnreadable || r.Tags[1].Outcome != OutcomeUnreadable {
+		t.Errorf("%+v", r)
+	}
+	// The elements of an array that is too large as a whole.
+	huge := logix.Tag{Name: "Huge", Type: logix.NewAtomicType(cip.TypeSINT, 1, 0), Dims: [3]uint32{9000000}}
+	e := listing(c, huge)
+	e.packet = &ethernetip.CIPError{Status: cip.StatusServiceNotSupported}
+	list := e.do
+	e.do = func(ctx context.Context, req cip.Request) (cip.Response, error, bool) {
+		if _, tag := req.Path[0].(cip.SymbolSegment); tag {
+			return cip.Response{Data: []byte{0xC2, 0, 5}}, nil, true
+		}
+		return list(ctx, req)
+	}
+	s, err = Take(ctx, e, Options{Tags: []string{"Huge", "Huge[5]", "Huge[8999999]", "Huge[9000000]"}})
+	wantStates(t, s, err, "Huge size, Huge[5] SINT read, Huge[8999999] SINT read, Huge[9000000] no-member")
+	must(t, contract(t, s))
+}
+
+// Controllers that say anything at all: there is a snapshot that can be written,
+// or an error that is not about the form of one.
+func TestRandomControllers(t *testing.T) {
+	t.Parallel()
+	r := rand.New(rand.NewPCG(9, 9))
+	one := func(from ...int64) int64 { return from[r.IntN(len(from))] }
+	names := []string{"A", "a", "B", "Point", "POINT", "point", "Two words", "dint", "STRING", "String", "AB:X:0", "$x", "é", "", "__hid", "ZZZZZZZZZZx", "9a", "DWORD", "LTIME", "Q;n"}
+	atomics := []cip.DataType{cip.TypeBOOL, cip.TypeSINT, cip.TypeDINT, cip.TypeLINT, cip.TypeREAL, cip.TypeDWORD, cip.TypeLTIME, cip.TypeULINT}
+	symbol := func() logix.SymbolType {
+		dims := int(one(0, 0, 1, 2))
+		switch r.IntN(3) {
+		case 0:
+			return logix.NewStructType(uint16(0x200+r.IntN(5)), dims)
+		case 1:
+			return logix.SymbolType(r.Uint32())
+		}
+		return logix.NewAtomicType(atomics[r.IntN(len(atomics))], dims, r.IntN(8))
+	}
+	taken := 0
+	const rounds = 400
+	for round := range rounds {
+		ts := logix.NewTagServer()
+		for i := range 5 {
+			var ms []logix.Member
+			for range r.IntN(5) {
+				ms = append(ms, logix.Member{Name: names[r.IntN(len(names))], Type: symbol(), Info: uint16(one(0, 1, 2, 7, 40, 65535)), Offset: uint32(one(0, 1, 4, 8, 1<<30, 1<<32-1))})
+			}
+			// One that the emulation refuses is one that the controller does not have.
+			_ = ts.AddTemplate(logix.Template{ID: uint16(0x200 + i), Name: names[r.IntN(len(names))], Handle: uint16(i), Size: uint32(one(0, 1, 8, 16, 88, 1<<26)), Members: ms})
+		}
+		ctx, c := attach(t, ts.Attach)
+		var listed []logix.Tag
+		for _, n := range []string{"T0", "T1", "T2", "T3", "T4", "t5", "Local:1:I", "__sys", "Program:Main", "program:MAIN", "T1"} {
+			g := logix.Tag{Name: n, Type: symbol()}
+			for i := range g.Dims {
+				g.Dims[i] = uint32(one(0, 1, 2, 2, 32, 33, 70000, 9000000, 1<<31, 1<<32-1))
+			}
+			listed = append(listed, g)
+		}
+		d := listing(c, listed...)
+		list := d.do
+		d.do = func(ctx context.Context, req cip.Request) (cip.Response, error, bool) {
+			if resp, err, done := list(ctx, req); done {
+				if r.IntN(20) == 0 {
+					resp, err = refuse(cip.GeneralStatus(r.IntN(256)), uint16(r.IntN(3)))
+				}
+				return resp, err, true
+			}
+			if s, ok := req.Path[0].(cip.SymbolSegment); !ok || s.Name == "" {
+				return cip.Response{}, nil, false
+			}
+			switch r.IntN(4) {
+			case 0:
+				resp, err := refuse(cip.GeneralStatus(one(0x0F, 0x04, 0x05, 0xFF, 0x13)), 0, 1)
+				return resp, err, true
+			case 1:
+				return cip.Response{Data: []byte{0xC4, 0, 1, 2, 3, 4}}, nil, true
+			case 2:
+				return cip.Response{Data: append([]byte{0xA0, 2, byte(r.IntN(5)), 0}, make([]byte, 8<<r.IntN(2))...)}, nil, true
+			}
+			b := make([]byte, 2+r.IntN(9))
+			b[0] = byte(one(0xC1, 0xC2, 0xC4, 0xC5, 0xCA, 0xD3))
+			return cip.Response{Data: b}, nil, true
+		}
+		if r.IntN(2) == 0 {
+			d.packet = &ethernetip.CIPError{Status: cip.StatusServiceNotSupported}
+		}
+		s, err := Take(ctx, d, Options{Tags: []string{"t0", "T1", "T2", "T3", "T4.A", "T4.a.b", "T5[1]", "T5[2]", "local:1:i", "__SYS", "__sys.x", "Program:Main.T0", "program:main.t2.b[0]", "T2.Point", "T3[0].A.B", "Nope", "T0.nope[1,2]"}})
+		if errors.Is(err, ErrFormat) {
+			t.Fatalf("round %d: %v", round, err)
+		}
+		if err == nil {
+			taken++
+			must(t, contract(t, s))
+			toItself(t, s)
+			if len(s.Tags) != 17 {
+				t.Fatalf("round %d: %d tags", round, len(s.Tags))
+			}
+		}
+	}
+	t.Logf("%d of %d gave a snapshot", taken, rounds)
+	if taken < rounds/2 {
+		t.Errorf("only %d of %d gave a snapshot: this shows little", taken, rounds)
 	}
 }
