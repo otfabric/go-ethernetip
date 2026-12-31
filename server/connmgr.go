@@ -20,6 +20,7 @@ import (
 	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/encap"
 	"github.com/otfabric/go-ethernetip/implicit"
+	"github.com/otfabric/go-ethernetip/internal/iohook"
 )
 
 // Counters of the Connection Manager instance, attributes 1 to 8.
@@ -201,14 +202,30 @@ func (cm *connectionManager) list() []ethernetip.ConnectionInfo {
 }
 
 // closeAll closes every connection, and refuses those opened from now on.
-func (cm *connectionManager) closeAll(err error) {
+// The I/O connections all stop before the first is waited for, within ctx:
+// what one leaves behind in the endpoint costs the others nothing.
+func (cm *connectionManager) closeAll(ctx context.Context, err error) {
 	cm.mu.Lock()
 	cm.closed = true
 	all := make([]conn, 0, len(cm.conns))
+	var ios []any
 	for _, c := range cm.conns {
 		all = append(all, c)
+		if ic, ok := c.(*ioConn); ok {
+			ic.mu.Lock()
+			if ic.consumer != nil {
+				ios = append(ios, ic.consumer)
+			}
+			ic.mu.Unlock()
+		}
+	}
+	for _, p := range cm.productions {
+		if p.conn != nil {
+			ios = append(ios, p.conn)
+		}
 	}
 	cm.mu.Unlock()
+	iohook.CloseAll(ctx, ios)
 	cm.removeAll(all, err)
 }
 
@@ -645,6 +662,7 @@ type explicitConn struct {
 
 	mu        sync.Mutex
 	timer     *time.Timer
+	last      time.Time // the last request, or the opening
 	have      bool
 	lastSeq   uint16
 	lastReply []byte
@@ -725,6 +743,7 @@ func (cm *connectionManager) openExplicit(ctx context.Context, ex *exchange, r *
 	// The inactivity timer exists before the connection is published: a
 	// shutdown (Forward_Close, the session or the server closing) always
 	// finds it to stop.
+	ec.last = time.Now()
 	ec.timer = time.AfterFunc(ec.timeout, func() { cm.timedOut(ec) })
 	cm.conns[fo.Triad] = ec
 	cm.explicit[ot] = ec
@@ -744,6 +763,17 @@ func (cm *connectionManager) timedOut(ec *explicitConn) {
 	closed := cm.closed
 	cm.mu.Unlock()
 	if closed {
+		return
+	}
+	// A request may have come in since the timer fired, or while the
+	// process stood still: the connection goes on.
+	ec.mu.Lock()
+	left := ec.timeout - time.Since(ec.last)
+	if left > 0 && !ec.closed {
+		ec.timer.Reset(left)
+	}
+	ec.mu.Unlock()
+	if left > 0 {
 		return
 	}
 	cm.removeLater(ec, ethernetip.ErrTimeout)
@@ -782,6 +812,7 @@ func (ec *explicitConn) request(seq uint16, handle func() []byte) ([]byte, bool)
 		ec.mu.Unlock()
 		return nil, false
 	}
+	ec.last = time.Now()
 	ec.timer.Reset(ec.timeout)
 	if ec.have && seq == ec.lastSeq {
 		r := ec.lastReply

@@ -45,6 +45,11 @@ func NewConnectionID() uint32 {
 // A refusal is a *ethernetip.CIPError with general status 0x01 and the
 // Connection Manager's extended status (cip.ConnectionStatus).
 func (c *Client) ForwardOpen(ctx context.Context, fo cip.ForwardOpen, items ...encap.Item) (cip.ForwardOpenReply, []encap.Item, error) {
+	return c.forwardOpen(ctx, fo, items, nil)
+}
+
+// forwardOpen is ForwardOpen; on is do's.
+func (c *Client) forwardOpen(ctx context.Context, fo cip.ForwardOpen, items []encap.Item, on **session) (cip.ForwardOpenReply, []encap.Item, error) {
 	if len(c.opts.route) > 0 {
 		fo.Path = append(append(cip.Path{}, c.opts.route...), fo.Path...)
 	}
@@ -56,7 +61,7 @@ func (c *Client) ForwardOpen(ctx context.Context, fo cip.ForwardOpen, items ...e
 		return cip.ForwardOpenReply{}, nil, fmt.Errorf("%w: %w", ethernetip.ErrInvalidOption, err)
 	}
 	req := cip.Request{Service: fo.Service(), Path: cip.ConnectionManagerPath(), Data: data}
-	resp, rItems, err := c.do(ctx, req, items, nil)
+	resp, rItems, err := c.do(ctx, req, items, nil, on)
 	if err != nil {
 		return cip.ForwardOpenReply{}, rItems, err
 	}
@@ -91,7 +96,7 @@ func (c *Client) ForwardClose(ctx context.Context, fc cip.ForwardClose) error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", ethernetip.ErrInvalidOption, err)
 	}
-	resp, _, err := c.do(ctx, cip.Request{Service: cip.ServiceForwardClose, Path: cip.ConnectionManagerPath(), Data: data}, nil, nil)
+	resp, _, err := c.do(ctx, cip.Request{Service: cip.ServiceForwardClose, Path: cip.ConnectionManagerPath(), Data: data}, nil, nil, nil)
 	if err != nil {
 		return err
 	}
@@ -217,6 +222,7 @@ func (c *Client) OpenConnection(ctx context.Context, opts ConnectionOptions) (*C
 		fo    cip.ForwardOpen
 		reply cip.ForwardOpenReply
 		neg   negotiation
+		s     *session // the one the connection is opened in, and belongs to
 	)
 	for attempt := 1; ; attempt++ {
 		params := cip.NetworkParams{Type: cip.ConnectionPointToPoint, Priority: cip.PriorityLow, Variable: true, Size: opts.Size}
@@ -233,7 +239,7 @@ func (c *Client) OpenConnection(ctx context.Context, opts ConnectionOptions) (*C
 			Path:              opts.Path,
 		}
 		var err error
-		reply, _, err = c.ForwardOpen(ctx, fo)
+		reply, _, err = c.forwardOpen(ctx, fo, nil, &s)
 		if err == nil {
 			break
 		}
@@ -248,12 +254,6 @@ func (c *Client) OpenConnection(ctx context.Context, opts ConnectionOptions) (*C
 		opts = next
 	}
 	triad := fo.Triad
-	c.mu.Lock()
-	s := c.sess
-	c.mu.Unlock()
-	if s == nil {
-		return nil, ethernetip.ErrNotConnected
-	}
 	cn := &Conn{
 		c: c,
 		s: s,
@@ -442,11 +442,12 @@ func (cn *Conn) do(ctx context.Context, req cip.Request) (cip.Response, error) {
 	if err := cn.s.send(encap.Packet{Header: encap.Header{Command: encap.CommandSendUnitData, Session: cn.s.handle}, Data: data}); err != nil {
 		werr := fmt.Errorf("%w: write: %w", ethernetip.ErrConnectionLost, err)
 		cn.s.close(werr)
-		// The session's end fails the request, or Close did; the context
+		// The session's end fails the request, or Close did, unless the
+		// target had answered it before all of it was written; the context
 		// bounds the wait in any case.
 		select {
 		case r := <-ch:
-			return cip.Response{}, r.err
+			return cn.response(req, r)
 		case <-ctx.Done():
 			cn.mu.Lock()
 			if cn.pending == ch {
@@ -467,6 +468,11 @@ func (cn *Conn) do(ctx context.Context, req cip.Request) (cip.Response, error) {
 		cn.mu.Unlock()
 		return cip.Response{}, ctxErr(ctx)
 	}
+	return cn.response(req, r)
+}
+
+// response returns the CIP response of r, the reply to req.
+func (cn *Conn) response(req cip.Request, r reply) (cip.Response, error) {
 	if r.err != nil {
 		return cip.Response{}, r.err
 	}

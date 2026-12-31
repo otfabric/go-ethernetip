@@ -30,6 +30,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/netip"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -289,6 +290,14 @@ func (s *Scanner) shutdown(ctx context.Context) (n uint64, cause, err error) {
 	for i, io := range ios {
 		ks[i] = io.beginClose()
 	}
+	// The connections that the targets hold are closed before anything is
+	// waited for: an OnInput call that takes the whole bound costs no other
+	// connection its Forward_Close.
+	for i, io := range ios {
+		if ks[i].ended && ks[i].state == ethernetip.StateConnected {
+			ks[i] = io.sendClose(ks[i], wctx)
+		}
+	}
 	for i, io := range ios {
 		ks[i] = io.stopClose(ks[i], wctx)
 	}
@@ -317,8 +326,15 @@ func (s *Scanner) count(a account, n int) uint64 {
 	if n > 0 {
 		s.abandoned.Add(uint64(n))
 		s.amu.Lock()
+		defer s.amu.Unlock()
+		// Those whose application code returned since are not kept until
+		// somebody asks (AbandonedRunning).
+		for o := range s.accounts {
+			if o.AbandonedRunning() == 0 {
+				delete(s.accounts, o)
+			}
+		}
 		s.accounts[a] = struct{}{}
-		s.amu.Unlock()
 	}
 	return uint64(n)
 }
@@ -375,9 +391,9 @@ func (s *Scanner) DroppedLogEntries() uint64 { return s.logLane.Dropped() }
 // and ends at once on a failure that repeating the Forward_Open cannot
 // change: one that matches ErrInvalidOption (the configuration does not
 // encode), ErrRefused (an allow-list of the client refused it),
-// ErrUnsupported (the target does not support the service or path) or
+// ErrUnsupported (the target does not support the service or path),
 // ErrProtocol (a reply the scanner refuses, such as an actual packet
-// interval of 0). Other failures (the session lost or refused, no answer, a
+// interval of 0) or ErrClosed (the client was closed). Other failures (the session lost or refused, no answer, a
 // Forward_Open refused with a CIP status, such as a target that still holds
 // the connection or is out of connections) are retried. When the reopening
 // ends, the connection ends too: Done is closed, and Err returns an error
@@ -397,7 +413,7 @@ type Reconnect struct {
 // permanent reports whether repeating a Forward_Open that failed with err
 // cannot change the outcome (Reconnect).
 func permanent(err error) bool {
-	for _, e := range []error{ethernetip.ErrInvalidOption, ethernetip.ErrRefused, ethernetip.ErrUnsupported, ethernetip.ErrProtocol} {
+	for _, e := range []error{ethernetip.ErrInvalidOption, ethernetip.ErrRefused, ethernetip.ErrUnsupported, ethernetip.ErrProtocol, ethernetip.ErrClosed} {
 		if errors.Is(err, e) {
 			return true
 		}
@@ -639,7 +655,10 @@ type IO struct {
 	delivering bool
 	closed     bool
 	done       chan struct{}
-	stopping   chan struct{}
+	// stopping ends when the connection does (finish): a reopening waits
+	// for the target no longer.
+	stopping context.Context
+	stop     context.CancelFunc
 	// closeCalled is set by the first Close; closeDone is closed when it
 	// returns.
 	closeCalled bool
@@ -652,22 +671,29 @@ type IO struct {
 }
 
 // Open opens an I/O connection with Forward_Open and starts exchanging
-// data: the output is OutputSize zero octets with run until SetOutput.
+// data: the output is OutputSize zero octets with run until SetOutput. cfg
+// is copied, with its slices and what it points to: the caller may reuse
+// them. A connection that timed out before Open returned, without
+// Reconnect, is an error: the one it ended with.
 func (s *Scanner) Open(ctx context.Context, cfg IOConfig) (*IO, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
-	io := &IO{s: s, cfg: cfg, out: make([]byte, cfg.OutputSize), run: !cfg.Idle, done: make(chan struct{}), stopping: make(chan struct{}), closeDone: make(chan struct{})}
+	cfg = cfg.clone()
+	io := &IO{s: s, cfg: cfg, out: make([]byte, cfg.OutputSize), run: !cfg.Idle, done: make(chan struct{}), closeDone: make(chan struct{})}
+	io.stopping, io.stop = context.WithCancel(context.Background())
 	io.lane = latest.NewIn(&io.wg, io.deliver)
 	copy(io.out, cfg.Output)
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
+		io.stop()
 		return nil, ethernetip.ErrClosed
 	}
 	s.mu.Unlock()
 	io.setState(ethernetip.StateConnecting, nil)
 	if err := io.open(ctx); err != nil {
+		io.stop()
 		io.setState(ethernetip.StateDisconnected, err)
 		return nil, err
 	}
@@ -681,11 +707,58 @@ func (s *Scanner) Open(ctx context.Context, cfg IOConfig) (*IO, error) {
 	}
 	// Registered before the state is reported: when the state handler
 	// ends this goroutine (runtime.Goexit), Scanner.Close still closes the
-	// connection.
-	s.ios[io] = true
+	// connection. One that already ended is not registered: nothing would
+	// remove it.
+	io.mu.Lock()
+	ended, err := io.closed, io.err
+	if !ended {
+		s.ios[io] = true
+	}
+	io.mu.Unlock()
 	s.mu.Unlock()
-	io.setState(ethernetip.StateConnected, nil)
+	if ended {
+		return nil, err
+	}
+	_, report := io.connected()
+	report()
 	return io, nil
+}
+
+// clone returns c with copies of its slices and of what it points to.
+func (c IOConfig) clone() IOConfig {
+	c.ConfigData = slices.Clone(c.ConfigData)
+	c.Output = slices.Clone(c.Output)
+	if c.Key != nil {
+		c.Key = new(*c.Key)
+	}
+	if c.OutputFormat != nil {
+		c.OutputFormat = new(*c.OutputFormat)
+	}
+	if c.Reconnect != nil {
+		c.Reconnect = new(*c.Reconnect)
+	}
+	return c
+}
+
+// connected changes the state of a connection that was opened to
+// connected, as changeOpen, unless it timed out since: then its state says
+// so, and another goroutine reopens or ends it.
+func (io *IO) connected() (bool, func()) {
+	io.mu.Lock()
+	still := io.state == ethernetip.StateConnecting
+	if !still || io.closed {
+		open := !io.closed
+		io.mu.Unlock()
+		return open, func() {}
+	}
+	io.state, io.err = ethernetip.StateConnected, nil
+	f := io.cfg.OnState
+	io.mu.Unlock()
+	return true, func() {
+		if f != nil {
+			callback.Do(io.s.log, "OnState", func() { f(ethernetip.StateConnected, nil) })
+		}
+	}
 }
 
 func (io *IO) setState(st ethernetip.State, err error) {
@@ -743,7 +816,13 @@ func (io *IO) open(ctx context.Context) error {
 		toType = cip.ConnectionMulticast
 	}
 	c := io.s.c
-	if err := c.Connect(ctx); err != nil {
+	// A connection that is closed waits for no target that is silent. The
+	// Forward_Open itself is not canceled: a target that answers it late
+	// gets its Forward_Close.
+	cctx, cancel := context.WithCancel(ctx)
+	defer context.AfterFunc(io.stopping, cancel)()
+	defer cancel()
+	if err := c.Connect(cctx); err != nil {
 		return err
 	}
 	if io.isClosed() {
@@ -1118,7 +1197,7 @@ func (io *IO) reopen(w *workers.Worker, st *reopening) {
 			return
 		}
 		select {
-		case <-io.stopping:
+		case <-io.stopping.Done():
 			returned = true
 			io.wg.Done(w)
 			return
@@ -1131,6 +1210,8 @@ func (io *IO) reopen(w *workers.Worker, st *reopening) {
 		old := io.info
 		io.mu.Unlock()
 		w.App(func() {
+			ctx, cancel := context.WithTimeout(io.stopping, 5*time.Second)
+			defer cancel()
 			_ = io.s.c.ForwardClose(ctx, cip.ForwardClose{Triad: cip.Triad{Serial: old.Serial, VendorID: old.VendorID, OriginatorSerial: old.OriginatorSerial}, Path: old.Path})
 		})
 		if !io.report(ethernetip.StateConnecting, nil, w) {
@@ -1153,7 +1234,8 @@ func (io *IO) reopen(w *workers.Worker, st *reopening) {
 		}
 		if err == nil {
 			connected = true
-			io.report(ethernetip.StateConnected, nil, w)
+			_, report := io.connected()
+			w.App(report)
 			returned = true
 			io.wg.Done(w)
 			return
@@ -1225,7 +1307,7 @@ func (io *IO) finish(err error) bool {
 	}
 	io.closed = true
 	io.err = err
-	close(io.stopping)
+	io.stop()
 	busy := io.delivering || io.inWaiting
 	io.mu.Unlock()
 	// Nothing is delivered from now on but an input that waits; that
@@ -1397,7 +1479,9 @@ func (io *IO) stopClose(k closing, wctx context.Context) closing {
 		return k
 	}
 	if k.state == ethernetip.StateConnected {
-		k = io.sendClose(k, wctx)
+		if k.fc == nil {
+			k = io.sendClose(k, wctx)
+		}
 		k.n += io.s.count(&io.wg, io.wg.Wait(wctx))
 		return k
 	}

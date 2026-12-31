@@ -40,6 +40,7 @@ type ioConn struct {
 // one T->O point.
 type production struct {
 	point  uint32
+	class  uint8 // the transport class of the connections that share it
 	toID   uint32
 	group  netip.Addr
 	port   uint16
@@ -207,6 +208,12 @@ func (cm *connectionManager) openIO(ctx context.Context, ex *exchange, r *Reques
 		return reply, nil, limitFailure(l)
 	}
 	prod := cm.productions[toPoint]
+	if fo.TOParams.Type == cip.ConnectionMulticast && prod != nil && prod.class != class {
+		// Class 1 data starts with a sequence count that Class 0 data does
+		// not have: one production cannot serve both.
+		cm.mu.Unlock()
+		return reply, nil, connFailure(cip.ConnStatusInconsistentProduceFormat)
+	}
 	if listenOnly && (prod == nil || len(prod.owners) == 0) {
 		cm.mu.Unlock()
 		return reply, nil, connFailure(cip.ConnStatusNonListenOnlyNotOpened)
@@ -233,7 +240,7 @@ func (cm *connectionManager) openIO(ctx context.Context, ex *exchange, r *Reques
 	var group netip.Addr
 	if multicast {
 		if prod == nil {
-			prod = &production{point: toPoint, toID: cm.newID(), group: cm.s.multicastGroup(cm.nextGroup), port: toPort,
+			prod = &production{point: toPoint, class: class, toID: cm.newID(), group: cm.s.multicastGroup(cm.nextGroup), port: toPort,
 				rpi: fo.TORPI, owners: map[*ioConn]bool{}, listen: map[*ioConn]bool{}}
 			cm.nextGroup++
 			cm.productions[toPoint] = prod
@@ -343,7 +350,7 @@ func (cm *connectionManager) writeConfig(c *ioConn, cfg *Assembly, data []byte) 
 			cm.remove(c, ethernetip.ErrCallbackExited)
 		}
 	}()
-	ok := cfg.write(data, true)
+	ok := cfg.write(data)
 	exited = false
 	return ok
 }
@@ -377,7 +384,7 @@ func (cm *connectionManager) startProduction(prod *production, in *Assembly, f i
 		return nil
 	}
 	cfgIO := implicit.Config{
-		Class:         1,
+		Class:         prod.class,
 		ProducedID:    prod.toID,
 		Destination:   netip.AddrPortFrom(prod.group, prod.port),
 		ProduceRPI:    time.Duration(prod.rpi) * time.Microsecond,

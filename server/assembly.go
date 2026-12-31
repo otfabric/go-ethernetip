@@ -137,7 +137,9 @@ func (a *Assembly) SetData(data []byte) error {
 // during the call.
 //
 // For Set_Attribute_Single and configuration data it is called on the
-// request's session goroutine, as a handler of the request. For I/O data
+// request's session goroutine, as a handler of the request: the calls of
+// two sessions may overlap, and come in another order than their data was
+// stored in; Data returns what the assembly holds. For I/O data
 // it is called on a delivery goroutine of the assembly, never on the I/O
 // endpoint's receiving goroutine: the data and run state are stored (Data,
 // Run) when the datagram arrives, and OnWrite is then called with the
@@ -150,6 +152,11 @@ func (a *Assembly) SetData(data []byte) error {
 // their bound; past it they count the call in progress (Server.Abandoned),
 // nothing more is delivered once it returns, and a write that is then not
 // delivered is counted (Discarded).
+//
+// It is not called when the I/O connection that owns the assembly ends,
+// although Run then returns false: an application that puts its outputs in
+// a safe state must watch for that itself, with
+// ethernetip.ServerMetrics.OnConnectionClosed or Run.
 //
 // When it does not return normally, the failure is logged with its stack:
 // the data stays written, a Set_Attribute_Single is answered with general
@@ -205,15 +212,32 @@ func (a *Assembly) deliverIO() {
 	}
 }
 
-// write stores data written by an originator, and reports whether OnWrite
-// returned normally.
-func (a *Assembly) write(data []byte, run bool) bool {
+// write stores the configuration data of a Forward_Open, and reports
+// whether OnWrite returned normally.
+func (a *Assembly) write(data []byte) bool {
 	a.mu.Lock()
+	return a.storeUnlock(data)
+}
+
+// writeFree is write for Set_Attribute_Single: it stores nothing, and
+// reports stored false, while an I/O connection owns the assembly.
+func (a *Assembly) writeFree(data []byte) (stored, ok bool) {
+	a.mu.Lock()
+	if a.owner != nil {
+		a.mu.Unlock()
+		return false, false
+	}
+	return true, a.storeUnlock(data)
+}
+
+// storeUnlock stores data, releases a.mu, which the caller holds, and calls
+// OnWrite.
+func (a *Assembly) storeUnlock(data []byte) bool {
 	copy(a.data, data)
-	a.run = run
+	a.run = true
 	f := a.onWrite
 	a.mu.Unlock()
-	return f == nil || callback.Do(a.log, "Assembly.OnWrite", func() { f(data, run) })
+	return f == nil || callback.Do(a.log, "Assembly.OnWrite", func() { f(data, true) })
 }
 
 // assemblyObject is the Assembly object (class 0x04).
@@ -276,14 +300,11 @@ func (s *Server) AddAssembly(instance uint32, kind AssemblyKind, size int) (*Ass
 			if st := fixedSize(d, size); st != cip.StatusSuccess {
 				return st
 			}
-			a.mu.Lock()
-			owned := a.owner != nil
-			a.mu.Unlock()
-			if owned {
-				// An I/O connection owns the data.
+			stored, ok := a.writeFree(d)
+			switch {
+			case !stored:
 				return cip.StatusObjectStateConflict
-			}
-			if !a.write(d, true) {
+			case !ok:
 				return statusHandlerFailed
 			}
 			return cip.StatusSuccess

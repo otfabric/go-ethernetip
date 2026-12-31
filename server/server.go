@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	ethernetip "github.com/otfabric/go-ethernetip"
@@ -337,7 +338,10 @@ func (s *Server) serveOn(l net.Listener, udp *net.UDPConn, ep *implicit.Endpoint
 }
 
 // Serve serves the sockets opened by Listen or UseListeners until Close,
-// and returns ethernetip.ErrClosed.
+// and returns ethernetip.ErrClosed. When the listener fails, it returns the
+// listener's error; an error that says that descriptors or memory are
+// short, or a timeout, is no such failure: Serve accepts again, after a
+// delay of up to a second.
 func (s *Server) Serve() error {
 	s.mu.Lock()
 	l, addr, udp := s.tcp, s.tcpAddr, s.udp
@@ -367,9 +371,12 @@ func (s *Server) Serve() error {
 				return ethernetip.ErrClosed
 			}
 			var ne net.Error
-			if errors.As(err, &ne) && ne.Timeout() {
+			if (errors.As(err, &ne) && ne.Timeout()) || outOfResources(err) {
+				if delay == 0 {
+					s.log.Warn("accept failed, trying again", "error", err)
+				}
 				delay = min(max(2*delay, 5*time.Millisecond), time.Second)
-				time.Sleep(delay)
+				s.pause(delay)
 				continue
 			}
 			return err
@@ -378,6 +385,32 @@ func (s *Server) Serve() error {
 		cw := s.wg.Add()
 		go s.serveConn(c, cw, app)
 	}
+}
+
+// pause waits for d, or until the server closes.
+func (s *Server) pause(d time.Duration) {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+	case <-s.ctx.Done():
+	}
+}
+
+// outOfResources reports whether err, of an accept, says that the process
+// or the system is short of descriptors or memory for now: the listener is
+// intact, and connections that end free what is missing.
+func outOfResources(err error) bool {
+	const (
+		wsaEMFILE  = syscall.Errno(10024)
+		wsaENOBUFS = syscall.Errno(10055)
+	)
+	for _, e := range []error{syscall.EMFILE, syscall.ENFILE, syscall.ENOBUFS, syscall.ENOMEM, wsaEMFILE, wsaENOBUFS} {
+		if errors.Is(err, e) {
+			return true
+		}
+	}
+	return false
 }
 
 // Addr returns the TCP address the server listens on, or nil before
@@ -507,10 +540,12 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	for _, ss := range sessions {
 		ss.close()
 	}
-	s.cm.closeAll(ethernetip.ErrClosed)
-	var epN uint64
+	var before, epN uint64
 	if ep != nil && ownIO {
-		before := ep.Abandoned()
+		before = ep.Abandoned()
+	}
+	s.cm.closeAll(ctx, ethernetip.ErrClosed)
+	if ep != nil && ownIO {
 		_ = ep.Shutdown(ctx)
 		epN = ep.Abandoned() - before
 	}

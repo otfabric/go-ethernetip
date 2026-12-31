@@ -3,9 +3,11 @@
 package server
 
 import (
+	"crypto/tls"
 	"errors"
 	"net"
 	"slices"
+	"time"
 )
 
 // The listener of UseListeners and the connections it accepts are the
@@ -42,11 +44,22 @@ func (r connReader) Read(b []byte) (n int, err error) {
 	return n, err
 }
 
-// closeConn closes the session's connection, once: at once for a
+// closeConn closes the session's connection, once: at once for a plain
 // connection of the server's own listener, on a goroutine of the server's
 // (goApp) for one of an application's listener.
 func (ss *session) closeConn() {
 	ss.connClosed.Do(func() {
+		if tc, ok := ss.conn.(*tls.Conn); ok && !ss.ext {
+			// Close sends a close_notify, for up to 5 s when the peer reads
+			// nothing: off the caller, which may be Shutdown, and not for
+			// longer than Shutdown waits.
+			ss.s.goApp("tls.Conn.Close", func() {
+				t := time.AfterFunc(min(ss.s.opts.closeTimeout/2, time.Second), func() { _ = tc.NetConn().Close() })
+				defer t.Stop()
+				_ = tc.Close()
+			})
+			return
+		}
 		if !ss.ext {
 			_ = ss.conn.Close()
 			return

@@ -757,7 +757,7 @@ func TestOpenWhileClosing(t *testing.T) {
 	s := startIOServer(t)
 	p := dialPeer(t, s)
 	p.register()
-	s.cm.closeAll(ethernetip.ErrClosed)
+	s.cm.closeAll(context.Background(), ethernetip.ErrClosed)
 	for _, fo := range []cip.ForwardOpen{
 		fwdOpen(3, cip.TriggerApplication, explicitPath),
 		fwdOpen(1, cip.TriggerCyclic, ioPath(0, asmOut, asmIn)),

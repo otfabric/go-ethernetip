@@ -622,7 +622,7 @@ func TestMalformedReplies(t *testing.T) {
 	}{
 		{"encap status", func(req encap.Packet) encap.Packet {
 			h := req.Header
-			h.Status = encap.StatusInvalidSessionHandle
+			h.Status = encap.StatusInvalidLength
 			return encap.Packet{Header: h}
 		}, ethernetip.ErrSession},
 		{"unsupported command", func(req encap.Packet) encap.Packet {
@@ -789,6 +789,15 @@ func TestMultipleServiceReplyErrors(t *testing.T) {
 			}
 		})
 	}
+	t.Run("other service with embedded errors", func(t *testing.T) {
+		f := newFakeTarget(t, func(p *peer, pkt encap.Packet) {
+			rrReply(t, p, pkt, cip.Response{Service: cip.ServiceReset, Status: cip.StatusEmbeddedServiceError, Data: enc(ok, ok)})
+		})
+		c := dialT(t, f.addr())
+		if _, err := c.MultipleService(ctxT(t), reqs); !errors.Is(err, ethernetip.ErrProtocol) {
+			t.Fatalf("MultipleService = %v, want ErrProtocol", err)
+		}
+	})
 	t.Run("packet error", func(t *testing.T) {
 		f := newFakeTarget(t, func(p *peer, pkt encap.Packet) {
 			rrReply(t, p, pkt, cip.Response{Service: cip.ServiceMultipleServicePacket, Status: cip.StatusServiceNotSupported})
@@ -801,18 +810,25 @@ func TestMultipleServiceReplyErrors(t *testing.T) {
 }
 
 func TestGetAttributeListDecoding(t *testing.T) {
-	vals, err := decodeAttributeList([]byte{2, 0, 1, 0, 0, 0, 0xAA, 0xBB, 3, 0, 0, 0, 1, 2, 3}, []int{2, 0})
+	vals, err := decodeAttributeList([]byte{2, 0, 1, 0, 0, 0, 0xAA, 0xBB, 3, 0, 0, 0, 1, 2, 3}, []uint16{1, 3}, []int{2, 0})
 	if err != nil || len(vals) != 2 || !bytes.Equal(vals[0].Value, []byte{0xAA, 0xBB}) || !bytes.Equal(vals[1].Value, []byte{1, 2, 3}) {
 		t.Fatalf("decode = %+v, %v", vals, err)
 	}
-	if _, err := decodeAttributeList([]byte{1, 0}, []int{2, 2}); err == nil {
+	if _, err := decodeAttributeList([]byte{1, 0}, []uint16{1, 2}, []int{2, 2}); err == nil {
 		t.Error("count mismatch accepted")
 	}
-	if _, err := decodeAttributeList([]byte{1, 0, 1, 0, 0, 0, 0xAA}, []int{2}); err == nil {
+	if _, err := decodeAttributeList([]byte{1, 0, 1, 0, 0, 0, 0xAA}, []uint16{1}, []int{2}); err == nil {
 		t.Error("truncated value accepted")
 	}
-	if _, err := decodeAttributeList([]byte{1}, []int{2}); err == nil {
+	if _, err := decodeAttributeList([]byte{1}, []uint16{1}, []int{2}); err == nil {
 		t.Error("truncated count accepted")
+	}
+
+	if _, err := decodeAttributeList([]byte{1, 0, 7, 0, 0, 0, 0xAA, 0xBB}, []uint16{1}, []int{2}); err == nil {
+		t.Error("another attribute accepted")
+	}
+	if _, err := decodeAttributeList([]byte{1, 0, 1, 0, 0, 0, 0xAA, 0xBB, 0xCC}, []uint16{1}, []int{2}); err == nil {
+		t.Error("an octet after the last attribute accepted")
 	}
 
 	f := newFakeTarget(t, func(p *peer, pkt encap.Packet) {

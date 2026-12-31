@@ -28,31 +28,32 @@ type Doer interface {
 // a *ethernetip.CIPError, so that its data (some services return data with
 // an error, and partial transfers carry a fragment) is not lost.
 func (c *Client) Do(ctx context.Context, req cip.Request) (cip.Response, error) {
-	resp, _, err := c.do(ctx, req, nil, c.opts.route)
+	resp, _, err := c.do(ctx, req, nil, c.opts.route, nil)
 	return resp, err
 }
 
 // DoRoute is Do with route in place of the client's route: nil sends the
 // request to the target itself.
 func (c *Client) DoRoute(ctx context.Context, req cip.Request, route cip.Path) (cip.Response, error) {
-	resp, _, err := c.do(ctx, req, nil, route)
+	resp, _, err := c.do(ctx, req, nil, route, nil)
 	return resp, err
 }
 
 // do sends req with extra CPF items and returns the response and the
-// reply's other items.
-func (c *Client) do(ctx context.Context, req cip.Request, extra []encap.Item, route cip.Path) (cip.Response, []encap.Item, error) {
+// reply's other items. on, when it is not nil, is set to the session the
+// request was sent in.
+func (c *Client) do(ctx context.Context, req cip.Request, extra []encap.Item, route cip.Path, on **session) (cip.Response, []encap.Item, error) {
 	if err := c.permitted(encap.CommandSendRRData, req, 0); err != nil {
 		return cip.Response{}, nil, err
 	}
 	start := time.Now()
 	c.reportRequest(req.Service)
-	resp, items, err := c.doUnreported(ctx, req, extra, route)
+	resp, items, err := c.doUnreported(ctx, req, extra, route, on)
 	c.reportDone(req.Service, start, err)
 	return resp, items, err
 }
 
-func (c *Client) doUnreported(ctx context.Context, req cip.Request, extra []encap.Item, route cip.Path) (cip.Response, []encap.Item, error) {
+func (c *Client) doUnreported(ctx context.Context, req cip.Request, extra []encap.Item, route cip.Path, on **session) (cip.Response, []encap.Item, error) {
 	sent := req
 	if len(route) > 0 {
 		pt, ticks := cip.Ticks(c.opts.timeout)
@@ -73,7 +74,10 @@ func (c *Client) doUnreported(ctx context.Context, req cip.Request, extra []enca
 	if err != nil {
 		return cip.Response{}, nil, fmt.Errorf("%w: %w", ethernetip.ErrInvalidOption, err)
 	}
-	pkt, err := c.roundTrip(ctx, encap.CommandSendRRData, data)
+	pkt, s, err := c.roundTrip(ctx, encap.CommandSendRRData, data)
+	if on != nil {
+		*on = s
+	}
 	if err != nil {
 		return cip.Response{}, nil, err
 	}
@@ -193,7 +197,9 @@ type AttributeValue struct {
 // carry; a size of 0 takes the rest of the reply (the last attribute
 // only). The reply's status may be 0x0A (attribute list error) with values
 // for the attributes that were read: the result is returned together with
-// the error.
+// the error. A reply that names other attributes than ids, in that order,
+// or that holds more than sizes says, matches ethernetip.ErrProtocol: its
+// values could be those of other attributes.
 func (c *Client) GetAttributeList(ctx context.Context, class cip.Class, instance uint32, ids []uint16, sizes []int) ([]AttributeValue, error) {
 	n := len(ids)
 	if n == 0 || n != len(sizes) {
@@ -215,7 +221,7 @@ func (c *Client) GetAttributeList(ctx context.Context, class cip.Class, instance
 	if err != nil && (resp.Status != cip.StatusAttributeListError || resp.Data == nil) {
 		return nil, err
 	}
-	vals, derr := decodeAttributeList(resp.Data, sizes)
+	vals, derr := decodeAttributeList(resp.Data, ids, sizes)
 	if derr != nil {
 		return nil, c.protocolError(c.Session(), 0, "Get_Attribute_List reply", derr)
 	}
@@ -235,7 +241,7 @@ func encapTimeout(d time.Duration) uint16 {
 	return uint16(s)
 }
 
-func decodeAttributeList(b []byte, sizes []int) ([]AttributeValue, error) {
+func decodeAttributeList(b []byte, ids []uint16, sizes []int) ([]AttributeValue, error) {
 	r := cip.NewReader(b)
 	n := int(r.Uint16())
 	if r.Err() == nil && n != len(sizes) {
@@ -244,6 +250,9 @@ func decodeAttributeList(b []byte, sizes []int) ([]AttributeValue, error) {
 	out := make([]AttributeValue, 0, n)
 	for i := 0; i < n && r.Err() == nil; i++ {
 		id, st := r.Uint16(), r.Uint16()
+		if r.Err() == nil && id != ids[i] {
+			return nil, fmt.Errorf("attribute %d in place of %d", id, ids[i])
+		}
 		if st > 0xFF {
 			// The status is a general status code, which is one octet.
 			return nil, fmt.Errorf("attribute %d: status 0x%04X is not a general status", id, st)
@@ -260,6 +269,9 @@ func decodeAttributeList(b []byte, sizes []int) ([]AttributeValue, error) {
 	}
 	if err := r.Err(); err != nil {
 		return nil, err
+	}
+	if r.Len() > 0 {
+		return nil, fmt.Errorf("%d octets after the last attribute", r.Len())
 	}
 	return out, nil
 }
@@ -326,7 +338,8 @@ func multipleService(ctx context.Context, d Doer, reqs []cip.Request) ([]cip.Res
 		return nil, fmt.Errorf("%w: %w", ethernetip.ErrInvalidOption, err)
 	}
 	resp, err := d.Do(ctx, cip.Request{Service: cip.ServiceMultipleServicePacket, Path: cip.MessageRouterPath(), Data: data})
-	if err != nil && resp.Status != cip.StatusEmbeddedServiceError {
+	if ce, ok := errors.AsType[*ethernetip.CIPError](err); err != nil &&
+		(!ok || ce.Service != cip.ServiceMultipleServicePacket || ce.Status != cip.StatusEmbeddedServiceError) {
 		return nil, err
 	}
 	parts, err := cip.SplitMultiple(resp.Data)
@@ -356,7 +369,7 @@ func (c *Client) ListIdentity(ctx context.Context) (encap.IdentityItem, error) {
 	if err := c.permitCommand(encap.CommandListIdentity); err != nil {
 		return encap.IdentityItem{}, err
 	}
-	pkt, err := c.roundTrip(ctx, encap.CommandListIdentity, nil)
+	pkt, _, err := c.roundTrip(ctx, encap.CommandListIdentity, nil)
 	if err != nil {
 		return encap.IdentityItem{}, err
 	}
@@ -385,7 +398,7 @@ func (c *Client) ListServices(ctx context.Context) ([]encap.ServiceItem, error) 
 	if err := c.permitCommand(encap.CommandListServices); err != nil {
 		return nil, err
 	}
-	pkt, err := c.roundTrip(ctx, encap.CommandListServices, nil)
+	pkt, _, err := c.roundTrip(ctx, encap.CommandListServices, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -417,7 +430,7 @@ func (c *Client) ListInterfaces(ctx context.Context) ([]encap.Item, error) {
 	if err := c.permitCommand(encap.CommandListInterfaces); err != nil {
 		return nil, err
 	}
-	pkt, err := c.roundTrip(ctx, encap.CommandListInterfaces, nil)
+	pkt, _, err := c.roundTrip(ctx, encap.CommandListInterfaces, nil)
 	if err != nil {
 		return nil, err
 	}

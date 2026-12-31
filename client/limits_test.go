@@ -55,11 +55,11 @@ func TestGetAttributeListLimits(t *testing.T) {
 func TestDecodeAttributeListStatusRange(t *testing.T) {
 	// 0x00FF is a general status (no value follows); 0x0100 is not one,
 	// and must not be taken for success.
-	vals, err := decodeAttributeList([]byte{1, 0, 7, 0, 0xFF, 0x00}, []int{2})
+	vals, err := decodeAttributeList([]byte{1, 0, 7, 0, 0xFF, 0x00}, []uint16{7}, []int{2})
 	if err != nil || len(vals) != 1 || vals[0].Status != 0xFF {
 		t.Fatalf("status 0x00FF: %+v %v", vals, err)
 	}
-	if _, err := decodeAttributeList([]byte{1, 0, 7, 0, 0x00, 0x01, 0xAA, 0xBB}, []int{2}); err == nil {
+	if _, err := decodeAttributeList([]byte{1, 0, 7, 0, 0x00, 0x01, 0xAA, 0xBB}, []uint16{7}, []int{2}); err == nil {
 		t.Fatal("status 0x0100 accepted")
 	}
 }

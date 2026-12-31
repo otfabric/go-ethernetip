@@ -146,10 +146,13 @@ type IOMetrics interface {
 	// endpoint's Close and Shutdown wait for a call in progress within
 	// their bound (implicit.WithCloseTimeout) and past it count it
 	// (implicit.Endpoint.Abandoned); no call starts once they returned.
+	// size is that of the whole datagram, its common packet format and
+	// sequence numbers included.
 	OnIOSent(connID uint32, size int)
 
 	// OnIOReceived is called for every I/O datagram accepted for a
-	// connection, off the cyclic goroutines as OnIOSent is.
+	// connection, off the cyclic goroutines as OnIOSent is; size is
+	// OnIOSent's.
 	OnIOReceived(connID uint32, size int)
 
 	// OnIODropped reports I/O datagrams that were dropped (the reasons of

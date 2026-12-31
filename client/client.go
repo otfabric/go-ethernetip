@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -97,8 +98,12 @@ type Client struct {
 // connectAttempt is a connection attempt; done is closed when it ended,
 // with err. cancel cancels its context (Shutdown).
 type connectAttempt struct {
-	done   chan struct{}
-	err    error
+	done chan struct{}
+	err  error
+	// caller is the context of the Connect that makes the attempt; left is
+	// set when the attempt failed after that context ended.
+	caller context.Context
+	left   bool
 	cancel context.CancelFunc
 }
 
@@ -166,13 +171,11 @@ func New(addr string, opts ...Option) (*Client, error) {
 			return nil, err
 		}
 	}
-	if _, _, err := net.SplitHostPort(addr); err != nil {
-		port := encap.TCPPort
-		if o.tls != nil {
-			port = encap.SecurePort
-		}
-		addr = net.JoinHostPort(addr, strconv.Itoa(port))
+	port := encap.TCPPort
+	if o.tls != nil {
+		port = encap.SecurePort
 	}
+	addr = withPort(addr, port)
 	if o.origSerial == 0 {
 		var b [4]byte
 		_, _ = rand.Read(b[:])
@@ -267,6 +270,20 @@ func (c *Client) TLS() *tls.ConnectionState {
 	return &st
 }
 
+// withPort returns addr with port when it names none. An IPv6 address
+// without a port may have its brackets.
+func withPort(addr string, port int) string {
+	if _, _, err := net.SplitHostPort(addr); err == nil {
+		return addr
+	}
+	if h, ok := strings.CutPrefix(addr, "["); ok {
+		if h, ok = strings.CutSuffix(h, "]"); ok {
+			addr = h
+		}
+	}
+	return net.JoinHostPort(addr, strconv.Itoa(port))
+}
+
 // queueLocked queues state changes for the state handler; c.mu is held,
 // by the code that makes these changes: the reports are queued in the
 // order of the changes. It reports whether the caller is to start the
@@ -346,7 +363,8 @@ func (c *Client) call(name string, f func()) bool { return callback.Do(c.log, na
 //
 // Connect is single-flight: while one attempt is in progress, other calls
 // wait for it, each within its own context bounded by WithTimeout, and
-// return its result. The attempt's transport runs on a goroutine of the
+// return its result; when it failed because the context of the call that
+// made it ended, one of them makes the next attempt. The attempt's transport runs on a goroutine of the
 // client's: the Dialer, the methods of the connection it returns, the TLS
 // handshake with the configuration's callbacks, and the RegisterSession
 // exchange. Connect waits for it until its context, bounded by
@@ -401,11 +419,14 @@ func (c *Client) Connect(ctx context.Context) error {
 		c.mu.Unlock()
 		select {
 		case <-a.done:
-			if a.err != nil {
+			if a.err != nil && !a.left {
 				return a.err
 			}
+			if wctx.Err() != nil {
+				return fmt.Errorf("%w: %w", ethernetip.ErrConnectFailed, ctxErr(wctx))
+			}
 		case <-wctx.Done():
-			return fmt.Errorf("%w: %w", ethernetip.ErrConnectFailed, wctx.Err())
+			return fmt.Errorf("%w: %w", ethernetip.ErrConnectFailed, ctxErr(wctx))
 		}
 	}
 	if e := c.commandRefused(encap.CommandRegisterSession); e != nil {
@@ -415,7 +436,7 @@ func (c *Client) Connect(ctx context.Context) error {
 	}
 	actx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	a := &connectAttempt{done: make(chan struct{}), cancel: cancel}
+	a := &connectAttempt{done: make(chan struct{}), caller: ctx, cancel: cancel}
 	c.attempt = a
 	c.state = ethernetip.StateConnecting
 	announce := c.queueLocked(stateReport{state: ethernetip.StateConnecting, err: nil})
@@ -447,7 +468,7 @@ func (c *Client) awaitReader(ctx context.Context, e *session) error {
 			return errReaderBusy
 		}
 	case <-ctx.Done():
-		return fmt.Errorf("%w: %w", ethernetip.ErrConnectFailed, ctx.Err())
+		return fmt.Errorf("%w: %w", ethernetip.ErrConnectFailed, ctxErr(ctx))
 	}
 	c.mu.Lock()
 	if c.ended == e {
@@ -488,7 +509,7 @@ func (c *Client) connect(ctx context.Context, a *connectAttempt) error {
 	// Queued with the change, before the reader starts: a loss it sees at
 	// once is reported after them.
 	announce := c.queueLocked(reports...)
-	a.err = err
+	a.err, a.left = err, err != nil && !c.closed && a.caller.Err() != nil
 	close(a.done)
 	c.mu.Unlock()
 	if announce {
@@ -676,7 +697,7 @@ func (c *Client) dialTransport(ctx context.Context) (r dialResult) {
 		// context reports it.
 		var ne net.Error
 		if ctx.Err() != nil {
-			err = fmt.Errorf("%w: %w", ethernetip.ErrTimeout, ctx.Err())
+			err = ctxErr(ctx)
 		} else if errors.As(err, &ne) && ne.Timeout() {
 			err = fmt.Errorf("%w: %w", ethernetip.ErrTimeout, err)
 		}
@@ -943,6 +964,10 @@ func (c *Client) readLoop(s *session, w *workers.Worker) {
 			c.drops.add(dropForeignSession, s.remote, nil, s.handle)
 			continue
 		}
+		if pkt.Status == encap.StatusInvalidSessionHandle && pkt.Session == s.handle {
+			s.disowned(pkt)
+			continue
+		}
 		switch pkt.Command {
 		case encap.CommandSendUnitData:
 			s.dispatchConnected(pkt)
@@ -1040,13 +1065,36 @@ func (c *Client) detach(s *session, err error) (lost, announce bool) {
 	return true, announce
 }
 
-// dispatch delivers a reply to the request with its sender context.
-func (s *session) dispatch(pkt encap.Packet) {
+// disowned ends the session because of pkt, in which the target says that
+// it does not know the session's handle: nothing sent in this session can
+// succeed any more. The request that pkt answers fails with its status, and
+// finds the session gone, so that a retry registers a new one; every other
+// pending request, and every connection, fails as with a lost session.
+func (s *session) disowned(pkt encap.Packet) {
+	var ch chan reply
+	if pkt.Command != encap.CommandSendUnitData {
+		ch = s.take(pkt)
+	}
+	s.close(fmt.Errorf("%w: %w", ethernetip.ErrConnectionLost, &ethernetip.EncapError{Command: pkt.Command, Status: pkt.Status}))
+	if ch != nil {
+		ch <- reply{pkt: pkt}
+	}
+}
+
+// take returns the channel of the request with the sender context of pkt,
+// which is no longer pending then, or nil.
+func (s *session) take(pkt encap.Packet) chan reply {
 	id := binary.LittleEndian.Uint64(pkt.Context[:])
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	ch := s.pending[id]
 	delete(s.pending, id)
-	s.mu.Unlock()
+	return ch
+}
+
+// dispatch delivers a reply to the request with its sender context.
+func (s *session) dispatch(pkt encap.Packet) {
+	ch := s.take(pkt)
 	if ch == nil {
 		s.c.drops.add(dropUnmatched, s.remote, nil, s.handle)
 		return
@@ -1210,24 +1258,32 @@ func (s *session) unregister(ctx context.Context, wait bool) int {
 }
 
 // roundTrip sends an encapsulation packet with a fresh sender context and
-// waits for the reply with that context.
-func (c *Client) roundTrip(ctx context.Context, cmd encap.Command, data []byte) (encap.Packet, error) {
+// waits for the reply with that context. It returns the session it used,
+// nil when nothing was sent.
+func (c *Client) roundTrip(ctx context.Context, cmd encap.Command, data []byte) (encap.Packet, *session, error) {
 	ctx, cancel := c.deadline(ctx)
 	defer cancel()
 	s, err := c.current(ctx)
 	if err != nil {
-		return encap.Packet{}, err
+		return encap.Packet{}, nil, err
 	}
 	select {
 	case c.turn <- struct{}{}:
 	case <-ctx.Done():
-		return encap.Packet{}, ctxErr(ctx)
+		return encap.Packet{}, nil, ctxErr(ctx)
 	}
 	defer func() { <-c.turn }()
 
 	if ctx.Err() != nil {
 		// Expired while waiting for a turn: nothing was sent.
-		return encap.Packet{}, ctxErr(ctx)
+		return encap.Packet{}, nil, ctxErr(ctx)
+	}
+	if s.endErr() != nil {
+		// The session ended while the request waited for its turn. Nothing
+		// was sent, so the request may still have a session of its own.
+		if s, err = c.current(ctx); err != nil {
+			return encap.Packet{}, nil, err
+		}
 	}
 	id := c.ctxSeq.Add(1)
 	ch := make(chan reply, 1)
@@ -1235,7 +1291,7 @@ func (c *Client) roundTrip(ctx context.Context, cmd encap.Command, data []byte) 
 	if s.err != nil {
 		err := s.err
 		s.mu.Unlock()
-		return encap.Packet{}, err
+		return encap.Packet{}, nil, err
 	}
 	s.pending[id] = ch
 	s.mu.Unlock()
@@ -1245,33 +1301,41 @@ func (c *Client) roundTrip(ctx context.Context, cmd encap.Command, data []byte) 
 		s.mu.Lock()
 		delete(s.pending, id)
 		s.mu.Unlock()
-		return encap.Packet{}, err
+		return encap.Packet{}, nil, err
 	}
 	h := encap.Header{Command: cmd, Session: s.handle}
 	binary.LittleEndian.PutUint64(h.Context[:], id)
 	if err := s.send(encap.Packet{Header: h, Data: data}); err != nil {
 		s.close(fmt.Errorf("%w: write: %w", ethernetip.ErrConnectionLost, err))
-		r := <-ch
-		return encap.Packet{}, r.err
+		// The end of the session fails the request, unless the target had
+		// answered it before all of it was written: then that is its answer.
+		pkt, err := replyTo(cmd, <-ch)
+		return pkt, s, err
 	}
 	select {
 	case r := <-ch:
-		if r.err != nil {
-			return encap.Packet{}, r.err
-		}
-		if r.pkt.Status != encap.StatusSuccess {
-			return r.pkt, &ethernetip.EncapError{Command: r.pkt.Command, Status: r.pkt.Status}
-		}
-		if r.pkt.Command != cmd {
-			return r.pkt, fmt.Errorf("%w: %s in reply to %s", ethernetip.ErrProtocol, r.pkt.Command, cmd)
-		}
-		return r.pkt, nil
+		pkt, err := replyTo(cmd, r)
+		return pkt, s, err
 	case <-ctx.Done():
 		s.mu.Lock()
 		delete(s.pending, id)
 		s.mu.Unlock()
-		return encap.Packet{}, ctxErr(ctx)
+		return encap.Packet{}, s, ctxErr(ctx)
 	}
+}
+
+// replyTo returns the packet of r, the reply to a cmd, and why it is not a
+// successful one.
+func replyTo(cmd encap.Command, r reply) (encap.Packet, error) {
+	switch {
+	case r.err != nil:
+		return encap.Packet{}, r.err
+	case r.pkt.Status != encap.StatusSuccess:
+		return r.pkt, &ethernetip.EncapError{Command: r.pkt.Command, Status: r.pkt.Status}
+	case r.pkt.Command != cmd:
+		return r.pkt, fmt.Errorf("%w: %s in reply to %s", ethernetip.ErrProtocol, r.pkt.Command, cmd)
+	}
+	return r.pkt, nil
 }
 
 // ctxErr maps the end of a request's context: a deadline is a timeout.

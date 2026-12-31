@@ -3,6 +3,7 @@
 package server
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"net"
@@ -261,7 +262,7 @@ func FuzzServerStream(f *testing.F) {
 			// Class 3 connections end with their session; I/O ones the
 			// stream may have opened time out, and are closed here so
 			// that they do not pile up.
-			s.cm.closeAll(nil)
+			s.cm.closeAll(context.Background(), nil)
 		}
 	})
 }

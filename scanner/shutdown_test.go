@@ -14,6 +14,7 @@ import (
 	"time"
 
 	ethernetip "github.com/otfabric/go-ethernetip"
+	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/client"
 	"github.com/otfabric/go-ethernetip/implicit"
 	"github.com/otfabric/go-ethernetip/internal/testenv"
@@ -64,10 +65,67 @@ func goroutinesIn(frames ...string) int {
 
 func (d *armedDialer) unblock() { d.once.Do(func() { close(d.release) }) }
 
+// armedHook holds the Forward_Open of a reopening, once armed.
+type armedHook struct {
+	ethernetip.NopMetrics
+	d *armedDialer
+}
+
+func (h armedHook) OnRequestDone(net.Addr, cip.Service, time.Duration, error) {}
+func (h armedHook) OnRequest(_ net.Addr, s cip.Service) {
+	if s == cip.ServiceForwardOpen && h.d.armed.Load() {
+		select {
+		case h.d.entered <- struct{}{}:
+		default:
+		}
+		<-h.d.release
+	}
+}
+
+// TestCloseLeavesADialerToTheClient (C11): a Dialer that ignores its
+// context holds a reopening no longer than the client waits for it. The
+// client counts it, and closes what it returns later.
+func TestCloseLeavesADialerToTheClient(t *testing.T) {
+	a := startAdapter(t, "127.0.0.1:0")
+	d := newArmedDialer()
+	defer d.unblock()
+	c, err := client.New(a.addr, client.WithDialer(d))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	ctx := ctxT(t)
+	if err := c.Connect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s := newScanner(t, c)
+	cfg := expiring(5 * time.Millisecond)
+	cfg.Reconnect = &Reconnect{MinDelay: time.Millisecond, MaxDelay: time.Millisecond}
+	io, err := s.Open(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.armed.Store(true)
+	a.stop(t)
+	<-d.entered
+	start := time.Now()
+	if err := io.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if el := time.Since(start); el > implicit.DefaultCloseTimeout/2 {
+		t.Errorf("Close returned after %v", el)
+	}
+	if s.Abandoned() != 0 || c.Abandoned() != 1 {
+		t.Errorf("Abandoned: scanner %d, client %d, want 0 and 1", s.Abandoned(), c.Abandoned())
+	}
+	d.unblock()
+	testenv.NoGoroutine(t, "scanner.(*armedDialer).DialContext")
+}
+
 // TestCloseAbandonsReopen (C11, C7): past WithCloseTimeout, Scanner.Close,
 // Scanner.Shutdown and IO.Close return while a reopen attempt is held by
-// the client's Dialer: the attempt is counted (Abandoned), its goroutine
-// in the Dialer is the only one left, and once the Dialer returns
+// a hook of the client's: the attempt is counted (Abandoned), its goroutine
+// in the hook is the only one left, and once the hook returns
 // what the attempt opens is closed again (Forward_Close) and no goroutine
 // is left.
 func TestCloseAbandonsReopen(t *testing.T) {
@@ -93,7 +151,7 @@ func TestCloseAbandonsReopen(t *testing.T) {
 			addr := a.addr
 			d := newArmedDialer()
 			defer d.unblock()
-			c, err := client.New(addr, client.WithDialer(d))
+			c, err := client.New(addr, client.WithAutoReconnect(), client.WithMetrics(armedHook{d: d}))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -118,12 +176,12 @@ func TestCloseAbandonsReopen(t *testing.T) {
 			}
 			d.armed.Store(true)
 			a.stop(t)
+			b := startAdapter(t, addr)
 			select {
 			case <-d.entered:
 			case <-time.After(testenv.LeakWait):
-				t.Fatal("no reopen attempt dials")
+				t.Fatal("no reopen attempt sends a Forward_Open")
 			}
-			b := startAdapter(t, addr)
 			start := time.Now()
 			if err := tc.close(s, io); err != nil {
 				t.Fatal(err)
@@ -134,12 +192,9 @@ func TestCloseAbandonsReopen(t *testing.T) {
 			if n := s.Abandoned(); n != 1 {
 				t.Errorf("Abandoned = %d, want 1", n)
 			}
-			// The attempt's goroutine is left, in the Dialer. The client
-			// runs its Dialer on a goroutine of its own, which the client
-			// counts; the reopen goroutine does not wait for it past its
-			// context.
-			if n := goroutinesIn("scanner.(*armedDialer).DialContext"); n != 1 {
-				t.Errorf("%d goroutines in the Dialer, want 1", n)
+			// The attempt's goroutine is left, in the hook.
+			if n := goroutinesIn("scanner.armedHook.OnRequest"); n != 1 {
+				t.Errorf("%d goroutines in the hook, want 1", n)
 			}
 			d.unblock()
 			testenv.NoGoroutine(t, "scanner.(*IO).reopen")

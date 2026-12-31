@@ -787,14 +787,21 @@ func listServices() []byte {
 func (s *Server) serveUDP(c *net.UDPConn, w *workers.Worker) {
 	defer s.wg.Done(w)
 	buf := make([]byte, 1500)
+	failed := 0
 	for {
 		n, from, err := c.ReadFromUDPAddrPort(buf)
 		if err != nil {
 			if s.ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				return
 			}
+			// An error that stays, such as a read deadline the application
+			// left on its socket, does not keep this goroutine spinning.
+			if failed++; failed%64 == 0 {
+				s.pause(time.Millisecond)
+			}
 			continue
 		}
+		failed = 0
 		s.serveDatagram(c, buf[:n], from)
 	}
 }
