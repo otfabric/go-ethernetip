@@ -84,6 +84,8 @@ type exchange struct {
 	// O->T connection ID of a Class 3 request, 0 for SendRRData.
 	packet uint64
 	connID uint32
+	// noReply is set by DropReply.
+	noReply atomic.Bool
 }
 
 type exchangeKey struct{}
@@ -615,6 +617,9 @@ func (ss *session) sendRRData(pkt encap.Packet) {
 	ex := &exchange{sess: ss, items: rr.Items, packet: ss.packets}
 	ctx := context.WithValue(ss.ctx, exchangeKey{}, ex)
 	resp := ss.s.handleMessage(ctx, msg.Data, ss.remote, false)
+	if ex.noReply.Load() {
+		return
+	}
 	b, err := resp.Encode()
 	if err == nil {
 		items := append([]encap.Item{{Type: encap.ItemNullAddress}, {Type: encap.ItemUnconnectedData, Data: b}}, ex.addItems...)
@@ -696,8 +701,9 @@ func (ss *session) sendUnitData(pkt encap.Packet) {
 		return
 	}
 	seq := binary.LittleEndian.Uint16(data.Data)
+	ex := &exchange{sess: ss, items: rr.Items, maxReply: max(cn.toSize-6, 0), packet: ss.packets, connID: id}
 	resp, ok := cn.request(seq, func() []byte {
-		ctx := context.WithValue(ss.ctx, exchangeKey{}, &exchange{sess: ss, items: rr.Items, maxReply: max(cn.toSize-6, 0), packet: ss.packets, connID: id})
+		ctx := context.WithValue(ss.ctx, exchangeKey{}, ex)
 		r := ss.s.handleMessage(ctx, data.Data[2:], ss.remote, true)
 		b, err := r.Encode()
 		// The T->O connection size bounds what the target sends on the
@@ -711,7 +717,7 @@ func (ss *session) sendUnitData(pkt encap.Packet) {
 		b, _ = tooLarge(r.Service).Encode()
 		return b
 	})
-	if !ok {
+	if !ok || ex.noReply.Load() {
 		return
 	}
 	payload := binary.LittleEndian.AppendUint16(make([]byte, 0, 2+len(resp)), seq)

@@ -206,10 +206,14 @@ What M2 does not do, open and not covered by any figure:
     structure, an INT directly after BOOLs. Who may connect is for
     point 14, which names the clients.
 13. Faults: refused, late, lost answer, connection lost, restart, a
-    second project (L12).
+    second project (L12). In v0.24.0 ([docs/L5X.md](L5X.md#faults)).
 14. ethernetipctl: `adapter --project --scenario --check`, admission of
     clients, image, the suite with independent clients (C4 to C7).
 15. ethernetip-interop: independent clients against the image (H8).
+
+M3 closes when independent clients have read and written the simulated
+controller, the simulator admits named clients only, and the released
+library, tool and image have been checked together.
 
 **M4** 16. Snapshots in the library. 17. ethernetipctl `snapshot` and
 watch. 18. Guides: test without a controller; Go code from L5X; compare

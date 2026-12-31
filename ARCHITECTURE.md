@@ -33,7 +33,7 @@
 | `eds` | EDS parser, typed views, validation, formatter, builder, Go generator | `cip` |
 | `l5x` | Reader of Logix projects in L5X files: declarations, values as exported, aliases and access ([ADR 0002](docs/adr/0002-l5x-project-model.md)) | — |
 | `logixproject` | Comparison of a Logix project with another one or with a controller, fingerprint of its declarations, Go code for its tags | `l5x`, `logix`, `cip`, root |
-| `logixsim` | A Logix project as a simulated controller: rules for a simulated layout, start values, scenarios on a clock | `l5x`, `logix`, `server`, `cip`, root |
+| `logixsim` | A Logix project as a simulated controller: rules for a simulated layout, start values, scenarios on a clock, faults | `l5x`, `logix`, `server`, `cip`, root |
 | root `ethernetip` | Sentinel and typed errors, `Logger` family, `Metrics` family, `State` | `cip`, `encap` |
 
 Vendor extensions stay in `logix` and `l5x`, which do not import each

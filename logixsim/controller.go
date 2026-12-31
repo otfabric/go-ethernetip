@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	ethernetip "github.com/otfabric/go-ethernetip"
 	"github.com/otfabric/go-ethernetip/cip"
@@ -113,9 +114,11 @@ type Report struct {
 
 // Controller is a simulated controller.
 type Controller struct {
-	project *l5x.Project
-	tags    *logix.TagServer
-	report  Report
+	tags *logix.TagServer
+
+	mu     sync.Mutex
+	report Report
+	faults []*Injected
 }
 
 // New makes a simulated controller of a project. What it cannot have is left
@@ -130,25 +133,60 @@ func New(p *l5x.Project) (*Controller, error) {
 	if p == nil {
 		return nil, fmt.Errorf("%w: no project", ethernetip.ErrInvalidOption)
 	}
-	c := &Controller{project: p}
-	c.report = Report{Source: p.Source, Complete: p.Complete()}
-	var err error
-	if c.tags, err = c.build(); err != nil {
+	ts, r, err := build(p)
+	if err != nil {
 		return nil, err
 	}
+	c := &Controller{tags: ts, report: r}
+	ts.Intercept(c.serve)
 	return c, nil
 }
 
-// Report says what the controller has and what it left out. The caller does
-// not change it.
-func (c *Controller) Report() Report { return c.report }
+// Load replaces the project by another one in one step, as a download gives a
+// controller other tags: with the project it was made of, the tags have their
+// start values again. The connections, faults and the checks of Tags stay; a
+// player ends ([Controller.Play]), and a client sees another change mark. When it
+// fails, nothing has changed. What a controller does with its connections in a
+// download is not documented.
+func (c *Controller) Load(p *l5x.Project) error {
+	if p == nil {
+		return fmt.Errorf("%w: no project", ethernetip.ErrInvalidOption)
+	}
+	ts, r, err := build(p)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.tags.Replace(ts); err != nil {
+		return err
+	}
+	c.report = r
+	return nil
+}
+
+// Report says what the controller has of its project and what it left out. The
+// caller does not change it.
+func (c *Controller) Report() Report {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.report
+}
 
 // Tags returns the emulation with the tags of the project: to read and set
-// values, to observe or refuse the requests of clients.
+// values, to observe or refuse the requests of clients. Its Intercept is taken
+// by the faults ([Controller.Inject]).
 func (c *Controller) Tags() *logix.TagServer { return c.tags }
 
 // Attach serves the tags on s. Make s with [Controller.Identity], and with the
 // checks that say who may use it (server.WithAuthorizer): here everybody may.
+//
+// It can be called again with another server. A restart, as a client sees it, is
+// to close the server and to attach a new one that listens on the same address:
+// the connections end, new ones are refused meanwhile, and what the client knew
+// of its session is gone. The tags keep their values and their change mark; with
+// [Controller.Load] they have the start values of a project. Which of the two a
+// controller does is not claimed.
 func (c *Controller) Attach(s *server.Server) { c.tags.Attach(s) }
 
 // Identity returns an identity for the server (server.WithIdentity) that says
@@ -160,36 +198,37 @@ func (c *Controller) Identity() cip.Identity {
 	return id
 }
 
-func (c *Controller) add(f Finding) { c.report.Findings = append(c.report.Findings, f) }
-
-func (c *Controller) build() (*logix.TagServer, error) {
-	ts := logix.NewTagServer(logix.WithProgramName(c.project.Controller.Name))
-	l := newLayouter(c.project)
-	c.report.Findings = l.all()
-	b := &builder{Controller: c, ts: ts, l: l}
+// build makes the tags of a project and says what is left out.
+func build(p *l5x.Project) (*logix.TagServer, Report, error) {
+	l := newLayouter(p)
+	b := &builder{
+		project: p, l: l, ts: logix.NewTagServer(logix.WithProgramName(p.Controller.Name)),
+		report: Report{Source: p.Source, Complete: p.Complete(), Findings: l.all()},
+	}
 	b.addTemplates()
-	b.scope("", c.project.Tags)
-	for i := range c.project.Programs {
-		b.scope(c.project.Programs[i].Name, c.project.Programs[i].Tags)
+	b.scope("", p.Tags)
+	for i := range p.Programs {
+		b.scope(p.Programs[i].Name, p.Programs[i].Tags)
 	}
 	// Aliases last: their target may stand after them.
 	for _, a := range b.aliases {
 		b.alias(a)
 	}
 	b.order()
-	for _, x := range c.project.Excluded {
+	for _, x := range p.Excluded {
 		kind := FoundTag
 		if strings.HasPrefix(strings.ToLower(x.Name), "program:") && !strings.Contains(x.Name, ".") {
 			kind = FoundProgram
 		}
-		c.add(Finding{Code: CodeExcluded, Kind: kind, Name: x.Name, Msg: x.Reason, Line: x.Line, LeftOut: true})
+		b.add(Finding{Code: CodeExcluded, Kind: kind, Name: x.Name, Msg: x.Reason, Line: x.Line, LeftOut: true})
 	}
-	c.report.Layouts = l.out
-	return ts, errors.Join(b.errs...)
+	b.report.Layouts = l.out
+	return b.ts, b.report, errors.Join(b.errs...)
 }
 
 type builder struct {
-	*Controller
+	project   *l5x.Project
+	report    Report
 	ts        *logix.TagServer
 	l         *layouter
 	templates int // of l.out that ts has
@@ -205,6 +244,8 @@ func (b *builder) check(err error) {
 		b.errs = append(b.errs, err)
 	}
 }
+
+func (b *builder) add(f Finding) { b.report.Findings = append(b.report.Findings, f) }
 
 type named struct {
 	full, program string

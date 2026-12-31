@@ -343,6 +343,48 @@ All values of a step change together. A scenario can set a tag that no
 client may access, as logic can. A name is that of the emulation: an element
 of an array of BOOL is a bit of a DWORD (`Flags[1].5` for the BOOL 37).
 
+### Faults
+
+A fault makes reads and writes of tags fail, so that a test sees what its
+client does and says then:
+
+```go
+fault, err := sim.Inject(logixsim.Fault{Kind: logixsim.FaultLostAnswer, Tag: "LineSpeed", Writes: true, Times: 1})
+// ... the client writes LineSpeed ...
+fault.Hits() // 1
+```
+
+| Kind | The write | The client | `logix.OutcomeOf` of this library |
+|---|---|---|---|
+| `FaultRefuse` | not done | gets `Status` | refused |
+| `FaultDelay` | done after `Delay` | gets the answer then, if it still waits | written, or unknown |
+| `FaultLateAnswer` | done at once | gets the answer after `Delay`, if it still waits | written, or unknown |
+| `FaultLostAnswer` | done | gets no answer; the connection stays | unknown |
+| `FaultDisconnect` | not done | loses the connection | unknown |
+| `FaultDisconnectAfter` | done | loses the connection | unknown |
+
+The last two look the same to a client: it cannot know whether the tag was
+written, and must not send the write again by itself. With `FaultDelay` the
+tag can even change after the client gave up, or closed its connection.
+
+`Tag` selects a tag, by its own name or that of an alias, `Reads` and
+`Writes` the requests, `Skip` how many pass first, and `Times` how many it is
+for. Several faults can be set; the first one that applies counts. `Delay` is
+real time, not that of a scenario. Tag lists, templates and the change mark
+are served as ever.
+
+**A second project.** `sim.Load(other)` replaces the project in one step, as a
+download would. Bindings and players of the old one end with
+`logix.ErrChanged` before they write, a request that waits is answered with
+0x10, faults stay, and `Report` is that of the new project. With the same
+project again, the tags have their start values. The connections stay; what a
+controller does with them is not documented.
+
+**A restart.** Close the server, make another one, `Attach` and listen on the
+same address. Clients lose their connections, are refused meanwhile, and have
+to register again. The tags keep their values and the change mark, unless
+`Load` is called too. What a controller keeps over a restart is not claimed.
+
 ## Limits
 
 A file is untrusted input. `Limits` bounds its size, depth, records, names

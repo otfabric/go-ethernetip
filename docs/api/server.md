@@ -42,6 +42,24 @@ var ErrDecisionEnded = fmt.Errorf("%w: decision returned after the server or the
 
 ErrDecisionEnded is the reason of an operation whose Authorizer allowed it after the server was closed, or after the connection the operation arrived on ended: the operation does not start.
 
+## Functions
+
+### func DropReply
+
+```go
+func DropReply(ctx context.Context) bool
+```
+
+DropReply makes the server send no answer to the packet that carried the request whose context ctx is ([PeerOf](#func-peerof) says which contexts are), as if it had been lost on the way: the request is carried out as usual, and so are the others of a Multiple Service Packet, which share the packet. The connection stays. An originator that repeats a request on a Class 3 connection gets the answer that was lost, and the request is not carried out again. It is for tests of originators, called before the handler returns. It reports whether ctx is that of a request.
+
+### func EndConnection
+
+```go
+func EndConnection(ctx context.Context) bool
+```
+
+EndConnection ends the TCP connection that the request whose context ctx is arrived on, as [Server.Disconnect](#func-server-disconnect) does: the request is not answered. It reports whether ctx is that of a request.
+
 ## Types
 
 ### type Assembly

@@ -233,6 +233,12 @@ again; its checks and `OnWrite` do not come along. The connections stay, and a c
 reach another tag with them: what a controller does with either is not
 documented.
 
+`Intercept` is given each read and write of a tag, with the name in the
+request and that of the tag behind an alias. It can delay the request, answer
+in its place, or do something after it; with `server.DropReply` the answer
+is lost and with `server.EndConnection` the connection. The faults of a
+[simulated controller](L5X.md#faults) are made with it.
+
 A project from an L5X file fills a `TagServer` by itself:
 [Simulated controller](L5X.md#simulated-controller).
 

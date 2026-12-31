@@ -11,6 +11,7 @@ Package logixsim makes a simulated Logix controller from a project that was read
   - [New](#func-new) builds the tags, data types, aliases, access and start values of the project into an emulation (package logix) and reports what it left out, and why ([Report](#type-report)).
   - [Layouts](#func-layouts) places the members of the data types. An L5X file has no offsets, so they are calculated by [Rules](#func-rules), each with its evidence. A type with a member that no rule covers has no layout, and its tags are left out.
   - [Controller.Play](#func-controller-play) sets values at given times ([Scenario](#type-scenario)), on a clock that the caller moves or in real time.
+  - [Controller.Inject](#func-controller-inject) makes requests of clients fail ([Fault](#type-fault)): refused, late, an answer or a connection lost. [Controller.Load](#func-controller-load) replaces the project.
 
 It is a simulation. No logic of the project runs, the layout of a structure is not claimed to be that of a real controller, and a client has to read it from the templates as it does there. That a program works here does not show that it works with a controller.
 
@@ -120,6 +121,8 @@ func (c *Controller) Attach(s *server.Server)
 
 Attach serves the tags on s. Make s with [Controller.Identity](#func-controller-identity), and with the checks that say who may use it (server.WithAuthorizer): here everybody may.
 
+It can be called again with another server. A restart, as a client sees it, is to close the server and to attach a new one that listens on the same address: the connections end, new ones are refused meanwhile, and what the client knew of its session is gone. The tags keep their values and their change mark; with [Controller.Load](#func-controller-load) they have the start values of a project. Which of the two a controller does is not claimed.
+
 #### func (Controller) Identity
 
 ```go
@@ -127,6 +130,22 @@ func (c *Controller) Identity() cip.Identity
 ```
 
 Identity returns an identity for the server (server.WithIdentity) that says that it is a simulation. It has neither the vendor nor the product code of a real controller.
+
+#### func (Controller) Inject
+
+```go
+func (c *Controller) Inject(f Fault) (*Injected, error)
+```
+
+Inject sets a fault. When several are for one request, the first one set that has not ended counts. A fault stays when the project is replaced ([Controller.Load](#func-controller-load)).
+
+#### func (Controller) Load
+
+```go
+func (c *Controller) Load(p *l5x.Project) error
+```
+
+Load replaces the project by another one in one step, as a download gives a controller other tags: with the project it was made of, the tags have their start values again. The connections, faults and the checks of Tags stay; a player ends ([Controller.Play](#func-controller-play)), and a client sees another change mark. When it fails, nothing has changed. What a controller does with its connections in a download is not documented.
 
 #### func (Controller) Play
 
@@ -144,7 +163,7 @@ The player is for these tags. When they are replaced, or a tag, type, access or 
 func (c *Controller) Report() Report
 ```
 
-Report says what the controller has and what it left out. The caller does not change it.
+Report says what the controller has of its project and what it left out. The caller does not change it.
 
 #### func (Controller) Tags
 
@@ -152,7 +171,76 @@ Report says what the controller has and what it left out. The caller does not ch
 func (c *Controller) Tags() *logix.TagServer
 ```
 
-Tags returns the emulation with the tags of the project: to read and set values, to observe or refuse the requests of clients.
+Tags returns the emulation with the tags of the project: to read and set values, to observe or refuse the requests of clients. Its Intercept is taken by the faults ([Controller.Inject](#func-controller-inject)).
+
+### type Fault
+
+```go
+type Fault struct {
+	Kind FaultKind
+	// Tag is the full name of a tag, without index or member; empty for every
+	// tag. The name of an alias is for the requests that use it, that of its
+	// target for all that reach it.
+	Tag string
+	// Reads and Writes say which requests; with neither, both.
+	Reads, Writes bool
+	// Skip lets that many requests pass first, and Times ends the fault after
+	// that many; 0 is without an end. A fragment, and a request in a Multiple
+	// Service Packet, counts as one. In such a packet the requests before and
+	// after it are carried out, unless the connection ended, and a lost answer is that of
+	// the whole packet.
+	Skip, Times int
+	// Status is the general status of FaultRefuse, and of no other kind.
+	Status cip.GeneralStatus
+	// Delay is that of FaultDelay and FaultLateAnswer, and of no other kind, in
+	// real time. The next requests of the same connection wait too.
+	Delay time.Duration
+}
+```
+
+Fault is something that goes wrong with reads and writes of tags. A tag list, a template and the change mark are served as ever.
+
+### type FaultKind
+
+```go
+type FaultKind uint8
+```
+
+FaultKind is what a [Fault](#type-fault) does to a request. For a write the kinds differ in what is true afterwards, and in what a client can know of it.
+
+```go
+const (
+	// FaultRefuse answers with Fault.Status. Nothing is done.
+	FaultRefuse FaultKind = iota + 1
+	// FaultDelay waits for Fault.Delay, then carries the request out and
+	// answers. A write whose client no longer waits still takes effect, also when
+	// the client closed the connection meanwhile, which the server sees only
+	// after the request. It does not when the server closed or the project was
+	// replaced meanwhile.
+	FaultDelay
+	// FaultLateAnswer carries the request out, and answers after Fault.Delay.
+	FaultLateAnswer
+	// FaultLostAnswer carries the request out and does not answer. A client that
+	// repeats the request on a Class 3 connection gets the answer, and nothing is
+	// carried out again (server.DropReply).
+	FaultLostAnswer
+	// FaultDisconnect does nothing and ends the connection.
+	FaultDisconnect
+	// FaultDisconnectAfter carries the request out and ends the connection in
+	// place of the answer.
+	FaultDisconnectAfter
+)
+```
+
+Kinds of faults.
+
+#### func (FaultKind) String
+
+```go
+func (k FaultKind) String() string
+```
+
+String returns the name of the kind, "lost-answer" for example.
 
 ### type Finding
 
@@ -198,6 +286,34 @@ func (k FoundKind) String() string
 ```
 
 String returns "tag", "type" or "program".
+
+### type Injected
+
+```go
+type Injected struct {
+
+	// requests it is for
+
+}
+```
+
+Injected is a fault that is set.
+
+#### func (Injected) Hits
+
+```go
+func (i *Injected) Hits() int
+```
+
+Hits returns how many requests the fault was applied to.
+
+#### func (Injected) Remove
+
+```go
+func (i *Injected) Remove()
+```
+
+Remove ends the fault. A request that waits in it goes on as it began.
 
 ### type Layout
 

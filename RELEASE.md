@@ -25,8 +25,14 @@ milestone of [docs/ROADMAP.md](docs/ROADMAP.md).
   example one with a LINT or an array of structures. A `Scenario` sets values
   at given times, on a clock that a test moves (`Player.Advance`) or in real
   time (`Player.Run`), for as long as the tags are those it was checked
-  against. See
+  against. `Controller.Inject` makes requests fail (`Fault`): refused, late,
+  the answer lost, the connection lost before or after the write.
+  `Controller.Load` replaces the project while clients are connected. See
   [docs/L5X.md](docs/L5X.md#simulated-controller).
+- **logix**: `TagServer.Intercept` is given each read and write of a tag, to
+  delay it, to answer in its place, or to do something after it.
+- **server**: `DropReply` and `EndConnection`, for a request handler: no
+  answer to the packet in hand, or the end of its connection.
 - **logix**: `TagServer.AddAlias` adds another name for a tag, an element, a
   member or a bit. It shares the storage, and the access through it is the
   least on the way: an alias never opens what its target closes.

@@ -343,7 +343,8 @@ sim.Attach(srv)
 ```
 
 The simulated controller has the tags, types, access and values of the project
-and runs none of its logic. What it cannot have is left out and listed. See
+and runs none of its logic. What it cannot have is left out and listed. It can
+refuse, delay and lose requests, so that a test sees what its client does then. See
 [docs/L5X.md](docs/L5X.md#simulated-controller).
 
 ## Error semantics

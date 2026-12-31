@@ -853,6 +853,29 @@ type TagRead struct {
 
 TagRead names a tag to read and how many elements of it.
 
+### type TagRequest
+
+```go
+type TagRequest struct {
+	// Name is the full name of the tag that the request names: an alias, for one
+	// that goes through it. Tag is that of the tag that has the storage. Both
+	// are without index, member and bit.
+	Name, Tag string
+	// Service is the service, one of the tag services.
+	Service cip.Service
+}
+```
+
+TagRequest is a read or a write of a tag, for [TagServer.Intercept](#func-tagserver-intercept).
+
+#### func (TagRequest) Write
+
+```go
+func (r TagRequest) Write() bool
+```
+
+Write reports whether the request writes.
+
 ### type TagServer
 
 ```go
@@ -957,6 +980,16 @@ func (ts *TagServer) Get(name string) (Value, error)
 
 Get returns the whole value of a tag, or of what an alias stands for.
 
+#### func (TagServer) Intercept
+
+```go
+func (ts *TagServer) Intercept(f func(ctx context.Context, r TagRequest, serve func() cip.Response) cip.Response)
+```
+
+Intercept sets a function that is given each read and write of a tag, to delay it, to refuse it, or to do something after it: serve carries the request out, with all its checks, and returns the answer. What f returns is what the client gets, and without a call of serve nothing is done. f calls serve at most once, and before it returns.
+
+It is called for a request that addresses something a client can see, before its access, type and range are checked; each request of a Multiple Service Packet and each fragment comes by itself. It is a handler of the request (see server.Object) as CheckWrite is, called without the database's lock: the session waits for it, other sessions do not, and server.DropReply and server.EndConnection can be used with ctx. When the connection ended or the database was replaced before serve is called, serve does nothing and answers 0x10. nil (the default) serves every request.
+
 #### func (TagServer) OnWrite
 
 ```go
@@ -971,7 +1004,7 @@ OnWrite sets a function called with the full name of a tag after an originator w
 func (ts *TagServer) Replace(with *TagServer) error
 ```
 
-Replace gives the emulation the tags, templates and program name of with, in one step, as a download gives a controller another project. The checks, OnWrite and the limits of ts stay. The change mark becomes one that ts did not have before. Instance numbers are those of with, so that a number a client kept can lead to another tag, or to none. A request that waited for CheckRead or CheckWrite meanwhile is answered with general status 0x10 and changes nothing.
+Replace gives the emulation the tags, templates and program name of with, in one step, as a download gives a controller another project. The checks, Intercept, OnWrite and the limits of ts stay. The change mark becomes one that ts did not have before. Instance numbers are those of with, so that a number a client kept can lead to another tag, or to none. A request that waited for CheckRead or CheckWrite meanwhile is answered with general status 0x10 and changes nothing.
 
 The database is moved, not copied: with gives it away and has none of its tags and templates after it, only STRING, so that the two never share a value. It keeps its program name, checks, OnWrite and limits, gets another change mark, and may be filled and used again; what is to be served twice is built twice. The checks and OnWrite of with do not come along. If with serves clients itself, they see the empty database, and a request that waits in one of its checks is answered with 0x10 too. A Replace that returns an error has changed neither.
 
