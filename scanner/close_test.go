@@ -399,8 +399,9 @@ func TestCloseCountsOnInputOfTimedOutConnection(t *testing.T) {
 	release, free := gate(t)
 	entered := make(chan struct{})
 	var once sync.Once
+	// The timeout of owner: the first input must come before it, also when a
+	// loaded machine stops the process right after the open.
 	cfg := owner(5 * time.Millisecond)
-	cfg.TimeoutMultiplier = 0
 	cfg.OnInput = func([]byte, bool, uint64) { once.Do(func() { close(entered); <-release }) }
 	io, err := s.Open(ctxT(t), cfg)
 	if err != nil {
