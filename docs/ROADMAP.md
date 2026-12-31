@@ -295,7 +295,7 @@ snapshot is not part of it.
 
 16. Snapshots in the library (L13): package `logixsnapshot`
     ([docs/SNAPSHOT.md](SNAPSHOT.md), [ADR 0003](adr/0003-logix-snapshots.md),
-    proposed). Not released.
+    accepted). In v0.25.0.
 17. ethernetipctl: `snapshot` and `tag watch` (C8).
 18. Guides: test without a controller; Go code from L5X; compare a running
     controller with a project.
