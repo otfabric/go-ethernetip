@@ -142,48 +142,52 @@ func TestShutdownAccountsForPendingOnWrite(t *testing.T) {
 		{"past the bound: counted", 100 * time.Millisecond, 400 * time.Millisecond},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s, err := New(WithCloseTimeout(tc.bound))
-			if err != nil {
-				t.Fatal(err)
-			}
-			a, err := s.AddAssembly(asmOut, AssemblyOutput, 4)
-			if err != nil {
-				t.Fatal(err)
-			}
-			entered, release := make(chan struct{}), make(chan struct{})
-			var once sync.Once
-			var got atomic.Int64
-			a.OnWrite(func(b []byte, _ bool) {
-				once.Do(func() { close(entered); <-release })
-				got.Store(int64(b[0]))
-			})
-			a.writeIO(nil, []byte{1, 0, 0, 0}, true)
-			<-entered
-			a.writeIO(nil, []byte{2, 0, 0, 0}, true)
-			done := make(chan struct{})
-			go func() { defer close(done); _ = s.Shutdown(context.Background()) }()
-			time.Sleep(tc.hold)
-			close(release)
-			select {
-			case <-done:
-			case <-time.After(testenv.LeakWait):
-				t.Fatal("Shutdown has not returned")
-			}
-			if tc.bound > tc.hold {
-				if got.Load() != 2 || a.Discarded() != 0 || s.Abandoned() != 0 {
-					t.Fatalf("the write waiting for OnWrite when Shutdown began: last delivered %d, Discarded %d, Abandoned %d; want 2, 0, 0",
-						got.Load(), a.Discarded(), s.Abandoned())
+			testenv.Undisturbed(t, 50*time.Millisecond, func(t *testenv.Attempt) {
+				s, err := New(WithCloseTimeout(tc.bound))
+				if err != nil {
+					t.Fatal(err)
 				}
-				return
-			}
-			deadline := time.Now().Add(testenv.LeakWait)
-			for a.Discarded() != 1 && time.Now().Before(deadline) {
-				time.Sleep(time.Millisecond)
-			}
-			if a.Discarded() != 1 || s.Abandoned() != 1 || got.Load() != 1 {
-				t.Fatalf("past the bound: Discarded %d, Abandoned %d, last delivered %d; want 1, 1, 1",
-					a.Discarded(), s.Abandoned(), got.Load())
-			}
+				a, err := s.AddAssembly(asmOut, AssemblyOutput, 4)
+				if err != nil {
+					t.Fatal(err)
+				}
+				entered, release := make(chan struct{}), make(chan struct{})
+				var once sync.Once
+				var got atomic.Int64
+				a.OnWrite(func(b []byte, _ bool) {
+					once.Do(func() { close(entered); <-release })
+					got.Store(int64(b[0]))
+				})
+				a.writeIO(nil, []byte{1, 0, 0, 0}, true)
+				<-entered
+				a.writeIO(nil, []byte{2, 0, 0, 0}, true)
+				took := t.Timed() // the bound of Shutdown and the hold
+				done := make(chan struct{})
+				go func() { defer close(done); _ = s.Shutdown(context.Background()) }()
+				time.Sleep(tc.hold)
+				close(release)
+				select {
+				case <-done:
+				case <-time.After(testenv.LeakWait):
+					t.Fatal("Shutdown has not returned")
+				}
+				took.End()
+				if tc.bound > tc.hold {
+					if got.Load() != 2 || a.Discarded() != 0 || s.Abandoned() != 0 {
+						took.Fatalf("the write waiting for OnWrite when Shutdown began: last delivered %d, Discarded %d, Abandoned %d; want 2, 0, 0",
+							got.Load(), a.Discarded(), s.Abandoned())
+					}
+					return
+				}
+				deadline := time.Now().Add(testenv.LeakWait)
+				for a.Discarded() != 1 && time.Now().Before(deadline) {
+					time.Sleep(time.Millisecond)
+				}
+				if a.Discarded() != 1 || s.Abandoned() != 1 || got.Load() != 1 {
+					took.Fatalf("past the bound: Discarded %d, Abandoned %d, last delivered %d; want 1, 1, 1",
+						a.Discarded(), s.Abandoned(), got.Load())
+				}
+			})
 		})
 	}
 }
@@ -264,39 +268,43 @@ func (m *blockedDrop) OnIODropped(net.Addr, string) {
 // that wait: their lanes deliver them on goroutines of their own meanwhile,
 // and none is dropped.
 func TestSecurityEventsNotHeldByBlockedShutdownConsumer(t *testing.T) {
-	m := &blockedDrop{entered: make(chan struct{}), release: make(chan struct{})}
-	var reported atomic.Int64
-	var once sync.Once
-	first := make(chan struct{})
-	s := startUDPServer(t, WithCloseTimeout(500*time.Millisecond), WithMetrics(m), WithSecurityEvents(func(e SecurityEvent) {
-		if e.Kind == EventMalformed {
-			once.Do(func() { close(first) })
-			time.Sleep(20 * time.Millisecond)
-			reported.Add(1)
+	testenv.Undisturbed(t, 100*time.Millisecond, func(t *testenv.Attempt) {
+		m := &blockedDrop{entered: make(chan struct{}), release: make(chan struct{})}
+		var reported atomic.Int64
+		var once sync.Once
+		first := make(chan struct{})
+		s := startUDPServer(t, WithCloseTimeout(500*time.Millisecond), WithMetrics(m), WithSecurityEvents(func(e SecurityEvent) {
+			if e.Kind == EventMalformed {
+				once.Do(func() { close(first) })
+				time.Sleep(20 * time.Millisecond)
+				reported.Add(1)
+			}
+		}))
+		t.Cleanup(func() { close(m.release) })
+		io, err := net.Dial("udp4", s.IOAddr().String())
+		if err != nil {
+			t.Fatal(err)
 		}
-	}))
-	t.Cleanup(func() { close(m.release) })
-	io, err := net.Dial("udp4", s.IOAddr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = io.Close() })
-	_, _ = io.Write([]byte{0xFF}) // malformed: OnIODropped blocks
-	signal(t, m.entered, "the blocked OnIODropped")
-	const queued = 10
-	p := dialUDP(t, s)
-	p.send(encap.CommandNOP)
-	signal(t, first, "the first event")
-	for range queued {
+		t.Cleanup(func() { _ = io.Close() })
+		_, _ = io.Write([]byte{0xFF}) // malformed: OnIODropped blocks
+		signal(t, m.entered, "the blocked OnIODropped")
+		const queued = 10
+		p := dialUDP(t, s)
 		p.send(encap.CommandNOP)
-	}
-	p.send(encap.CommandListServices)
-	p.answered("discovery")
-	if !returnsWithin(testenv.LeakWait, func() { _ = s.Shutdown(context.Background()) }) {
-		t.Fatalf("Shutdown has not returned after %v", testenv.LeakWait)
-	}
-	if r, d := reported.Load(), s.DroppedEvents(); r != queued+1 || d != 0 {
-		t.Fatalf("%d security events made while OnIODropped blocks; %d reported, %d dropped, want all reported",
-			queued+1, r, d)
-	}
+		signal(t, first, "the first event")
+		for range queued {
+			p.send(encap.CommandNOP)
+		}
+		p.send(encap.CommandListServices)
+		p.answered("discovery")
+		took := t.Timed() // the events have the bound of Shutdown
+		if !returnsWithin(testenv.LeakWait, func() { _ = s.Shutdown(context.Background()) }) {
+			t.Fatalf("Shutdown has not returned after %v", testenv.LeakWait)
+		}
+		took.End()
+		if r, d := reported.Load(), s.DroppedEvents(); r != queued+1 || d != 0 {
+			took.Fatalf("%d security events made while OnIODropped blocks; %d reported, %d dropped, want all reported",
+				queued+1, r, d)
+		}
+	})
 }

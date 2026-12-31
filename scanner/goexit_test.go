@@ -92,7 +92,7 @@ func TestOnStateExitsAtTimeout(t *testing.T) {
 	})
 	s := newScanner(t, dial(t, f.ln.Addr().String()))
 	ctx := ctxT(t)
-	cfg := owner(5 * time.Millisecond)
+	cfg := expiring(5 * time.Millisecond)
 	cfg.OnState = func(st ethernetip.State, _ error) {
 		if st == ethernetip.StateTimedOut {
 			runtime.Goexit()
@@ -126,7 +126,7 @@ func TestOnStateExitsWhileReconnecting(t *testing.T) {
 	st := &stateRec{}
 	var exits atomic.Int32
 	var armed atomic.Bool
-	cfg := owner(5 * time.Millisecond)
+	cfg := expiring(5 * time.Millisecond)
 	cfg.Reconnect = &Reconnect{MinDelay: 5 * time.Millisecond, MaxDelay: 20 * time.Millisecond}
 	cfg.OnState = func(s ethernetip.State, err error) {
 		st.on(s, err)
@@ -163,7 +163,7 @@ func TestOnStateExitsAtReconnected(t *testing.T) {
 	s := newScanner(t, dial(t, addr))
 	ctx := ctxT(t)
 	var armed, exited atomic.Bool
-	cfg := owner(5 * time.Millisecond)
+	cfg := expiring(5 * time.Millisecond)
 	cfg.Reconnect = &Reconnect{MinDelay: 5 * time.Millisecond, MaxDelay: 20 * time.Millisecond}
 	cfg.OnState = func(s ethernetip.State, _ error) {
 		if armed.Load() && s == ethernetip.StateConnected && exited.CompareAndSwap(false, true) {
@@ -219,7 +219,7 @@ func TestReopenExitsWhileClosing(t *testing.T) {
 	s := newScanner(t, c)
 	ctx := ctxT(t)
 	st := &stateRec{}
-	cfg := owner(5 * time.Millisecond)
+	cfg := expiring(5 * time.Millisecond)
 	cfg.Reconnect = &Reconnect{MinDelay: 5 * time.Millisecond, MaxDelay: 20 * time.Millisecond}
 	cfg.OnState = st.on
 	io, err := s.Open(ctx, cfg)

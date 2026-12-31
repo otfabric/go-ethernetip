@@ -11,12 +11,14 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/otfabric/go-ethernetip/internal/testenv"
 )
 
 // chaosSeed returns the seed of a chaos test: ETHERNETIP_CHAOS_SEED when
 // set, the clock otherwise. The test logs it on failure, so that a failing
 // run can be repeated.
-func chaosSeed(t *testing.T) int64 {
+func chaosSeed(t testing.TB) int64 {
 	t.Helper()
 	seed := time.Now().UnixNano()
 	if s := os.Getenv("ETHERNETIP_CHAOS_SEED"); s != "" {
@@ -74,84 +76,103 @@ func lossy(seed int64, drop, dup, reorder float64, off *atomic.Bool) func([]byte
 // consumer never takes an older value for a newer one, and the data
 // converges once the network behaves.
 func TestChaosExchange(t *testing.T) {
-	seed := chaosSeed(t)
-	a, b := listen(t), listen(t)
-	var off atomic.Bool
-	a.faults = lossy(seed, 0.2, 0.1, 0.1, &off)
-	b.faults = lossy(seed+1, 0.2, 0.1, 0.1, &off)
+	testenv.Undisturbed(t, 125*time.Millisecond, func(t *testenv.Attempt) {
+		seed := chaosSeed(t)
+		a, b := listen(t), listen(t)
+		var off atomic.Bool
+		a.faults = lossy(seed, 0.2, 0.1, 0.1, &off)
+		b.faults = lossy(seed+1, 0.2, 0.1, 0.1, &off)
 
-	var mu sync.Mutex
-	var counter uint32
-	produce := func() ([]byte, bool) {
-		mu.Lock()
-		defer mu.Unlock()
-		return binary.BigEndian.AppendUint32(nil, counter), true
-	}
-	var gotMu sync.Mutex
-	var got []uint32
-	var timeouts atomic.Int32
-	cb, err := b.Open(Config{Class: 1, ConsumedID: 1, ConsumeSize: 4, Timeout: 500 * time.Millisecond,
-		ProducedID: 2, Destination: a.LocalAddr(), ProduceRPI: 2 * time.Millisecond, ProduceSize: 4,
-		consume: func(d []byte, _ bool) {
+		var mu sync.Mutex
+		var counter uint32
+		produce := func() ([]byte, bool) {
+			mu.Lock()
+			defer mu.Unlock()
+			return binary.BigEndian.AppendUint32(nil, counter), true
+		}
+		var gotMu sync.Mutex
+		var got []uint32
+		// Checked at the end of every attempt, however it ends.
+		t.Cleanup(func() {
 			gotMu.Lock()
-			got = append(got, binary.BigEndian.Uint32(d))
-			gotMu.Unlock()
-		},
-		OnTimeout: func() { timeouts.Add(1) }})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cb.Close()
-	ca, err := a.Open(Config{Class: 1, ConsumedID: 2, ConsumeSize: 4, Timeout: 500 * time.Millisecond,
-		ProducedID: 1, Destination: b.LocalAddr(), ProduceRPI: 2 * time.Millisecond, ProduceSize: 4,
-		produce: produce, OnTimeout: func() { timeouts.Add(1) }})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ca.Close()
+			defer gotMu.Unlock()
+			for i := 1; i < len(got); i++ {
+				if got[i] < got[i-1] {
+					t.Fatalf("value %d after %d: an old datagram was taken for new", got[i], got[i-1])
+				}
+			}
+		})
+		var timeouts atomic.Int32
+		alive := t.Timed() // the connection, in both directions
+		cb, err := b.Open(Config{Class: 1, ConsumedID: 1, ConsumeSize: 4, Timeout: 500 * time.Millisecond,
+			ProducedID: 2, Destination: a.LocalAddr(), ProduceRPI: 2 * time.Millisecond, ProduceSize: 4,
+			consume: func(d []byte, _ bool) {
+				gotMu.Lock()
+				got = append(got, binary.BigEndian.Uint32(d))
+				gotMu.Unlock()
+			},
+			OnTimeout: func() { timeouts.Add(1) }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer cb.Close()
+		ca, err := a.Open(Config{Class: 1, ConsumedID: 2, ConsumeSize: 4, Timeout: 500 * time.Millisecond,
+			ProducedID: 1, Destination: b.LocalAddr(), ProduceRPI: 2 * time.Millisecond, ProduceSize: 4,
+			produce: produce, OnTimeout: func() { timeouts.Add(1) }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ca.Close()
 
-	for range 150 {
+		var na, nb uint64 // received
+		check := func() {
+			t.Helper()
+			if n := timeouts.Load(); n != 0 {
+				alive.Fatalf("%d timeouts", n)
+			}
+			if a, b := ca.Stats().Received, cb.Stats().Received; a > na && b > nb {
+				na, nb = a, b
+				alive.Progress()
+			}
+		}
+		for range 150 {
+			check()
+			mu.Lock()
+			counter++
+			mu.Unlock()
+			time.Sleep(5 * time.Millisecond)
+		}
+		off.Store(true)
 		mu.Lock()
-		counter++
+		final := counter
 		mu.Unlock()
-		time.Sleep(5 * time.Millisecond)
-	}
-	off.Store(true)
-	mu.Lock()
-	final := counter
-	mu.Unlock()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			check()
+			gotMu.Lock()
+			n := len(got)
+			last := uint32(0)
+			if n > 0 {
+				last = got[n-1]
+			}
+			gotMu.Unlock()
+			if last == final {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("data did not converge: last %d, want %d", last, final)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		check()
 		gotMu.Lock()
-		n := len(got)
-		last := uint32(0)
-		if n > 0 {
-			last = got[n-1]
+		defer gotMu.Unlock()
+		st := cb.Stats()
+		if st.Dropped == 0 && st.Duplicates == 0 {
+			t.Fatalf("no faults observed: %+v", st)
 		}
-		gotMu.Unlock()
-		if last == final {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("data did not converge: last %d, want %d", last, final)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	if n := timeouts.Load(); n != 0 {
-		t.Fatalf("%d timeouts", n)
-	}
-	gotMu.Lock()
-	defer gotMu.Unlock()
-	for i := 1; i < len(got); i++ {
-		if got[i] < got[i-1] {
-			t.Fatalf("value %d after %d: an old datagram was taken for new", got[i], got[i-1])
-		}
-	}
-	st := cb.Stats()
-	if st.Dropped == 0 && st.Duplicates == 0 {
-		t.Fatalf("no faults observed: %+v", st)
-	}
-	t.Logf("received %d values, stats %+v", len(got), st)
+		t.Logf("received %d values, stats %+v", len(got), st)
+	})
 }
 
 // TestChaosBlackout drops everything: the consumer times out once, within

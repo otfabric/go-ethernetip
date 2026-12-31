@@ -110,7 +110,7 @@ func TestCloseAbandonsReopen(t *testing.T) {
 			}
 			defer func() { _ = ep.Close() }()
 			s := newScanner(t, c, WithEndpoint(ep), WithCloseTimeout(bound))
-			cfg := owner(5 * time.Millisecond)
+			cfg := expiring(5 * time.Millisecond)
 			cfg.Reconnect = &Reconnect{MinDelay: time.Millisecond, MaxDelay: time.Millisecond}
 			io, err := s.Open(ctx, cfg)
 			if err != nil {

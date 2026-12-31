@@ -75,7 +75,7 @@ func TestOnStateCallsClose(t *testing.T) {
 			var io *IO
 			var mu sync.Mutex
 			seen := 0
-			cfg := owner(5 * time.Millisecond)
+			cfg := expiring(5 * time.Millisecond)
 			if tc.reconnect {
 				cfg.Reconnect = &Reconnect{MinDelay: time.Millisecond, MaxDelay: time.Millisecond}
 			}

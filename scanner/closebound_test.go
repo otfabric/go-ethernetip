@@ -107,46 +107,50 @@ func TestCloseRunsNoClientHookOnItsCaller(t *testing.T) {
 // the Forward_Closes go out together, under one deadline, not one after
 // the other each under the client's timeout.
 func TestShutdownForwardClosesWithinOneBound(t *testing.T) {
-	const bound = 100 * time.Millisecond
-	var armed atomic.Bool
-	release := make(chan struct{})
-	var free sync.Once
-	unblock := func() { free.Do(func() { close(release) }) }
-	t.Cleanup(unblock)
-	a := startAdapter(t, "127.0.0.1:0", server.WithAuthorizer(func(ctx context.Context, op server.Operation) error {
-		if armed.Load() && op.Kind == server.OpForwardClose {
-			select {
-			case <-release:
-			case <-ctx.Done():
+	testenv.Undisturbed(t, 100*time.Millisecond, func(t *testenv.Attempt) {
+		const bound = 100 * time.Millisecond
+		var armed atomic.Bool
+		release := make(chan struct{})
+		var free sync.Once
+		unblock := func() { free.Do(func() { close(release) }) }
+		t.Cleanup(unblock)
+		a := startAdapter(t, "127.0.0.1:0", server.WithAuthorizer(func(ctx context.Context, op server.Operation) error {
+			if armed.Load() && op.Kind == server.OpForwardClose {
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+			}
+			return nil
+		}))
+		c, err := client.Dial(ctxT(t), a.addr, client.WithTimeout(500*time.Millisecond))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.Close() })
+		s := newScanner(t, c, WithCloseTimeout(bound))
+		for i := range 3 {
+			cfg := owner(5 * time.Millisecond)
+			if i > 0 {
+				cfg = IOConfig{OutputInstance: asmInputOnly, InputInstance: asmInput,
+					InputSize: ioSize, RPI: 5 * time.Millisecond, TimeoutMultiplier: 4}
+			}
+			if _, err := s.Open(ctxT(t), cfg); err != nil {
+				t.Fatalf("IO %d: %v", i, err)
 			}
 		}
-		return nil
-	}))
-	c, err := client.Dial(ctxT(t), a.addr, client.WithTimeout(500*time.Millisecond))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = c.Close() })
-	s := newScanner(t, c, WithCloseTimeout(bound))
-	for i := range 3 {
-		cfg := owner(5 * time.Millisecond)
-		if i > 0 {
-			cfg = IOConfig{OutputInstance: asmInputOnly, InputInstance: asmInput,
-				InputSize: ioSize, RPI: 5 * time.Millisecond, TimeoutMultiplier: 4}
+		armed.Store(true)
+		took := t.Timed()
+		start := time.Now()
+		err = s.Shutdown(context.Background())
+		el := time.Since(start)
+		took.End()
+		unblock()
+		if el > 400*time.Millisecond {
+			took.Fatalf("Shutdown(context.Background()) with WithCloseTimeout %v and 3 unanswered Forward_Closes took %v (= %v)", bound, el, err)
 		}
-		if _, err := s.Open(ctxT(t), cfg); err != nil {
-			t.Fatalf("IO %d: %v", i, err)
-		}
-	}
-	armed.Store(true)
-	start := time.Now()
-	err = s.Shutdown(context.Background())
-	el := time.Since(start)
-	unblock()
-	if el > 400*time.Millisecond {
-		t.Fatalf("Shutdown(context.Background()) with WithCloseTimeout %v and 3 unanswered Forward_Closes took %v (= %v)", bound, el, err)
-	}
-	eventually(t, testenv.LeakWait, "AbandonedRunning 0", func() bool { return s.AbandonedRunning() == 0 })
+		eventually(t, testenv.LeakWait, "AbandonedRunning 0", func() bool { return s.AbandonedRunning() == 0 })
+	})
 }
 
 // TestCloseDeliversWaitingInput (C6; Close is a bounded graceful drain and

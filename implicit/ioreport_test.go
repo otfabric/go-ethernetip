@@ -57,7 +57,7 @@ func (m *heldIO) OnIOReceived(uint32, int) {
 
 func (*heldIO) OnIODropped(net.Addr, string) {}
 
-func entered(t *testing.T, ch <-chan struct{}, what string) {
+func entered(t testing.TB, ch <-chan struct{}, what string) {
 	t.Helper()
 	select {
 	case <-ch:
@@ -70,29 +70,34 @@ func entered(t *testing.T, ch <-chan struct{}, what string) {
 // of one connection, another connection of the endpoint receives its data
 // for ten of its timeouts and does not time out.
 func TestIOReceivedHookBlocks(t *testing.T) {
-	m := newHeldIO(false)
-	e := listen(t, WithMetrics(m))
-	p := newPeer(t, e.LocalAddr())
-	const timeout = 100 * time.Millisecond
-	open(t, e, Config{Class: 1, ConsumedID: 0x53, ConsumeFormat: FormatModeless, ConsumeSize: 1, Timeout: time.Hour})
-	got := make(chan byte, 64)
-	c := open(t, e, Config{Class: 1, ConsumedID: 0x54, ConsumeFormat: FormatModeless, ConsumeSize: 1, Timeout: timeout,
-		consume: func(b []byte, _ bool) { got <- b[0] }})
-	p.send(0x53, 1, []byte{1, 0, 0})
-	entered(t, m.entered, "OnIOReceived")
-	const rounds = 10
-	for i := range rounds {
-		p.send(0x54, uint32(i+1), []byte{byte(i + 1), 0, byte(i + 1)})
-		if b := received(t, got, "data while OnIOReceived blocks"); b != byte(i+1) {
-			t.Fatalf("OnData got %d, want %d", b, i+1)
+	testenv.Undisturbed(t, 25*time.Millisecond, func(t *testenv.Attempt) {
+		m := newHeldIO(false)
+		e := listen(t, WithMetrics(m))
+		var free func()
+		m.release, free = gate(t)
+		p := newPeer(t, e.LocalAddr())
+		const timeout = 100 * time.Millisecond
+		open(t, e, Config{Class: 1, ConsumedID: 0x53, ConsumeFormat: FormatModeless, ConsumeSize: 1, Timeout: time.Hour})
+		got := make(chan byte, 64)
+		alive := t.Timed()
+		c := open(t, e, Config{Class: 1, ConsumedID: 0x54, ConsumeFormat: FormatModeless, ConsumeSize: 1, Timeout: timeout,
+			consume: func(b []byte, _ bool) { got <- b[0] }})
+		p.send(0x53, 1, []byte{1, 0, 0})
+		entered(t, m.entered, "OnIOReceived")
+		const rounds = 10
+		for i := range rounds {
+			p.send(0x54, uint32(i+1), []byte{byte(i + 1), 0, byte(i + 1)})
+			if b := receivedAlive(t, alive, c, got, "data while OnIOReceived blocks"); b != byte(i+1) {
+				t.Fatalf("OnData got %d, want %d", b, i+1)
+			}
+			time.Sleep(timeout / 4)
 		}
-		time.Sleep(timeout / 4)
-	}
-	if c.TimedOut() {
-		t.Fatal("the connection timed out while OnIOReceived blocked")
-	}
-	close(m.release)
-	waitFor(t, "the datagrams reported", func() bool { return m.received.Load() == rounds+1 })
+		if c.TimedOut() {
+			alive.Fatal("the connection timed out while OnIOReceived blocked")
+		}
+		free()
+		waitFor(t, "the datagrams reported", func() bool { return m.received.Load() == rounds+1 })
+	})
 }
 
 // TestIOSentHookBlocks (C1): while OnIOSent blocks, the connection goes on

@@ -119,7 +119,7 @@ func TestDropReplyClass3Bounds(t *testing.T) {
 	p := dialPeer(t, s)
 	p.register()
 	fo := fwdOpen(3, cip.TriggerApplication, explicitPath)
-	fo.OTRPI, fo.TimeoutMultiplier = 100_000, 0 // 400 ms
+	fo.OTRPI, fo.TimeoutMultiplier = 100_000, 2 // 1.6 s: the requests before the timeout need milliseconds
 	reply, _ := p.mustOpen(fo)
 	msg, err := fault(1).Encode()
 	if err != nil {

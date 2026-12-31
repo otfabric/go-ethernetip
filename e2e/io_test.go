@@ -132,7 +132,7 @@ func TestIOTimeoutAndRecovery(t *testing.T) {
 	ctx := ctxT(t)
 
 	states := make(chan ethernetip.State, 16)
-	cfg := exclusiveOwner(5 * time.Millisecond)
+	cfg := expiring(5 * time.Millisecond)
 	cfg.Reconnect = &scanner.Reconnect{MinDelay: 10 * time.Millisecond}
 	cfg.OnState = func(st ethernetip.State, _ error) {
 		select {
@@ -167,7 +167,7 @@ func TestTargetTimesOutOriginator(t *testing.T) {
 	c := dial(t, a.addr)
 	s := newScanner(t, c)
 	ctx := ctxT(t)
-	if _, err := s.Open(ctx, exclusiveOwner(5*time.Millisecond)); err != nil {
+	if _, err := s.Open(ctx, expiring(5*time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}
 	// The scanner's endpoint closes without Forward_Close: the server
@@ -225,7 +225,7 @@ func TestIOListenOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lcfg := exclusiveOwner(5 * time.Millisecond)
+	lcfg := expiring(5 * time.Millisecond)
 	lcfg.ConfigInstance = 0
 	lcfg.OutputInstance, lcfg.OutputSize, lcfg.Multicast = asmListenOnly, 0, true
 	lio, err := s.Open(ctx, lcfg)

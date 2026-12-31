@@ -21,7 +21,7 @@ import (
 func mustAddrPort(s string) netip.AddrPort { return netip.MustParseAddrPort(s) }
 
 // waitFor polls cond until it holds or the deadline passes.
-func waitFor(t *testing.T, what string, cond func() bool) {
+func waitFor(t testing.TB, what string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for !cond() {
@@ -100,7 +100,7 @@ func (l *recLogger) has(sub string) bool {
 	return false
 }
 
-func listen(t *testing.T, opts ...EndpointOption) *Endpoint {
+func listen(t testing.TB, opts ...EndpointOption) *Endpoint {
 	t.Helper()
 	e, err := Listen("127.0.0.1:0", opts...)
 	if err != nil {
@@ -110,7 +110,7 @@ func listen(t *testing.T, opts ...EndpointOption) *Endpoint {
 	return e
 }
 
-func open(t *testing.T, e *Endpoint, cfg Config) *Connection {
+func open(t testing.TB, e *Endpoint, cfg Config) *Connection {
 	t.Helper()
 	c, err := e.Open(cfg)
 	if err != nil {
@@ -122,12 +122,12 @@ func open(t *testing.T, e *Endpoint, cfg Config) *Connection {
 
 // peer is a raw UDP socket that injects datagrams into an endpoint.
 type peer struct {
-	t    *testing.T
+	t    testing.TB
 	conn *net.UDPConn
 	to   netip.AddrPort
 }
 
-func newPeer(t *testing.T, to netip.AddrPort) *peer {
+func newPeer(t testing.TB, to netip.AddrPort) *peer {
 	t.Helper()
 	c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
@@ -525,26 +525,32 @@ func TestFirstTimeout(t *testing.T) {
 }
 
 func TestTrafficKeepsAlive(t *testing.T) {
-	e := listen(t)
-	p := newPeer(t, e.LocalAddr())
-	var got dataLog
-	c := open(t, e, Config{Class: 1, ConsumedID: 1, ConsumeFormat: FormatModeless, ConsumeSize: 1,
-		Timeout: 200 * time.Millisecond, consume: got.onData})
-	// Datagrams over about three timeouts, each well within one.
-	end := time.Now().Add(600 * time.Millisecond)
-	for seq := uint32(1); time.Now().Before(end); seq++ {
-		p.send(1, seq, []byte{byte(seq), byte(seq >> 8), 1})
-		waitFor(t, "data", func() bool { return got.n() == int(seq) })
-		if c.TimedOut() {
-			t.Fatal("timed out despite traffic")
+	testenv.Undisturbed(t, 50*time.Millisecond, func(t *testenv.Attempt) {
+		e := listen(t)
+		p := newPeer(t, e.LocalAddr())
+		var got dataLog
+		alive := t.Timed()
+		c := open(t, e, Config{Class: 1, ConsumedID: 1, ConsumeFormat: FormatModeless, ConsumeSize: 1,
+			Timeout: 200 * time.Millisecond, consume: got.onData})
+		// Datagrams over three timeouts or more, each well within one:
+		// counted, as a stall would use up a time.
+		for seq := uint32(1); seq <= 60; seq++ {
+			p.send(1, seq, []byte{byte(seq), byte(seq >> 8), 1})
+			waitFor(t, "data", func() bool {
+				if c.TimedOut() {
+					alive.Fatal("timed out despite traffic")
+				}
+				return got.n() == int(seq)
+			})
+			alive.Progress()
+			time.Sleep(10 * time.Millisecond) // pacing of the producer, not a wait
 		}
-		time.Sleep(10 * time.Millisecond) // pacing of the producer, not a wait
-	}
-	select {
-	case <-c.Done():
-		t.Fatal("closed despite traffic")
-	default:
-	}
+		select {
+		case <-c.Done():
+			alive.Fatal("closed despite traffic")
+		default:
+		}
+	})
 }
 
 func TestTrigger(t *testing.T) {

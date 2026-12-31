@@ -57,7 +57,7 @@ func reopenHarness(t *testing.T, r Reconnect, later func(n int32) (ext uint16, r
 		ch <- time.Time{}
 		return ch
 	}
-	cfg := owner(5 * time.Millisecond)
+	cfg := expiring(5 * time.Millisecond)
 	cfg.Reconnect = &r
 	io, err := s.Open(ctxT(t), cfg)
 	if err != nil {

@@ -25,59 +25,61 @@ import (
 // data and do not time out; the data that arrived meanwhile is delivered
 // once, the latest, with the number of datagrams it replaced.
 func TestBlockedOnDataKeepsConnections(t *testing.T) {
-	e := listen(t)
-	p := newPeer(t, e.LocalAddr())
-	// The timeout must leave room for a shared runner's stalls: a round
-	// waits for b's delivery and sleeps timeout/4 between a's datagrams,
-	// and 100 ms timed a out legitimately on a macOS Intel runner
-	// (2026-12-11), while OnData's block delayed nothing.
-	const timeout = 500 * time.Millisecond
-	entered, release := make(chan struct{}), make(chan struct{})
-	type delivery struct {
-		b      byte
-		missed uint64
-	}
-	slow := make(chan delivery, 4)
-	var first sync.Once
-	a := open(t, e, Config{Class: 1, ConsumedID: 0x60, ConsumeFormat: FormatModeless, ConsumeSize: 1, Timeout: timeout,
-		OnData: func(b []byte, _ bool, missed uint64) {
-			first.Do(func() { close(entered); <-release })
-			slow <- delivery{b[0], missed}
-		}})
-	got := make(chan byte, 64)
-	b := open(t, e, Config{Class: 1, ConsumedID: 0x61, ConsumeFormat: FormatModeless, ConsumeSize: 1, Timeout: timeout,
-		OnData: func(b []byte, _ bool, _ uint64) { got <- b[0] }})
-	p.send(0x60, 1, []byte{1, 0, 1})
-	select {
-	case <-entered:
-	case <-time.After(testenv.LeakWait):
-		t.Fatal("OnData not called")
-	}
-	const rounds = 10
-	for i := range rounds {
-		p.send(0x60, uint32(i+2), []byte{byte(i + 2), 0, byte(i + 2)})
-		p.send(0x61, uint32(i+1), []byte{byte(i + 1), 0, byte(i + 1)})
-		if v := received(t, got, "data while another connection's OnData blocks"); v != byte(i+1) {
-			close(release)
-			t.Fatalf("OnData got %d, want %d", v, i+1)
+	testenv.Undisturbed(t, 125*time.Millisecond, func(t *testenv.Attempt) {
+		e := listen(t)
+		p := newPeer(t, e.LocalAddr())
+		// The timeout must leave room for a shared runner's stalls: a round
+		// waits for b's delivery and sleeps timeout/4 between a's datagrams,
+		// and 100 ms timed a out legitimately on a macOS Intel runner
+		// (2026-12-11), while OnData's block delayed nothing.
+		const timeout = 500 * time.Millisecond
+		entered := make(chan struct{})
+		release, free := gate(t)
+		type delivery struct {
+			b      byte
+			missed uint64
 		}
-		time.Sleep(timeout / 4)
-	}
-	if a.TimedOut() || b.TimedOut() {
-		close(release)
-		t.Fatalf("timed out while OnData blocked: %v, %v", a.TimedOut(), b.TimedOut())
-	}
-	waitFor(t, "the datagrams received", func() bool { return a.Stats().Received == rounds+1 })
-	close(release)
-	if d := <-slow; d.b != 1 || d.missed != 0 {
-		t.Fatalf("first delivery %+v", d)
-	}
-	if d := <-slow; d.b != rounds+1 || d.missed != rounds-1 {
-		t.Fatalf("delivery after the block %+v, want %d with %d missed", d, rounds+1, rounds-1)
-	}
-	if st := a.Stats(); st.Overwritten != rounds-1 {
-		t.Fatalf("Overwritten = %d, want %d", st.Overwritten, rounds-1)
-	}
+		slow := make(chan delivery, 4)
+		var first sync.Once
+		alive := t.Timed() // a and b
+		a := open(t, e, Config{Class: 1, ConsumedID: 0x60, ConsumeFormat: FormatModeless, ConsumeSize: 1, Timeout: timeout,
+			OnData: func(b []byte, _ bool, missed uint64) {
+				first.Do(func() { close(entered); <-release })
+				slow <- delivery{b[0], missed}
+			}})
+		got := make(chan byte, 64)
+		b := open(t, e, Config{Class: 1, ConsumedID: 0x61, ConsumeFormat: FormatModeless, ConsumeSize: 1, Timeout: timeout,
+			OnData: func(b []byte, _ bool, _ uint64) { got <- b[0] }})
+		p.send(0x60, 1, []byte{1, 0, 1})
+		select {
+		case <-entered:
+		case <-time.After(testenv.LeakWait):
+			t.Fatal("OnData not called")
+		}
+		const rounds = 10
+		for i := range rounds {
+			p.send(0x60, uint32(i+2), []byte{byte(i + 2), 0, byte(i + 2)})
+			p.send(0x61, uint32(i+1), []byte{byte(i + 1), 0, byte(i + 1)})
+			if v := receivedAlive(t, alive, b, got, "data while another connection's OnData blocks"); v != byte(i+1) {
+				t.Fatalf("OnData got %d, want %d", v, i+1)
+			}
+			time.Sleep(timeout / 4)
+		}
+		if a.TimedOut() || b.TimedOut() {
+			alive.Fatalf("timed out while OnData blocked: %v, %v", a.TimedOut(), b.TimedOut())
+		}
+		waitFor(t, "the datagrams received", func() bool { return a.Stats().Received == rounds+1 })
+		free()
+		if d := <-slow; d.b != 1 || d.missed != 0 {
+			t.Fatalf("first delivery %+v", d)
+		}
+		if d := <-slow; d.b != rounds+1 || d.missed != rounds-1 {
+			t.Fatalf("delivery after the block %+v, want %d with %d missed", d, rounds+1, rounds-1)
+		}
+		if st := a.Stats(); st.Overwritten != rounds-1 {
+			t.Fatalf("Overwritten = %d, want %d", st.Overwritten, rounds-1)
+		}
+	})
 }
 
 // TestSetProduced: production sends the data of SetProduced, with the
