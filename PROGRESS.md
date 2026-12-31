@@ -9,12 +9,14 @@ Closed on 2026-12-30: M1 of the roadmap for Rockwell Logix engineering workflows
 [acceptance](docs/ROADMAP.md#acceptance-of-m1). Closed on 2026-12-31: M2, a
 project from an L5X file, after
 [ADR 0002](docs/adr/0002-l5x-project-model.md);
-[acceptance](docs/ROADMAP.md#acceptance-of-m2).
+[acceptance](docs/ROADMAP.md#acceptance-of-m2). Closed the same day: M3, a
+simulated controller from a project, and its image;
+[acceptance](docs/ROADMAP.md#acceptance-of-m3).
 
 The table under Status ends on 2026-12-11. The releases since then are
 in [RELEASE.md](RELEASE.md) and in the release notes of ethernetip-interop
-and ethernetipctl; on 2026-12-31 they are go-ethernetip v0.23.0,
-ethernetipctl v0.15.0 and ethernetip-interop v0.11.0.
+and ethernetipctl; on 2026-12-31 they are go-ethernetip v0.24.0,
+ethernetipctl v0.16.0 and ethernetip-interop v0.11.0.
 
 ## Decisions
 
@@ -107,7 +109,5 @@ These wait for a decision of the project owner; nothing is in progress.
 
 ## Next actions
 
-M3 of [docs/ROADMAP.md](docs/ROADMAP.md), a simulated controller from a
-project (points 11 to 15), started on 2026-12-31: points 11, the emulation,
-12, the simulated controller, and 13, its faults, are written; next is
-point 14, ethernetipctl. M1 and M2 are closed. See also [Open issues](#open-issues-owner-decisions).
+M1, M2 and M3 of [docs/ROADMAP.md](docs/ROADMAP.md) are closed. Next is M4,
+snapshots and guides (points 16 to 18), which has not started. See also [Open issues](#open-issues-owner-decisions).

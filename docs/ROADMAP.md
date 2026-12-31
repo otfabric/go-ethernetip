@@ -1,7 +1,7 @@
 # Roadmap: engineering workflows for Rockwell Logix
 
 Proposed on 2026-12-30. The maintainer accepted M1 as closed and approved
-ADR 0002 with amendments the same day. M2 was closed on 2026-12-31. The
+ADR 0002 with amendments the same day. M2 and M3 were closed on 2026-12-31. The
 [decisions](#decisions-for-the-maintainer) are answered below.
 The baseline behind it is
 [GAP-ANALYSIS.md](GAP-ANALYSIS.md); the first design is
@@ -46,7 +46,7 @@ exact commit, the independent evidence, what differs and what is left.
 | M0 (done) | Baseline | — | [go-ethernetip#88](https://github.com/otfabric/go-ethernetip/pull/88) |
 | M1 (done on 2026-12-30, see [acceptance](#acceptance-of-m1)) | Checked access to tags | L1 to L8, C3, H1 to H7 | A Go type is compared with the controller before the first value, a change is noticed before a write, several tags have one outcome each |
 | M2 (done on 2026-12-31, see [acceptance](#acceptance-of-m2)) | Project from L5X, Go code | L9, L10, C1, C2 | `inspect`, `validate`, `compare` and generated Go code from a project |
-| M3 | Simulated controller, image | L11, L12, C4 to C7, H8 | A controller from a project and a scenario; the same simulated controller read by independent clients and by generated code |
+| M3 (done on 2026-12-31, see [acceptance](#acceptance-of-m3)) | Simulated controller, image | L11, L12, C4 to C7, H8 | A controller from a project and a scenario; the same simulated controller read by independent clients and by generated code |
 | M4 | Snapshots, guides | L13, C8 | Data of chosen tags saved, compared and checked against a project; three guides |
 | M5 | Gaps with evidence, hardening, freeze | From the list of that time | A hardening round over the three repositories; then the API is frozen |
 | M6 | Other families and services | P5 to P8 | Assessment only, on demand |
@@ -211,12 +211,84 @@ What M2 does not do, open and not covered by any figure:
     clients, image, the suite with independent clients (C4 to C7). With a
     project only named clients are admitted unless told otherwise; without
     one the adapter stays as it is; faults are set by who runs it, never by
-    a client.
-15. ethernetip-interop: independent clients against the image (H8).
+    a client. In ethernetipctl v0.16.0 (ethernetipctl#65).
+15. ethernetip-interop: independent clients against the image (H8). In its
+    CI, under `own/ethernetipctl` (ethernetip-interop#92).
 
 M3 closes when independent clients have read and written the simulated
 controller, the simulator admits named clients only, and the released
 library, tool and image have been checked together.
+
+#### Acceptance of M3
+
+M3 was closed on 2026-12-31, after its parts were released and what was
+published was tested together.
+
+| What | Version | Commit |
+|---|---|---|
+| go-ethernetip (`logixsim`, the emulation in `logix`) | v0.24.0 | a99d969 |
+| ethernetipctl (`adapter --project`, `--scenario`, `--check`, `--allow-client`) | v0.16.0 | 25360e4 |
+| Image, `ghcr.io/otfabric/ethernetipctl:0.16.0` | `sha256:9abcd7f99040b464a22a9b88908fde3766e4b00985676b7c34d3028e2b24d024` | 25360e4 |
+| — linux/amd64 | `sha256:cd4384b348874fe3a93a06cfdbcb4bc29f6b8fd4ec7f1e59aab5a949edce06ec` | |
+| — linux/arm64 | `sha256:dc4fa9b7afe9ef3a8695e13c7dffba7ad896ab6ddef8330bd1ead6963e86a442` | |
+| ethernetip-interop, references | v0.11.0, unchanged | d6e268e |
+| ethernetip-interop, clients against the image | no release | 1995b3d |
+
+**Independent clients.** Ten: cpppo, pycomm3, libplctag, gologix, pylogix,
+etherip, eip-rs, node-ethernet-ip, go-ethernet-ip and cB-Sigma's enip. All
+read tags, a member of a structure and its alias; nine write. A tag without
+external access is not read, a constant and a read-only tag are not written.
+With `--allow-client` each is refused at another address and served at the
+one that is named.
+
+| Run | Result |
+|---|---|
+| Suite of ethernetipctl, simulator of the commit, published clients: CI, native amd64 and arm64 | passed |
+| The same suite against the published digests: arm64, and amd64 emulated | 50 passed, 3 skipped, 0 failed on each |
+| Suite of ethernetip-interop, published simulator by digest, clients of the commit: CI, native amd64 and arm64 | 65 passed, 1 known difference, 5 not supported by a client, 0 failed on each |
+
+The two suites overlap on purpose: one is a check of a change to the
+simulator, the other of a change to a client. The three skipped are
+operations that a client does not have: a tag list (cpppo, etherip) and a
+write (go-ethernet-ip).
+
+**Generated Go code** from the same project reads and writes the published
+simulator, in turn with each of the ten clients; it has no write for the
+constant and the read-only tag. This test is part of the required check of
+ethernetipctl.
+
+**What was published:**
+
+- The module of v0.24.0 has the files of the tag and its sum is in the public
+  checksum database. Additions only against v0.23.0.
+- The seven archives of v0.16.0 match their checksums. Each binary names
+  commit 25360e4, an unmodified tree and go-ethernetip v0.24.0 with the public
+  sum. `--check`, `generate go` and the refusal to start without a named
+  client were the same on macOS arm64 and amd64 (Rosetta) and Linux amd64,
+  arm64 and armv7 (containers, in part emulated). The Windows binaries were
+  not run.
+- The image is pulled without an account, runs as a user without privileges,
+  and has a build provenance that names the release workflow and commit
+  25360e4. `latest` is the same digest.
+
+**Known differences:**
+
+- libplctag 2.7.3 sends a write whose answer is lost again and reports a
+  success: the controller did it twice. Both suites expect exactly this of
+  libplctag, and the contrary of the other clients that write. Whether it is
+  meant for writes is not known; a report is drafted and not sent.
+- The tag list of `adapter --logix` and of a model has the octets of an
+  element since v0.16.0 (Symbol attribute 7, 0 before).
+
+What M3 does not do, open and not covered by any figure:
+
+| | Why | Where |
+|---|---|---|
+| A physical controller | Nothing of M3 was compared with one. It is a simulation: no logic runs | Not a condition of this roadmap |
+| The layout of a structure | Simulated by rules that name their evidence: two examples of 1756-PM020H and templates of two recorded controllers. 64-bit and unsigned members, arrays of structures in a structure and an INT directly after BOOLs have none, and their types are left out | A recording with its project |
+| Who a client is | `--allow-client` filters by IPv4 address. It is no authentication, and behind address translation, such as a published Docker port, clients cannot be told apart | — |
+| IPv6 | The adapter serves IPv4 only | — |
+| A second project while the tool runs | The library has it (`Controller.Load`), the tool does not | Can be added |
 
 **M4** 16. Snapshots in the library. 17. ethernetipctl `snapshot` and
 watch. 18. Guides: test without a controller; Go code from L5X; compare

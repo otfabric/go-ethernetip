@@ -54,7 +54,7 @@ Status words, as in INTEROPERABILITY.md:
 | Logix projects from L5X files: types, tags, values, aliases, access (`l5x`) | Implemented | fuzzed; three exports of Studio 5000 (34, 35, 36), whose decorated values agree with their L5K form |
 | Comparison of a Logix project with another one or a controller; fingerprint (`logixproject`) | Implemented | fuzzed, fixed vectors; with a controller only against the emulation, whose templates the tests write; no controller or independent target was compared |
 | Go code from a Logix project (`logixproject.GenerateGo`) | Tested | the output for the fixtures is type-checked, and that for a sample project runs against the emulation; not against a controller |
-| Simulated controller from a Logix project, scenarios, faults (`logixsim`) | Tested | fuzzed; the layouts against two examples of 1756-PM020H and the recorded templates of a 1756-L61 and a 1756-L63; served to this library's own client only, no independent client yet |
+| Simulated controller from a Logix project, scenarios, faults (`logixsim`) | Interop verified | tags, members, aliases, access, constants, the tag list and a lost answer, with ten independent clients in the CI of ethernetipctl and of ethernetip-interop ([M3](ROADMAP.md#acceptance-of-m3)). Tested only: a structure as a whole, the other faults, a second project. The layouts agree with two examples of 1756-PM020H and the recorded templates of a 1756-L61 and a 1756-L63; not compared with a physical controller. Fuzzed |
 
 ## Verification
 
