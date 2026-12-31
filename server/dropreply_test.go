@@ -11,11 +11,12 @@ import (
 
 	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/encap"
+	"github.com/otfabric/go-ethernetip/internal/testenv"
 )
 
 // faulty registers class 0x0300, whose service 0x32 counts itself and does
 // what its first octet says: 1 drops the reply, 2 ends the connection.
-func faulty(t *testing.T, s *Server) *atomic.Int32 {
+func faulty(t testing.TB, s *Server) *atomic.Int32 {
 	n := new(atomic.Int32)
 	o := NewObject(0x0300, 1)
 	o.AddInstance(1)
@@ -114,36 +115,38 @@ func TestFaultsOutsideARequest(t *testing.T) {
 // again. An earlier sequence count is a new request, and after the connection
 // timed out nothing is answered or carried out.
 func TestDropReplyClass3Bounds(t *testing.T) {
-	s := startIOServer(t)
-	n := faulty(t, s)
-	p := dialPeer(t, s)
-	p.register()
-	fo := fwdOpen(3, cip.TriggerApplication, explicitPath)
-	fo.OTRPI, fo.TimeoutMultiplier = 100_000, 0 // 400 ms
-	reply, _ := p.mustOpen(fo)
-	msg, err := fault(1).Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	send := func(seq uint16) {
-		data, err := encap.RRData{Items: []encap.Item{encap.ConnectedAddress(reply.OTConnID),
-			{Type: encap.ItemConnectedData, Data: append(binary.LittleEndian.AppendUint16(nil, seq), msg...)}}}.Encode()
+	testenv.Undisturbed(t, 100*time.Millisecond, func(t testing.TB) {
+		s := startIOServer(t)
+		n := faulty(t, s)
+		p := dialPeer(t, s)
+		p.register()
+		fo := fwdOpen(3, cip.TriggerApplication, explicitPath)
+		fo.OTRPI, fo.TimeoutMultiplier = 100_000, 0 // 400 ms
+		reply, _ := p.mustOpen(fo)
+		msg, err := fault(1).Encode()
 		if err != nil {
 			t.Fatal(err)
 		}
-		p.send(encap.CommandSendUnitData, p.handle, data)
-	}
-	send(1) // its answer is lost
-	p.unitData(reply.OTConnID, 2, fault(0))
-	p.unitData(reply.OTConnID, 1, fault(0))
-	if n.Load() != 3 {
-		t.Errorf("carried out %d times, want the earlier count as a new request", n.Load())
-	}
-	send(3) // its answer is lost, and the connection times out
-	waitFor(t, "the connection to time out", func() bool { return len(s.Connections()) == 0 })
-	send(3)
-	p.expectSilence(100 * time.Millisecond)
-	if n.Load() != 4 || s.Sessions() != 1 {
-		t.Errorf("carried out %d times, %d sessions", n.Load(), s.Sessions())
-	}
+		send := func(seq uint16) {
+			data, err := encap.RRData{Items: []encap.Item{encap.ConnectedAddress(reply.OTConnID),
+				{Type: encap.ItemConnectedData, Data: append(binary.LittleEndian.AppendUint16(nil, seq), msg...)}}}.Encode()
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.send(encap.CommandSendUnitData, p.handle, data)
+		}
+		send(1) // its answer is lost
+		p.unitData(reply.OTConnID, 2, fault(0))
+		p.unitData(reply.OTConnID, 1, fault(0))
+		if n.Load() != 3 {
+			t.Errorf("carried out %d times, want the earlier count as a new request", n.Load())
+		}
+		send(3) // its answer is lost, and the connection times out
+		waitFor(t, "the connection to time out", func() bool { return len(s.Connections()) == 0 })
+		send(3)
+		p.expectSilence(100 * time.Millisecond)
+		if n.Load() != 4 || s.Sessions() != 1 {
+			t.Errorf("carried out %d times, %d sessions", n.Load(), s.Sessions())
+		}
+	})
 }

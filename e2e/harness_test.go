@@ -274,11 +274,17 @@ func exclusiveOwner(rpi time.Duration) scanner.IOConfig {
 		OutputSize:     ioSize,
 		InputSize:      ioSize,
 		RPI:            rpi,
-		// 128 RPIs (640 ms at 5 ms): a test that exchanges data must not
-		// see its connection time out because a loaded runner stalled the
-		// production for a few dozen RPIs (16 RPIs did on macOS Intel
-		// runners under -race). The timeout tests wait for the timeout
-		// within seconds, or set their own.
-		TimeoutMultiplier: 5,
+		// 512 RPIs (2.56 s at 5 ms): a test that exchanges data must not
+		// see its connection time out because a loaded runner stopped the
+		// process for a moment. The tests that wait for the timeout take
+		// expiring.
+		TimeoutMultiplier: 7,
 	}
+}
+
+// expiring is exclusiveOwner with a timeout of 128 RPIs (640 ms at 5 ms).
+func expiring(rpi time.Duration) scanner.IOConfig {
+	cfg := exclusiveOwner(rpi)
+	cfg.TimeoutMultiplier = 5
+	return cfg
 }

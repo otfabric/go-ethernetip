@@ -381,7 +381,9 @@ var serialSeq atomic.Uint32
 
 // fwdOpen returns a Forward_Open with a unique triad and the given
 // transport and path; the defaults suit an exclusive owner connection to
-// the test assemblies with the server's default formats.
+// the test assemblies with the server's default formats. The connection
+// times out after 512 RPIs, 5.12 s: a CI runner that stops the process for a
+// moment does not end it. A test about the timeout sets a short one.
 func fwdOpen(class uint8, trig cip.Trigger, path cip.Path) cip.ForwardOpen {
 	otSize, toSize := uint16(asmSize+2+4), uint16(asmSize+2)
 	if class == 0 {
@@ -394,7 +396,7 @@ func fwdOpen(class uint8, trig cip.Trigger, path cip.Path) cip.ForwardOpen {
 		PriorityTick: 10, TimeoutTicks: 10,
 		TOConnID:          0x1000 + serialSeq.Add(1),
 		Triad:             cip.Triad{Serial: uint16(serialSeq.Add(1)), VendorID: 0x1234, OriginatorSerial: 0xCAFE},
-		TimeoutMultiplier: 1,
+		TimeoutMultiplier: 7,
 		OTRPI:             10000,
 		OTParams:          cip.NetworkParams{Type: cip.ConnectionPointToPoint, Size: otSize},
 		TORPI:             10000,

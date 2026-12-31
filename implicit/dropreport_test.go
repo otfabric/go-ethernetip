@@ -43,7 +43,7 @@ func (m *heldDrops) OnIODropped(net.Addr, string) {
 	})
 }
 
-func received(t *testing.T, ch <-chan byte, what string) byte {
+func received(t testing.TB, ch <-chan byte, what string) byte {
 	t.Helper()
 	select {
 	case b := <-ch:
@@ -59,39 +59,43 @@ func received(t *testing.T, ch <-chan byte, what string) byte {
 // datagrams dropped meanwhile are counted; once the hook returns, they are
 // reported by fewer calls than drops.
 func TestDropHookBlocks(t *testing.T) {
-	m := newHeldDrops()
-	e := listen(t, WithMetrics(m))
-	p := newPeer(t, e.LocalAddr())
-	got := make(chan byte, 64)
-	const timeout = 100 * time.Millisecond
-	c := open(t, e, Config{Class: 1, ConsumedID: 0x54, ConsumeFormat: FormatModeless, ConsumeSize: 1, Timeout: timeout,
-		consume: func(b []byte, _ bool) { got <- b[0] }})
-	p.send(0x99, 1, []byte{1, 0, 0})
-	select {
-	case <-m.entered:
-	case <-time.After(testenv.LeakWait):
-		t.Fatal("OnIODropped not called")
-	}
-	const rounds = 10
-	for i := range rounds {
-		p.send(0x99, uint32(i+2), []byte{1, 0, 0}) // dropped while the hook blocks
-		p.send(0x54, uint32(i+1), []byte{byte(i + 1), 0, byte(i + 1)})
-		if b := received(t, got, "data while OnIODropped blocks"); b != byte(i+1) {
-			t.Fatalf("OnData got %d, want %d", b, i+1)
+	testenv.Undisturbed(t, 25*time.Millisecond, func(t testing.TB) {
+		m := newHeldDrops()
+		e := listen(t, WithMetrics(m))
+		var free func()
+		m.release, free = gate(t)
+		p := newPeer(t, e.LocalAddr())
+		got := make(chan byte, 64)
+		const timeout = 100 * time.Millisecond
+		c := open(t, e, Config{Class: 1, ConsumedID: 0x54, ConsumeFormat: FormatModeless, ConsumeSize: 1, Timeout: timeout,
+			consume: func(b []byte, _ bool) { got <- b[0] }})
+		p.send(0x99, 1, []byte{1, 0, 0})
+		select {
+		case <-m.entered:
+		case <-time.After(testenv.LeakWait):
+			t.Fatal("OnIODropped not called")
 		}
-		time.Sleep(timeout / 4)
-	}
-	if c.TimedOut() {
-		t.Fatal("the connection timed out while OnIODropped blocked")
-	}
-	waitFor(t, "the drops counted", func() bool { return e.Stats().UnknownConnection == rounds+1 })
-	close(m.release)
-	waitFor(t, "the drops reported", func() bool {
-		return uint64(m.calls.Load())+e.Stats().DropReportsCoalesced == rounds+1
+		const rounds = 10
+		for i := range rounds {
+			p.send(0x99, uint32(i+2), []byte{1, 0, 0}) // dropped while the hook blocks
+			p.send(0x54, uint32(i+1), []byte{byte(i + 1), 0, byte(i + 1)})
+			if b := received(t, got, "data while OnIODropped blocks"); b != byte(i+1) {
+				t.Fatalf("OnData got %d, want %d", b, i+1)
+			}
+			time.Sleep(timeout / 4)
+		}
+		if c.TimedOut() {
+			t.Fatal("the connection timed out while OnIODropped blocked")
+		}
+		waitFor(t, "the drops counted", func() bool { return e.Stats().UnknownConnection == rounds+1 })
+		free()
+		waitFor(t, "the drops reported", func() bool {
+			return uint64(m.calls.Load())+e.Stats().DropReportsCoalesced == rounds+1
+		})
+		if n := m.calls.Load(); n > 2 {
+			t.Errorf("%d OnIODropped calls for drops while one blocked, want at most 2", n)
+		}
 	})
-	if n := m.calls.Load(); n > 2 {
-		t.Errorf("%d OnIODropped calls for drops while one blocked, want at most 2", n)
-	}
 }
 
 // TestDropAllocations (C12): a dropped datagram allocates nothing more

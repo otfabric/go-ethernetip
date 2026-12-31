@@ -26,7 +26,7 @@ import (
 
 // gate returns a channel that blocks until free is called, which the
 // test's cleanup calls too.
-func gate(t *testing.T) (chan struct{}, func()) {
+func gate(t testing.TB) (chan struct{}, func()) {
 	release := make(chan struct{})
 	var once sync.Once
 	free := func() { once.Do(func() { close(release) }) }
@@ -238,7 +238,7 @@ func TestReopenOnStateCallsShutdown(t *testing.T) {
 // timingOut opens n connections to a target that never produces, whose
 // OnState(StateTimedOut) blocks until release; it returns once all of them
 // called it.
-func timingOut(t *testing.T, s *Scanner, n int, release <-chan struct{}) {
+func timingOut(t testing.TB, s *Scanner, n int, release <-chan struct{}) {
 	t.Helper()
 	var entered sync.WaitGroup
 	entered.Add(n)
@@ -272,40 +272,42 @@ func TestShutdownClosesConnectionsWithinOneBound(t *testing.T) {
 	const n, bound = 10, 100 * time.Millisecond
 	for _, shutdown := range []bool{false, true} {
 		t.Run(map[bool]string{false: "Close", true: "Shutdown"}[shutdown], func(t *testing.T) {
-			f := newFakeTarget(t, func(fo cip.ForwardOpen) (cip.ForwardOpenReply, []encap.Item) { return okReply(fo), nil })
-			s := newScanner(t, dial(t, f.ln.Addr().String()), WithCloseTimeout(bound))
-			release, free := gate(t)
-			timingOut(t, s, n, release)
-			name := map[bool]string{false: "Close", true: "Shutdown"}[shutdown]
-			start := time.Now()
-			done := make(chan error, 1)
-			go func() {
-				if shutdown {
-					done <- s.Shutdown(context.Background())
-				} else {
-					done <- s.Close(context.Background())
+			testenv.Undisturbed(t, bound, func(t testing.TB) {
+				f := newFakeTarget(t, func(fo cip.ForwardOpen) (cip.ForwardOpenReply, []encap.Item) { return okReply(fo), nil })
+				s := newScanner(t, dial(t, f.ln.Addr().String()), WithCloseTimeout(bound))
+				release, free := gate(t)
+				timingOut(t, s, n, release)
+				name := map[bool]string{false: "Close", true: "Shutdown"}[shutdown]
+				start := time.Now()
+				done := make(chan error, 1)
+				go func() {
+					if shutdown {
+						done <- s.Shutdown(context.Background())
+					} else {
+						done <- s.Close(context.Background())
+					}
+				}()
+				var err error
+				select {
+				case err = <-done:
+				case <-time.After(3 * time.Second):
+					free()
+					t.Logf("returned once released: %v", <-done)
+					t.Fatalf("%s has not returned 3s after it was called while %d OnState calls block (WithCloseTimeout %v)", name, n, bound)
 				}
-			}()
-			var err error
-			select {
-			case err = <-done:
-			case <-time.After(3 * time.Second):
+				if shutdown && (!errors.Is(err, ethernetip.ErrClosed) || !errors.Is(err, context.DeadlineExceeded)) {
+					t.Errorf("Shutdown = %v, want ErrClosed and DeadlineExceeded", err)
+				} else if !shutdown && err != nil {
+					t.Errorf("Close = %v", err)
+				}
+				if el := time.Since(start); el > 6*bound {
+					t.Errorf("%s took %v to close %d connections whose OnState blocks, want one bound (WithCloseTimeout %v)", name, el, n, bound)
+				}
+				if a := s.Abandoned(); a != n {
+					t.Errorf("Abandoned = %d, want %d", a, n)
+				}
 				free()
-				t.Logf("returned once released: %v", <-done)
-				t.Fatalf("%s has not returned 3s after it was called while %d OnState calls block (WithCloseTimeout %v)", name, n, bound)
-			}
-			if shutdown && (!errors.Is(err, ethernetip.ErrClosed) || !errors.Is(err, context.DeadlineExceeded)) {
-				t.Errorf("Shutdown = %v, want ErrClosed and DeadlineExceeded", err)
-			} else if !shutdown && err != nil {
-				t.Errorf("Close = %v", err)
-			}
-			if el := time.Since(start); el > 6*bound {
-				t.Errorf("%s took %v to close %d connections whose OnState blocks, want one bound (WithCloseTimeout %v)", name, el, n, bound)
-			}
-			if a := s.Abandoned(); a != n {
-				t.Errorf("Abandoned = %d, want %d", a, n)
-			}
-			free()
+			})
 		})
 	}
 }

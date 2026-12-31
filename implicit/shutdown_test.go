@@ -24,7 +24,7 @@ import (
 
 // gate returns a channel that blocks until free is called, which the
 // test's cleanup calls too.
-func gate(t *testing.T) (chan struct{}, func()) {
+func gate(t testing.TB) (chan struct{}, func()) {
 	release := make(chan struct{})
 	var once sync.Once
 	free := func() { once.Do(func() { close(release) }) }

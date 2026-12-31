@@ -344,7 +344,6 @@ func TestHostileInputDatagrams(t *testing.T) {
 	s := newScanner(t, c)
 	ctx := ctxT(t)
 	cfg := exclusiveOwner(5 * time.Millisecond)
-	cfg.TimeoutMultiplier = 5
 	io, err := s.Open(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)

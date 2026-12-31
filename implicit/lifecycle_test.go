@@ -192,65 +192,67 @@ func TestCloseWaitsForOnDataWithinBound(t *testing.T) {
 	for _, endpoint := range []bool{false, true} {
 		for _, inTime := range []bool{false, true} {
 			t.Run(fmt.Sprintf("endpoint %v, returns in time %v", endpoint, inTime), func(t *testing.T) {
-				e := listen(t, WithCloseTimeout(bound))
-				p := newPeer(t, e.LocalAddr())
-				entered, release := make(chan struct{}), make(chan struct{})
-				var once sync.Once
-				unblock := func() { once.Do(func() { close(release) }) }
-				t.Cleanup(unblock)
-				var calls atomic.Int32
-				c := open(t, e, Config{Class: 1, ConsumedID: 0x41, ConsumeFormat: FormatModeless, ConsumeSize: 1, Timeout: time.Hour,
-					OnData: func([]byte, bool, uint64) {
-						if calls.Add(1) == 1 {
-							close(entered)
-							<-release
-						}
-					}})
-				p.send(0x41, 1, []byte{1, 0, 7})
-				<-entered
-				// Data that arrives meanwhile waits in the mailbox.
-				p.send(0x41, 2, []byte{2, 0, 8})
-				waitFor(t, "the second datagram", func() bool { return c.Stats().Received == 2 })
-				if inTime {
-					time.AfterFunc(bound/4, unblock)
-				}
-				start := time.Now()
-				if endpoint {
-					if err := e.Close(); err != nil {
-						t.Fatal(err)
+				testenv.Undisturbed(t, bound/4, func(t testing.TB) {
+					e := listen(t, WithCloseTimeout(bound))
+					p := newPeer(t, e.LocalAddr())
+					entered, release := make(chan struct{}), make(chan struct{})
+					var once sync.Once
+					unblock := func() { once.Do(func() { close(release) }) }
+					t.Cleanup(unblock)
+					var calls atomic.Int32
+					c := open(t, e, Config{Class: 1, ConsumedID: 0x41, ConsumeFormat: FormatModeless, ConsumeSize: 1, Timeout: time.Hour,
+						OnData: func([]byte, bool, uint64) {
+							if calls.Add(1) == 1 {
+								close(entered)
+								<-release
+							}
+						}})
+					p.send(0x41, 1, []byte{1, 0, 7})
+					<-entered
+					// Data that arrives meanwhile waits in the mailbox.
+					p.send(0x41, 2, []byte{2, 0, 8})
+					waitFor(t, "the second datagram", func() bool { return c.Stats().Received == 2 })
+					if inTime {
+						time.AfterFunc(bound/4, unblock)
 					}
-				} else {
-					c.Close()
-				}
-				el := time.Since(start)
-				want := uint64(1)
-				if inTime {
-					want = 0
-				} else if el < bound || el > bound+testenv.LeakWait/2 {
-					t.Errorf("Close returned after %v, bound %v", el, bound)
-				}
-				if n, r := e.Abandoned(), e.AbandonedRunning(); n != want || r != want {
-					t.Errorf("Abandoned = %d, AbandonedRunning = %d, want %d", n, r, want)
-				}
-				if n := c.Abandoned(); n != want {
-					t.Errorf("Connection.Abandoned = %d, want %d", n, want)
-				}
-				_ = e.Close() // the receiving goroutine ends
-				if !inTime {
-					testenv.Abandoned(t, "implicit.TestCloseWaitsForOnDataWithinBound")
-				}
-				unblock()
-				testenv.NoGoroutine(t, "latest.(*Lane)")
-				waitFor(t, "AbandonedRunning 0", func() bool { return e.AbandonedRunning() == 0 && c.AbandonedRunning() == 0 })
-				// Within the bound, Close delivers the data that waited;
-				// past it, that data is counted, never delivered.
-				wantCalls, wantDiscarded := int32(1), uint64(1)
-				if inTime {
-					wantCalls, wantDiscarded = 2, 0
-				}
-				if n, d := calls.Load(), c.Stats().Discarded; n != wantCalls || d != wantDiscarded {
-					t.Errorf("OnData called %d times, %d discarded; want %d and %d", n, d, wantCalls, wantDiscarded)
-				}
+					start := time.Now()
+					if endpoint {
+						if err := e.Close(); err != nil {
+							t.Fatal(err)
+						}
+					} else {
+						c.Close()
+					}
+					el := time.Since(start)
+					want := uint64(1)
+					if inTime {
+						want = 0
+					} else if el < bound || el > bound+testenv.LeakWait/2 {
+						t.Errorf("Close returned after %v, bound %v", el, bound)
+					}
+					if n, r := e.Abandoned(), e.AbandonedRunning(); n != want || r != want {
+						t.Errorf("Abandoned = %d, AbandonedRunning = %d, want %d", n, r, want)
+					}
+					if n := c.Abandoned(); n != want {
+						t.Errorf("Connection.Abandoned = %d, want %d", n, want)
+					}
+					_ = e.Close() // the receiving goroutine ends
+					if !inTime {
+						testenv.Abandoned(t, "implicit.TestCloseWaitsForOnDataWithinBound")
+					}
+					unblock()
+					testenv.NoGoroutine(t, "latest.(*Lane)")
+					waitFor(t, "AbandonedRunning 0", func() bool { return e.AbandonedRunning() == 0 && c.AbandonedRunning() == 0 })
+					// Within the bound, Close delivers the data that waited;
+					// past it, that data is counted, never delivered.
+					wantCalls, wantDiscarded := int32(1), uint64(1)
+					if inTime {
+						wantCalls, wantDiscarded = 2, 0
+					}
+					if n, d := calls.Load(), c.Stats().Discarded; n != wantCalls || d != wantDiscarded {
+						t.Errorf("OnData called %d times, %d discarded; want %d and %d", n, d, wantCalls, wantDiscarded)
+					}
+				})
 			})
 		}
 	}

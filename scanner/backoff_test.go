@@ -53,7 +53,7 @@ func TestReopenJitter(t *testing.T) {
 		return v
 	}
 	ctx := ctxT(t)
-	cfg := owner(5 * time.Millisecond)
+	cfg := expiring(5 * time.Millisecond)
 	cfg.Reconnect = &Reconnect{MinDelay: minD, MaxDelay: maxD}
 	io, err := s.Open(ctx, cfg)
 	if err != nil {

@@ -14,9 +14,10 @@ import (
 // Assembly.OnWrite and the scanner's OnInput, run on delivery goroutines
 // (layer 4), never on the I/O endpoint's receiving goroutine.
 
-// bigOwner is an exclusive owner of the big assemblies.
+// bigOwner is an exclusive owner of the big assemblies, with the timeout of
+// expiring.
 func bigOwner(rpi time.Duration) IOConfig {
-	cfg := owner(rpi)
+	cfg := expiring(rpi)
 	cfg.ConfigInstance, cfg.OutputInstance, cfg.InputInstance = 0, asmBigOut, asmBigIn
 	cfg.OutputSize, cfg.InputSize = bigSize, bigSize
 	return cfg
@@ -28,87 +29,90 @@ func bigOwner(rpi time.Duration) IOConfig {
 // several connection timeouts, stores each new output, and counts what
 // OnWrite missed. Once released, OnWrite sees the latest output.
 func TestBlockedOnWriteTimesOutNothing(t *testing.T) {
-	a := startAdapter(t, "127.0.0.1:0")
-	entered, release := make(chan struct{}), make(chan struct{})
-	got := make(chan []byte, 1)
-	first := true
-	a.out.OnWrite(func(data []byte, _ bool) {
-		if first { // one call at a time
-			first = false
-			close(entered)
-			<-release
-			return
-		}
-		select {
-		case got <- append([]byte(nil), data...):
-		default:
-		}
-	})
-	s := newScanner(t, dial(t, a.addr))
-	const rpi = 5 * time.Millisecond
-	blocked, err := s.Open(ctxT(t), owner(rpi))
-	if err != nil {
-		t.Fatal(err)
-	}
-	other, err := s.Open(ctxT(t), bigOwner(rpi))
-	if err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-entered:
-	case <-time.After(testenv.LeakWait):
-		t.Fatal("OnWrite not called")
-	}
-	// Each connection times out after 64 RPIs without data: wait for
-	// three timeouts' worth of datagrams at the target on both.
-	const datagrams = 3 * 64
-	start := [2]uint64{}
-	for i, io := range []*IO{blocked, other} {
-		st, _ := a.srv.IOStats(io.Info().OTConnID)
-		start[i] = st.Received
-	}
-	eventually(t, testenv.LeakWait, "datagrams at the target", func() bool {
-		for i, io := range []*IO{blocked, other} {
-			st, ok := a.srv.IOStats(io.Info().OTConnID)
-			if !ok || st.Received < start[i]+datagrams {
-				return false
-			}
-		}
-		return true
-	})
-	for _, io := range []*IO{blocked, other} {
-		if st := io.State(); st != ethernetip.StateConnected {
-			t.Fatalf("state %v while OnWrite blocks", st)
-		}
-	}
-	if n := len(a.srv.Connections()); n != 2 {
-		t.Fatalf("%d connections at the target, want 2", n)
-	}
-	// New outputs are stored at the target while OnWrite blocks; all but
-	// the one waiting for delivery are superseded.
-	var want []byte
-	for v := byte(1); v <= 3; v++ {
-		want = []byte{v, 2, 3, 4, 5, 6, 7, 8}
-		if err := blocked.SetOutput(want); err != nil {
-			t.Fatal(err)
-		}
-		eventually(t, testenv.LeakWait, "the output stored at the target", func() bool { return string(a.out.Data()) == string(want) })
-	}
-	if n := a.out.Superseded(); n < 2 {
-		t.Fatalf("%d outputs counted as superseded, want at least 2", n)
-	}
-	close(release)
-	deadline := time.After(testenv.LeakWait)
-	for {
-		select {
-		case d := <-got:
-			if string(d) == string(want) {
+	testenv.Undisturbed(t, 80*time.Millisecond, func(t testing.TB) {
+		a := startAdapter(t, "127.0.0.1:0")
+		entered := make(chan struct{})
+		release, free := gate(t)
+		got := make(chan []byte, 1)
+		first := true
+		a.out.OnWrite(func(data []byte, _ bool) {
+			if first { // one call at a time
+				first = false
+				close(entered)
+				<-release
 				return
 			}
-		case <-deadline:
-			t.Fatal("OnWrite did not see the latest output")
+			select {
+			case got <- append([]byte(nil), data...):
+			default:
+			}
+		})
+		s := newScanner(t, dial(t, a.addr))
+		const rpi = 5 * time.Millisecond
+		blocked, err := s.Open(ctxT(t), expiring(rpi))
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
+		other, err := s.Open(ctxT(t), bigOwner(rpi))
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-entered:
+		case <-time.After(testenv.LeakWait):
+			t.Fatal("OnWrite not called")
+		}
+		// Each connection times out after 64 RPIs without data: wait for
+		// three timeouts' worth of datagrams at the target on both.
+		const datagrams = 3 * 64
+		start := [2]uint64{}
+		for i, io := range []*IO{blocked, other} {
+			st, _ := a.srv.IOStats(io.Info().OTConnID)
+			start[i] = st.Received
+		}
+		eventually(t, testenv.LeakWait, "datagrams at the target", func() bool {
+			for i, io := range []*IO{blocked, other} {
+				st, ok := a.srv.IOStats(io.Info().OTConnID)
+				if !ok || st.Received < start[i]+datagrams {
+					return false
+				}
+			}
+			return true
+		})
+		for _, io := range []*IO{blocked, other} {
+			if st := io.State(); st != ethernetip.StateConnected {
+				t.Fatalf("state %v while OnWrite blocks", st)
+			}
+		}
+		if n := len(a.srv.Connections()); n != 2 {
+			t.Fatalf("%d connections at the target, want 2", n)
+		}
+		// New outputs are stored at the target while OnWrite blocks; all but
+		// the one waiting for delivery are superseded.
+		var want []byte
+		for v := byte(1); v <= 3; v++ {
+			want = []byte{v, 2, 3, 4, 5, 6, 7, 8}
+			if err := blocked.SetOutput(want); err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, testenv.LeakWait, "the output stored at the target", func() bool { return string(a.out.Data()) == string(want) })
+		}
+		if n := a.out.Superseded(); n < 2 {
+			t.Fatalf("%d outputs counted as superseded, want at least 2", n)
+		}
+		free()
+		deadline := time.After(testenv.LeakWait)
+		for {
+			select {
+			case d := <-got:
+				if string(d) == string(want) {
+					return
+				}
+			case <-deadline:
+				t.Fatal("OnWrite did not see the latest output")
+			}
+		}
+	})
 }
 
 // TestInputDoesNotWaitForOnInput (C1, C5, C12): while OnInput blocks,

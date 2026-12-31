@@ -21,11 +21,11 @@ import (
 
 // udpPeer is a UDP socket of a test peer.
 type udpPeer struct {
-	t *testing.T
+	t testing.TB
 	c *net.UDPConn
 }
 
-func dialUDP(t *testing.T, s *Server) *udpPeer {
+func dialUDP(t testing.TB, s *Server) *udpPeer {
 	t.Helper()
 	c, err := net.DialUDP("udp4", nil, s.UDPAddr().(*net.UDPAddr))
 	if err != nil {
@@ -52,7 +52,7 @@ func (p *udpPeer) answered(what string) {
 	}
 }
 
-func signal(t *testing.T, ch <-chan struct{}, what string) {
+func signal(t testing.TB, ch <-chan struct{}, what string) {
 	t.Helper()
 	select {
 	case <-ch:

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -131,7 +132,9 @@ func waitGone(before map[string]bool, frame string, d time.Duration) []string {
 	}
 }
 
-// stacks returns the stacks of every goroutine but the caller's.
+// stacks returns the stacks of every goroutine but the caller's and those
+// of Undisturbed: the one that measures stalls, and the one of the test,
+// which waits for the attempt.
 func stacks() []string {
 	buf := make([]byte, 1<<20)
 	for {
@@ -144,7 +147,9 @@ func stacks() []string {
 	}
 	all := strings.Split(string(buf), "\n\n")
 	// The first is the caller's.
-	return all[1:]
+	return slices.DeleteFunc(all[1:], func(s string) bool {
+		return strings.Contains(s, "testenv.undisturbed(") || strings.Contains(s, "testenv.watchStalls.func1(")
+	})
 }
 
 // goroutineIDs returns the IDs of the goroutines of stacks.

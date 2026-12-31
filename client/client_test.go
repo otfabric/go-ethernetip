@@ -18,6 +18,7 @@ import (
 	ethernetip "github.com/otfabric/go-ethernetip"
 	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/encap"
+	"github.com/otfabric/go-ethernetip/internal/testenv"
 	"github.com/otfabric/go-ethernetip/server"
 )
 
@@ -447,35 +448,37 @@ func (d *stallDialer) DialContext(ctx context.Context, network, addr string) (ne
 func TestSessionLostOnWriteFailure(t *testing.T) {
 	for _, auto := range []bool{true, false} {
 		t.Run("auto="+strconv.FormatBool(auto), func(t *testing.T) {
-			_, addr := startServer(t)
-			d := &stallDialer{}
-			opts := []Option{WithDialer(d)}
-			if auto {
-				opts = append(opts, WithAutoReconnect())
-			}
-			c := dialT(t, addr, opts...)
-			t.Cleanup(func() { close(d.first.release) })
-			ctx := ctxT(t)
-			if _, err := c.Identity(ctx); err != nil {
-				t.Fatal(err)
-			}
-			d.first.failWrites.Store(true)
-			if _, err := c.Identity(ctx); !errors.Is(err, ethernetip.ErrConnectionLost) {
-				t.Fatalf("request on a broken connection = %v, want ErrConnectionLost", err)
-			}
-			_, err := c.Identity(ctx)
-			if auto {
-				if err != nil {
-					t.Fatalf("request after the failed write: %v", err)
+			testenv.Undisturbed(t, connGrace/4, func(t testing.TB) {
+				_, addr := startServer(t)
+				d := &stallDialer{}
+				opts := []Option{WithDialer(d)}
+				if auto {
+					opts = append(opts, WithAutoReconnect())
 				}
-				if c.State() != ethernetip.StateConnected {
-					t.Errorf("state %v after reconnecting", c.State())
+				c := dialT(t, addr, opts...)
+				t.Cleanup(func() { close(d.first.release) })
+				ctx := ctxT(t)
+				if _, err := c.Identity(ctx); err != nil {
+					t.Fatal(err)
 				}
-				return
-			}
-			if !errors.Is(err, ethernetip.ErrNotConnected) || !errors.Is(err, ethernetip.ErrConnectionLost) {
-				t.Fatalf("request after the failed write = %v, want ErrNotConnected wrapping ErrConnectionLost", err)
-			}
+				d.first.failWrites.Store(true)
+				if _, err := c.Identity(ctx); !errors.Is(err, ethernetip.ErrConnectionLost) {
+					t.Fatalf("request on a broken connection = %v, want ErrConnectionLost", err)
+				}
+				_, err := c.Identity(ctx)
+				if auto {
+					if err != nil {
+						t.Fatalf("request after the failed write: %v", err)
+					}
+					if c.State() != ethernetip.StateConnected {
+						t.Errorf("state %v after reconnecting", c.State())
+					}
+					return
+				}
+				if !errors.Is(err, ethernetip.ErrNotConnected) || !errors.Is(err, ethernetip.ErrConnectionLost) {
+					t.Fatalf("request after the failed write = %v, want ErrNotConnected wrapping ErrConnectionLost", err)
+				}
+			})
 		})
 	}
 }

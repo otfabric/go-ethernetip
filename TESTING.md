@@ -40,6 +40,7 @@ other over loopback TCP and UDP; no mocks stand in for the network.
   at 97 %).
 - Capture tests download nothing. They read committed files only,
   but for `TestExcerptsMatchSources`.
+- **Tests survive a stall of the process.** A loaded CI runner can stop it for half a second. A test that only needs its I/O connection gives it a timeout of seconds (`owner`, `exclusiveOwner`, `fwdOpen`); one that waits for the timeout sets a short one. A test that asserts that something stays within a time (no timeout, a bounded Close) runs in `testenv.Undisturbed`: it measures the stalls of the process and repeats a failure during one, with the same assertions. A failure without a stall fails at once, and a disturbed one never counts as a success.
 
 ## Interop pins
 

@@ -129,10 +129,19 @@ func newScanner(t testing.TB, c *client.Client, opts ...Option) *Scanner {
 func owner(rpi time.Duration) IOConfig {
 	return IOConfig{ConfigInstance: asmConfig, OutputInstance: asmOutput, InputInstance: asmInput,
 		OutputSize: ioSize, InputSize: ioSize, RPI: rpi,
-		// 64 RPIs (320 ms at 5 ms): short RPIs meet coarse timers and
-		// stalls on loaded CI runners (macOS on Intel); the timeout tests
-		// wait seconds, so they still see the timeout.
-		TimeoutMultiplier: 4}
+		// 512 RPIs (2.56 s at 5 ms): a test that needs its connection
+		// must not lose it because a loaded CI runner stopped the
+		// process for a moment.
+		TimeoutMultiplier: 7}
+}
+
+// expiring is owner with a timeout of 64 RPIs (320 ms at 5 ms), for the
+// tests about the timeout: those that wait for it, and those that show,
+// within testenv.Undisturbed, that something does not cause it.
+func expiring(rpi time.Duration) IOConfig {
+	cfg := owner(rpi)
+	cfg.TimeoutMultiplier = 4
+	return cfg
 }
 
 // stateRec records state changes.
@@ -496,7 +505,7 @@ type fakeTarget struct {
 	refuse atomic.Pointer[func(cip.ForwardOpen) (uint16, bool)]
 }
 
-func newFakeTarget(t *testing.T, fo func(req cip.ForwardOpen) (cip.ForwardOpenReply, []encap.Item)) *fakeTarget {
+func newFakeTarget(t testing.TB, fo func(req cip.ForwardOpen) (cip.ForwardOpenReply, []encap.Item)) *fakeTarget {
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -531,7 +540,7 @@ func newFakeTarget(t *testing.T, fo func(req cip.ForwardOpen) (cip.ForwardOpenRe
 	return f
 }
 
-func (f *fakeTarget) serve(t *testing.T, conn net.Conn, fo func(cip.ForwardOpen) (cip.ForwardOpenReply, []encap.Item)) {
+func (f *fakeTarget) serve(t testing.TB, conn net.Conn, fo func(cip.ForwardOpen) (cip.ForwardOpenReply, []encap.Item)) {
 	var buf []byte
 	for {
 		pkt, nb, err := encap.ReadPacket(conn, buf, 0)
@@ -640,7 +649,7 @@ func TestTimeoutWithoutReconnect(t *testing.T) {
 	s := newScanner(t, c)
 	ctx := ctxT(t)
 	st := &stateRec{}
-	cfg := owner(5 * time.Millisecond)
+	cfg := expiring(5 * time.Millisecond)
 	cfg.OnState = st.on
 	io, err := s.Open(ctx, cfg)
 	if err != nil {
@@ -686,7 +695,7 @@ func TestReconnect(t *testing.T) {
 	s := newScanner(t, c)
 	ctx := ctxT(t)
 	st := &stateRec{}
-	cfg := owner(5 * time.Millisecond)
+	cfg := expiring(5 * time.Millisecond)
 	cfg.Reconnect = &Reconnect{MinDelay: 5 * time.Millisecond, MaxDelay: 20 * time.Millisecond}
 	cfg.OnState = st.on
 	io, err := s.Open(ctx, cfg)
@@ -722,7 +731,7 @@ func TestCloseDuringReconnect(t *testing.T) {
 	s := newScanner(t, c)
 	ctx := ctxT(t)
 	st := &stateRec{}
-	cfg := owner(5 * time.Millisecond)
+	cfg := expiring(5 * time.Millisecond)
 	cfg.Reconnect = &Reconnect{MinDelay: time.Millisecond}
 	cfg.OnState = st.on
 	io, err := s.Open(ctx, cfg)
