@@ -296,6 +296,14 @@ func (c *Client) DecodeStruct(ctx context.Context, id uint16, v Value) ([]Field,
 
 DecodeStruct decodes the first element of a structure value, reading the templates of id and of its nested structures from the controller.
 
+#### func (Client) Kind
+
+```go
+func (c *Client) Kind(ctx context.Context, t Tag) (TagKind, error)
+```
+
+Kind says what a tag of [Client.ListTags](#func-client-listtags) is, as Browse does. It reads the templates that it needs and that the client does not hold.
+
 #### func (Client) ListTags
 
 ```go

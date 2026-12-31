@@ -1,0 +1,220 @@
+{
+  "format": "otfabric-logix-snapshot",
+  "version": 1,
+  "started": "2026-12-31T23:59:59.000001Z",
+  "finished": "2026-12-31T23:59:59.000001Z",
+  "changes": "none",
+  "controller": {"vendor": 65535, "device_type": 12, "product_code": 1, "major": 1, "minor": 1, "serial": "0x00000001", "name": "OT Fabric EtherNet/IP adapter"},
+  "types": [
+    {"name": "Named", "members": [
+      {"name": "Name", "type": "STRING"},
+      {"name": "At", "type": "Point"}
+    ]},
+    {"name": "Point", "members": [
+      {"name": "X", "type": "LINT"},
+      {"name": "On", "type": "BOOL"},
+      {"name": "Off", "type": "BOOL"},
+      {"name": "Y", "type": "REAL"}
+    ]},
+    {"name": "Shape", "members": [
+      {"name": "Points", "type": "Point", "elements": 2},
+      {"name": "Centre", "type": "Point"},
+      {"name": "Flags", "type": "BOOL", "elements": 32},
+      {"name": "Count", "type": "INT", "elements": 2}
+    ]}
+  ],
+  "tags": [
+    {
+      "name": "Bits",
+      "type": "BOOL",
+      "dims": [64],
+      "access": "read-write",
+      "from": "2026-12-31T23:59:59.000001Z",
+      "to": "2026-12-31T23:59:59.000001Z",
+      "value": [true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, true, false]
+    },
+    {
+      "name": "Clock",
+      "access": "read-write",
+      "from": "2026-12-31T23:59:59.000001Z",
+      "to": "2026-12-31T23:59:59.000001Z",
+      "value": {"$unreadable": "type"}
+    },
+    {
+      "name": "Fixed",
+      "type": "DINT",
+      "access": "read-only",
+      "from": "2026-12-31T23:59:59.000001Z",
+      "to": "2026-12-31T23:59:59.000001Z",
+      "value": 0
+    },
+    {
+      "name": "Grid",
+      "type": "INT",
+      "dims": [2, 3],
+      "access": "read-write",
+      "from": "2026-12-31T23:59:59.000001Z",
+      "to": "2026-12-31T23:59:59.000001Z",
+      "value": [0, 1, 2, 10, 11, 12]
+    },
+    {
+      "name": "Hidden",
+      "access": "unknown",
+      "from": "2026-12-31T23:59:59.000001Z",
+      "to": "2026-12-31T23:59:59.000001Z",
+      "value": {"$unreadable": "not-listed"}
+    },
+    {
+      "name": "Named1",
+      "type": "Named",
+      "access": "read-write",
+      "from": "2026-12-31T23:59:59.000001Z",
+      "to": "2026-12-31T23:59:59.000001Z",
+      "value": {
+        "Name": "Line 1",
+        "At": {
+          "X": "9",
+          "On": false,
+          "Off": true,
+          "Y": "-2"
+        }
+      }
+    },
+    {
+      "name": "Program:Main.Step",
+      "type": "DINT",
+      "access": "read-write",
+      "from": "2026-12-31T23:59:59.000001Z",
+      "to": "2026-12-31T23:59:59.000001Z",
+      "value": -5
+    },
+    {
+      "name": "Shape1.Nope",
+      "access": "read-write",
+      "from": "2026-12-31T23:59:59.000001Z",
+      "to": "2026-12-31T23:59:59.000001Z",
+      "value": {"$unreadable": "no-member"}
+    },
+    {
+      "name": "Shape1.Points[1].On",
+      "type": "BOOL",
+      "access": "read-write",
+      "from": "2026-12-31T23:59:59.000001Z",
+      "to": "2026-12-31T23:59:59.000001Z",
+      "value": false
+    },
+    {
+      "name": "Shape1.Points[2]",
+      "access": "read-write",
+      "from": "2026-12-31T23:59:59.000001Z",
+      "to": "2026-12-31T23:59:59.000001Z",
+      "value": {"$unreadable": "no-member"}
+    },
+    {
+      "name": "Shapes",
+      "type": "Shape",
+      "dims": [2, 2],
+      "access": "read-write",
+      "from": "2026-12-31T23:59:59.000001Z",
+      "to": "2026-12-31T23:59:59.000001Z",
+      "value": [
+        {
+          "Points": [
+            {
+              "X": "1152921504606846976",
+              "On": true,
+              "Off": false,
+              "Y": "1.5"
+            },
+            {
+              "X": "2",
+              "On": false,
+              "Off": true,
+              "Y": "+Inf"
+            }
+          ],
+          "Centre": {
+            "X": "3",
+            "On": true,
+            "Off": true,
+            "Y": "0"
+          },
+          "Flags": [true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, true],
+          "Count": [0, -1]
+        },
+        {
+          "Points": [
+            {
+              "X": "1152921504606846976",
+              "On": true,
+              "Off": false,
+              "Y": "1.5"
+            },
+            {
+              "X": "2",
+              "On": false,
+              "Off": true,
+              "Y": "+Inf"
+            }
+          ],
+          "Centre": {
+            "X": "3",
+            "On": true,
+            "Off": true,
+            "Y": "0"
+          },
+          "Flags": [true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, true],
+          "Count": [1, -1]
+        },
+        {
+          "Points": [
+            {
+              "X": "1152921504606846976",
+              "On": true,
+              "Off": false,
+              "Y": "1.5"
+            },
+            {
+              "X": "2",
+              "On": false,
+              "Off": true,
+              "Y": "+Inf"
+            }
+          ],
+          "Centre": {
+            "X": "3",
+            "On": true,
+            "Off": true,
+            "Y": "0"
+          },
+          "Flags": [true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, true],
+          "Count": [2, -1]
+        },
+        {
+          "Points": [
+            {
+              "X": "1152921504606846976",
+              "On": true,
+              "Off": false,
+              "Y": "1.5"
+            },
+            {
+              "X": "2",
+              "On": false,
+              "Off": true,
+              "Y": "+Inf"
+            }
+          ],
+          "Centre": {
+            "X": "3",
+            "On": true,
+            "Off": true,
+            "Y": "0"
+          },
+          "Flags": [true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, true],
+          "Count": [3, -1]
+        }
+      ]
+    }
+  ]
+}

@@ -290,9 +290,15 @@ What M3 does not do, open and not covered by any figure:
 | IPv6 | The adapter serves IPv4 only | — |
 | A second project while the tool runs | The library has it (`Controller.Load`), the tool does not | Can be added |
 
-**M4** 16. Snapshots in the library. 17. ethernetipctl `snapshot` and
-watch. 18. Guides: test without a controller; Go code from L5X; compare
-a running controller with a project.
+**M4** Started on 2026-12-31. It only reads from a controller: restoring a
+snapshot is not part of it.
+
+16. Snapshots in the library (L13): package `logixsnapshot`
+    ([docs/SNAPSHOT.md](SNAPSHOT.md), [ADR 0003](adr/0003-logix-snapshots.md),
+    proposed). Not released.
+17. ethernetipctl: `snapshot` and `tag watch` (C8).
+18. Guides: test without a controller; Go code from L5X; compare a running
+    controller with a project.
 
 **M5** Candidates that a recording shows, to be decided then: the server
 refuses a Class 3 Forward_Open to the Message Router with a connection

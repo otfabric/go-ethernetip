@@ -117,7 +117,7 @@ timeout rules.
 
 `New(doer, opts...)` (checks the `Doer`) or `NewClient(doer, WithMaxData,
 WithMaxTagListReplies, WithMaxTagListData, WithMaxTemplateReplies)` with `Read`, `Write`, `WriteBit`,
-`ReadMany`, `ListTags`, `Template`, `DecodeStruct`, `ProgramName`;
+`ReadMany`, `ListTags`, `Kind`, `Template`, `DecodeStruct`, `ProgramName`;
 `Browse` → `BrowsedTag` with its `TagKind` (`KindAtomic`, `KindStruct`,
 `KindPredefined`, `KindRestricted`, `KindModule`, `KindProgram`,
 `KindSystem`) and, with `WithExternalAccess`, its `ExternalAccess`
@@ -188,6 +188,18 @@ constants, all in `FindingCodes`; `Layouts(project)` → `Layout` with the
 `Step`; `Player` (`Advance`, `Run`, `Now`). A `Controller`, a `Player` and an
 `Injected` are safe for concurrent use. See
 [docs/L5X.md](docs/L5X.md#simulated-controller).
+
+## `logixsnapshot` (vendor specific)
+
+`Take(ctx, doer, Options)` → `Snapshot` (`Write`, `Tag`) with its
+`Controller`, `Project`, `Type`, `Member`, `Tag` (`State`), `TagProject`,
+`Value` and `Unreadable` (the `Code...` constants); `Parse(reader)`;
+`Compare(before, after)` → `Report` (`Outcome`, `Schema`, `Values`,
+`Relation` for the identity and the project), `TagReport`, `TypeReport`,
+`Difference` (the `Diff...` constants); the errors `ErrFormat`, `ErrVersion`
+and `ErrLimit`, the limits `MaxFile`, `MaxTags`, `MaxTypes`, `MaxMembers` and
+`MaxValues`, `Format` and `Version`. `Take` sends reads only. A `Snapshot` is
+not changed by any function here. See [docs/SNAPSHOT.md](docs/SNAPSHOT.md).
 
 ## Codecs: `cip`, `encap`, `implicit`
 

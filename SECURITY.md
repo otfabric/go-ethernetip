@@ -331,6 +331,9 @@ The server bounds what a peer can make it hold:
   for the elements in the file, not for its stated dimensions;
 - `logixsim.New` takes the memory that the file states for its tags, and
   leaves out a tag above 16 MiB and what goes above 64 MiB together;
+- `logixsnapshot.Parse` reads at most 32 MiB, counts tags, types, members and
+  values, takes memory for the elements in the file and not for its stated
+  dimensions, and accepts nothing that it would write in another way;
 - replies are written with a deadline, so a peer that stops reading loses
   its session instead of blocking the server;
 - I/O datagrams from other addresses, of the wrong size, with old
@@ -365,6 +368,7 @@ fixed bound is a constant of the library.
 | Logix template definition (client) | 1 MiB | fixed (logix) |
 | EDS file | 16 MiB, 16384 sections, 262144 entries, 4096 fields per entry, 1048576 fields | fixed (eds) |
 | L5X file | 128 MiB, depth 64, 256 attributes per element, 16384 types, 16384 programs, instructions and modules, 262144 members, 262144 tags, 1048576 values, 64 MiB of text, names of 512 octets, types nested 32 deep, 16 aliases in a chain | `l5x.WithLimits` (attributes: fixed) |
+| Snapshot of Logix tags | 32 MiB, 4096 tags, 4096 types, 65536 members, 262144 values, types nested 32 deep | fixed (logixsnapshot) |
 | Simulated controller | 16 MiB per tag and per data type, 64 MiB for all tags, 65535 elements in a dimension, 3584 user-defined types | fixed |
 
 ### Application code that does not return
