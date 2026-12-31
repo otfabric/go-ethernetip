@@ -71,10 +71,14 @@ Each line says how far the relation is established:
 2. **A handle that is equal proves nothing** (page 34). The comparison
    reads the template.
 3. **A layout calculated from a file is a simulation.** The two examples
-   of the manual and the recorded templates are its first test vectors.
-   Rules for anything else need evidence first: 64-bit members, arrays of
-   structures, a structure in a structure, and the end of a structure
-   are not shown by a complete example.
+   of the manual and the recorded templates are its test vectors
+   ([the rules](L5X.md#simulated-layout), package `logixsim`). The recorded
+   templates show a structure in a structure and the end of a structure.
+   Rules for anything else need evidence first: 64-bit and unsigned
+   members and arrays of structures are not shown by a complete example,
+   nor is an INT after a single SINT: in the manual's example an array of
+   INT leaves out three octets there, and whether that is because it is an
+   array or because it follows the SINT cannot be told.
 4. **An alias exists only in the file.** A client of a controller sees a
    tag. The comparison looks at its type and access, and reports a
    difference as indeterminate: how a controller lists an alias is not

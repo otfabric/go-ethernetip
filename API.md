@@ -136,7 +136,8 @@ types `Timer`, `Counter` and `Control` for the predefined structures; the errors
 `Uints`, `Floats`, `Strings`; `Template`, `Member`, `Field`, `SymbolType`;
 `NewTagServer(WithProgramName, WithMaxReply)` with `AddTag`,
 `AddStructTag`, `AddTemplate`, `AddAlias`, `Get`, `Set`, `SetAll`,
-`SetAccess`, `SetMemberAccess`, `SetConstant`, `Replace`, `ChangeMark`,
+`CheckAll`, `SetAllAt`,
+`SetAccess`, `SetMemberAccess`, `SetAllMemberAccess`, `SetConstant`, `Replace`, `ChangeMark`,
 `OnWrite`, `CheckRead`, `CheckWrite`, `Attach`. See
 [docs/LOGIX.md](docs/LOGIX.md).
 
@@ -175,6 +176,17 @@ required)` → `Report` (`Outcome`, `Declarations`, `Additional`;
 `ErrNoSelection`. `GenerateGo(project, GenerateOptions)` → Go source with
 data types and bindings. `CompareController` only reads, and drops the tag list and
 templates that the client holds. See [docs/L5X.md](docs/L5X.md#comparison).
+
+## `logixsim` (vendor specific)
+
+`New(project)` → `Controller` (`Report`, `Tags`, `Attach`, `Identity`,
+`Play`); `Report` with its `Finding` (`FoundKind`) and the `Code...`
+constants, all in `FindingCodes`; `Layouts(project)` → `Layout` with the
+`Rule` IDs used, `Rules` has them all with their evidence; `Scenario`,
+`Step`; `Player` (`Advance`, `Run`, `Now`). A `Player` is safe for concurrent
+use, and the rest of a `Controller` is not changed after `New` but for the
+values of its tags. See
+[docs/L5X.md](docs/L5X.md#simulated-controller).
 
 ## Codecs: `cip`, `encap`, `implicit`
 

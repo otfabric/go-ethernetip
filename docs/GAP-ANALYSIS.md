@@ -270,7 +270,7 @@ No work until a source or a need appears.
 
 | ID | What | Why |
 |---|---|---|
-| P1 | Offsets of a user-defined type from its declaration alone | No general rule is published. See [L5X-MAPPING.md](L5X-MAPPING.md) |
+| P1 | Offsets of a user-defined type from its declaration alone | No general rule is published. See [L5X-MAPPING.md](L5X-MAPPING.md). What examples and recordings show is a [simulated layout](L5X.md#simulated-layout); a recording of a project whose types have 64-bit members, arrays of structures and an INT after BOOLs would close most of the rest |
 | P2 | Layout of predefined, module-defined and Add-On-defined structures | The manual puts it beyond its scope |
 | P3 | Calculation of the structure handle | `TypeEncode_CIPRW.pdf` not read |
 | P4 | The status of a write to a read-only or constant tag on a controller | Not in 1756-PM020H; enip uses 0x0F (source read) |

@@ -9,21 +9,35 @@
 ## Summary
 
 The emulation of a Logix controller holds what a project declares besides
-tags and types: aliases, the access of members, constants. In work: the
-third milestone of [docs/ROADMAP.md](docs/ROADMAP.md).
+tags and types: aliases, the access of members, constants. A project from an
+L5X file can be served as a simulated controller. In work: the third
+milestone of [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Changes
 
 ### Added
 
+- **logixsim**: a new package that serves a Logix project (`l5x.Project`) as a
+  simulated controller: tags, data types, aliases, access, constants and the
+  values in the file. `Report` lists what was left out or is not known, with a
+  code each. The offsets come from rules that name their evidence (`Rules`);
+  a type with a member that no evidence covers is left out with its tags, for
+  example one with a LINT or an array of structures. A `Scenario` sets values
+  at given times, on a clock that a test moves (`Player.Advance`) or in real
+  time (`Player.Run`), for as long as the tags are those it was checked
+  against. See
+  [docs/L5X.md](docs/L5X.md#simulated-controller).
 - **logix**: `TagServer.AddAlias` adds another name for a tag, an element, a
   member or a bit. It shares the storage, and the access through it is the
   least on the way: an alias never opens what its target closes.
 - **logix**: `TagServer.SetMemberAccess` sets the external access of a
   template's member. A structure with a member of less access cannot be
-  written, or read, as a whole (1756-PM020H, page 33).
+  written, or read, as a whole (1756-PM020H, page 33). `SetAllMemberAccess`
+  sets several members in one step.
 - **logix**: `TagServer.SetConstant`: no client writes the tag.
-- **logix**: `TagServer.SetAll` sets several values in one step.
+- **logix**: `TagServer.SetAll` sets several values in one step. `CheckAll`
+  checks them against the tags and constants there are, and `SetAllAt` sets
+  them only while these have not changed.
 - **logix**: `TagServer.Replace` changes the tags, templates and program
   name for those of another `TagServer` in one step, with another change
   mark. The other one gives them away and is empty afterwards.

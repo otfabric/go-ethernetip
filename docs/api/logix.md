@@ -56,7 +56,7 @@ ErrAccess reports a write to a tag that the controller does not list as Read/Wri
 var ErrChanged = errors.New("logix: the controller's tags changed")
 ```
 
-ErrChanged reports that the controller's tags or structures changed, or that the session was opened again, since a [Binding](#type-binding) was compared with them: what it knows no longer counts and nothing was written. Bind again.
+ErrChanged reports that the controller's tags or structures changed, or that the session was opened again, since a [Binding](#type-binding) was compared with them: what it knows no longer counts and nothing was written. Bind again. [TagServer.SetAllAt](#func-tagserver-setallat) returns it for the tags of the emulation.
 
 ```go
 var ErrMismatch = errors.New("logix: the Go type is not the tag's")
@@ -925,6 +925,14 @@ func (ts *TagServer) ChangeMark() ChangeMark
 
 ChangeMark returns the values the emulation answers for class 0xAC. They change with every tag, alias, template, external access and constant, and with Replace; a tag's value does not change them. They are the emulation's own: no controller has them.
 
+#### func (TagServer) CheckAll
+
+```go
+func (ts *TagServer) CheckAll(values []TagWrite) (ChangeMark, error)
+```
+
+CheckAll reports whether logic could set these values, and sets none: it fails as SetAll does, and for a constant, which no logic writes. The mark is that of the tags it was checked against, for [TagServer.SetAllAt](#func-tagserver-setallat).
+
 #### func (TagServer) CheckRead
 
 ```go
@@ -1002,6 +1010,22 @@ func (ts *TagServer) SetAll(values []TagWrite) error
 SetAll sets several values in one step, in their order: a request sees all of them or none. A name is one that [ParseTag](#func-parsetag) takes: a tag, an alias, an element, a member or a bit, and a value of several elements begins there. Any value that does not fit leaves all as they were. Like Set it is the controller's own doing.
 
 A client that reads several tags still asks for each on its own: a call between two of its reads gives it values from before and after.
+
+#### func (TagServer) SetAllAt
+
+```go
+func (ts *TagServer) SetAllAt(at ChangeMark, values []TagWrite) error
+```
+
+SetAllAt is SetAll for the tags that had the change mark at. When they were replaced or declared in another way since ([TagServer.ChangeMark](#func-tagserver-changemark)), it returns ErrChanged and sets nothing.
+
+#### func (TagServer) SetAllMemberAccess
+
+```go
+func (ts *TagServer) SetAllMemberAccess(id uint16, access map[string]ExternalAccess) error
+```
+
+SetAllMemberAccess is [TagServer.SetMemberAccess](#func-tagserver-setmemberaccess) for several members of a template, by name, in one step: all of them or, with an error, none.
 
 #### func (TagServer) SetConstant
 

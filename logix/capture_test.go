@@ -153,6 +153,7 @@ func TestCaptureTemplatesOf1756L63(t *testing.T) {
 				t.Errorf("%s member %d: %+v, want %+v", c.name, i, m, c.want[i])
 			}
 		}
+		checkPredefined(t, tm)
 		// The recorded controller's definition names the structure without
 		// the ";n…" suffix the emulation writes (firmware 15.4).
 		read, _ := cipOf(t, r, c.read)

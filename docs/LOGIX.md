@@ -201,6 +201,7 @@ octets of an element as attribute 7, as recorded controllers do.
 that type. A structure with a member that is not read/write, at any depth,
 cannot be written as a whole, and one with a member of `AccessNone` cannot
 be read as a whole (1756-PM020H, page 33); its other members can.
+`SetAllMemberAccess` sets several members of a template in one step.
 `SetConstant` makes a tag one that no client writes.
 
 What a controller answers for a refused access is not in 1756-PM020H: 0x0F
@@ -219,7 +220,9 @@ lists one as a tag with the type of its target and the access that is left.
 
 `SetAll` sets several values in one step: a request sees all or none of
 them. A client that reads them with several requests, or several in one
-packet, can still see values from before and after.
+packet, can still see values from before and after. `CheckAll` says whether
+logic could set them, constants included, and gives the change mark it holds
+for; `SetAllAt` sets them only while the tags have that mark.
 
 `Replace` gives the emulation the tags, templates and program name of
 another `TagServer` in one step, as a download would. A request that waits
@@ -229,6 +232,9 @@ afterwards, keeps its program name, checks and limits, and may be filled
 again; its checks and `OnWrite` do not come along. The connections stay, and a client that kept instance numbers may
 reach another tag with them: what a controller does with either is not
 documented.
+
+A project from an L5X file fills a `TagServer` by itself:
+[Simulated controller](L5X.md#simulated-controller).
 
 Class 0xAC is served: every tag, alias, template, access and constant that
 is added or changed, and `Replace`, gives it other values (`ChangeMark`), so

@@ -34,6 +34,7 @@ var ErrNoChangeMark = errors.New("logix: no change mark")
 // ErrChanged reports that the controller's tags or structures changed, or
 // that the session was opened again, since a [Binding] was compared with
 // them: what it knows no longer counts and nothing was written. Bind again.
+// [TagServer.SetAllAt] returns it for the tags of the emulation.
 var ErrChanged = errors.New("logix: the controller's tags changed")
 
 // ChangeMark is what a Logix controller tells about changes of its tags and

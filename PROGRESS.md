@@ -108,6 +108,6 @@ These wait for a decision of the project owner; nothing is in progress.
 ## Next actions
 
 M3 of [docs/ROADMAP.md](docs/ROADMAP.md), a simulated controller from a
-project (points 11 to 15), started on 2026-12-31: point 11, the emulation,
-is written; next is point 12, the simulated controller. M1 and M2 are
-closed. See also [Open issues](#open-issues-owner-decisions).
+project (points 11 to 15), started on 2026-12-31: points 11, the emulation,
+and 12, the simulated controller, are written; next is point 13, faults. M1
+and M2 are closed. See also [Open issues](#open-issues-owner-decisions).

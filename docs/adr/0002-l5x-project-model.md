@@ -3,7 +3,8 @@
 - **Status:** Accepted on 2026-12-30, with the maintainer's amendments, which
   are part of the text below. Points 1 to 12 are implemented by package `l5x`
   but for the simulated layout, 13 and 14 by package `logixproject`, and 15 by
-  its `GenerateGo`; 16 is not implemented.
+  its `GenerateGo`. The simulated layout of point 12 and point 16 are
+  implemented by package `logixsim`, but for the admission of named clients.
 - **Date:** 2026-12-30
 - **Deciders:** the maintainer
 - **Supersedes:** nothing.

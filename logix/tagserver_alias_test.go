@@ -287,11 +287,15 @@ func TestTagServerMemberAccess(t *testing.T) {
 	for _, err := range []error{
 		h.ts.SetMemberAccess(0x99, "A", AccessReadOnly), h.ts.SetMemberAccess(0x10, "Nope", AccessReadOnly), h.ts.SetMemberAccess(0x10, "A", AccessUnknown),
 		h.ts.SetConstant("Nope", true),
+		h.ts.SetAllMemberAccess(0x10, map[string]ExternalAccess{"A": AccessNone, "Nope": AccessNone}),
+		h.ts.SetAllMemberAccess(0x10, map[string]ExternalAccess{"A": AccessNone, "a": AccessReadOnly}),
 	} {
 		if !errors.Is(err, ethernetip.ErrInvalidOption) {
 			t.Errorf("%v", err)
 		}
 	}
+	// Nothing of a refused call is left.
+	wantOK(t, "after an error", h.read("Outs[0].In.A", 1))
 	// A template that comes later inherits what is in it.
 	must(t, h.ts.SetMemberAccess(0x10, "A", AccessReadOnly))
 	must(t, h.ts.AddTemplate(Template{ID: 0x30, Name: "Late", Handle: 0x3333, Size: 4, Members: []Member{{Name: "In", Type: NewStructType(0x10, 0)}}}))
@@ -466,6 +470,47 @@ func TestTagServerSetAll(t *testing.T) {
 		t.Error("a value changes the mark")
 	}
 	must(t, h.ts.SetAll(nil))
+}
+
+// CheckAll takes what logic could set and sets nothing; SetAllAt sets it only
+// while the tags are the ones that were checked.
+func TestTagServerSetAllAt(t *testing.T) {
+	h := newHarness(t)
+	must(t, h.ts.AddTag("Hidden", cip.TypeDINT))
+	must(t, h.ts.SetAccess("Hidden", AccessNone))
+	must(t, h.ts.AddTag("Fixed", cip.TypeDINT))
+	must(t, h.ts.AddAlias("Same", "Fixed"))
+	must(t, h.ts.SetConstant("Fixed", true))
+	values := []TagWrite{{"Count", ints(t, cip.TypeDINT, 5)}, {"Hidden", ints(t, cip.TypeDINT, 6)}}
+	count := func(want int64) {
+		t.Helper()
+		v, _ := h.ts.Get("Count")
+		if n, err := v.Int(0); err != nil || n != want {
+			t.Errorf("Count %d, %v, want %d", n, err, want)
+		}
+	}
+	must(t, h.ts.SetAll([]TagWrite{{"Count", ints(t, cip.TypeDINT, 1)}}))
+	mark, err := h.ts.CheckAll(values)
+	if err != nil || mark != h.ts.ChangeMark() {
+		t.Fatalf("%+v, %v", mark, err)
+	}
+	count(1)
+	for _, bad := range []TagWrite{{"Fixed", ints(t, cip.TypeDINT, 1)}, {"Same", ints(t, cip.TypeDINT, 1)}, {"Same.3", ints(t, cip.TypeBOOL, 1)}, {"Nope", ints(t, cip.TypeDINT, 1)}} {
+		if m, err := h.ts.CheckAll(append(slices.Clone(values), bad)); !errors.Is(err, ethernetip.ErrInvalidOption) || m != (ChangeMark{}) {
+			t.Errorf("%s: %+v, %v", bad.Tag, m, err)
+		}
+	}
+	must(t, h.ts.SetAllAt(mark, values))
+	count(5)
+	if err := h.ts.SetAllAt(mark, []TagWrite{{"Count", ints(t, cip.TypeDINT, 7)}, {"Nope", ints(t, cip.TypeDINT, 7)}}); !errors.Is(err, ethernetip.ErrInvalidOption) {
+		t.Error(err)
+	}
+	count(5)
+	must(t, h.ts.SetConstant("Count", true))
+	if err := h.ts.SetAllAt(mark, []TagWrite{{"Count", ints(t, cip.TypeDINT, 8)}}); !errors.Is(err, ErrChanged) {
+		t.Error(err)
+	}
+	count(5)
 }
 
 func TestTagServerSetAllConcurrent(t *testing.T) {

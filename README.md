@@ -199,6 +199,7 @@ Requires Go 1.26 or later.
 | [`eds`](https://pkg.go.dev/github.com/otfabric/go-ethernetip/eds) | Electronic Data Sheets: parse, validate, format, build, generate Go |
 | [`l5x`](https://pkg.go.dev/github.com/otfabric/go-ethernetip/l5x) | Logix projects from L5X files: declarations, values as exported, aliases, access (vendor specific) |
 | [`logixproject`](https://pkg.go.dev/github.com/otfabric/go-ethernetip/logixproject) | A Logix project compared with another one or with a controller, fingerprint of its declarations, Go code for its tags (vendor specific) |
+| [`logixsim`](https://pkg.go.dev/github.com/otfabric/go-ethernetip/logixsim) | A simulated Logix controller from a project, for tests of clients (vendor specific) |
 | [`cip`](https://pkg.go.dev/github.com/otfabric/go-ethernetip/cip) | CIP codec: data types, EPATHs, messages, Connection Manager services, generated catalog of codes |
 | [`encap`](https://pkg.go.dev/github.com/otfabric/go-ethernetip/encap) | Encapsulation codec: header, commands, common packet format |
 | [`implicit`](https://pkg.go.dev/github.com/otfabric/go-ethernetip/implicit) | I/O datagram codec, UDP endpoint, connection runtime |
@@ -333,6 +334,17 @@ verified is reported as indeterminate, not as compatible. The generated code
 binds tags with all checks of `logix.Bind`, and cannot write what the project
 does not permit. See
 [docs/L5X.md](docs/L5X.md).
+
+```go
+sim, err := logixsim.New(p) // the project as a simulated controller
+for _, f := range sim.Report().Findings { fmt.Println(f.Name, f.Msg) }
+srv, err := server.New(server.WithIdentity(sim.Identity()))
+sim.Attach(srv)
+```
+
+The simulated controller has the tags, types, access and values of the project
+and runs none of its logic. What it cannot have is left out and listed. See
+[docs/L5X.md](docs/L5X.md#simulated-controller).
 
 ## Error semantics
 

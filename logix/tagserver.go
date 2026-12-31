@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"sort"
@@ -350,8 +351,22 @@ func (ts *TagServer) leastMember(t *Template) ExternalAccess {
 // it. A controller does not tell a client the access of a member, and neither
 // does the emulation.
 func (ts *TagServer) SetMemberAccess(id uint16, member string, a ExternalAccess) error {
-	if a < AccessReadWrite || a > AccessNone {
-		return fmt.Errorf("%w: external access %d", ethernetip.ErrInvalidOption, a)
+	return ts.SetAllMemberAccess(id, map[string]ExternalAccess{member: a})
+}
+
+// SetAllMemberAccess is [TagServer.SetMemberAccess] for several members of a
+// template, by name, in one step: all of them or, with an error, none.
+func (ts *TagServer) SetAllMemberAccess(id uint16, access map[string]ExternalAccess) error {
+	lower := make(map[string]ExternalAccess, len(access))
+	for _, member := range slices.Sorted(maps.Keys(access)) {
+		a, key := access[member], strings.ToLower(member)
+		if a < AccessReadWrite || a > AccessNone {
+			return fmt.Errorf("%w: external access %d", ethernetip.ErrInvalidOption, a)
+		}
+		if _, ok := lower[key]; ok {
+			return fmt.Errorf("%w: member %q twice", ethernetip.ErrInvalidOption, member)
+		}
+		lower[key] = a
 	}
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
@@ -363,23 +378,27 @@ func (ts *TagServer) SetMemberAccess(id uint16, member string, a ExternalAccess)
 	if before == nil {
 		before = slices.Repeat([]ExternalAccess{AccessReadWrite}, len(t.Members))
 	}
-	access, found := slices.Clone(before), false
+	after, found := slices.Clone(before), map[string]bool{}
 	for i := range t.Members {
-		if strings.EqualFold(t.Members[i].Name, member) {
-			access[i], found = a, true
+		key := strings.ToLower(t.Members[i].Name)
+		if a, ok := lower[key]; ok {
+			after[i], found[key] = a, true
 		}
 	}
-	switch {
-	case !found:
-		return fmt.Errorf("%w: template %q has no member %q", ethernetip.ErrInvalidOption, t.Name, member)
-	case slices.Equal(access, before):
+	for _, member := range slices.Sorted(maps.Keys(lower)) {
+		if !found[member] {
+			return fmt.Errorf("%w: template %q has no member %q", ethernetip.ErrInvalidOption, t.Name, member)
+		}
+	}
+	if slices.Equal(after, before) {
 		return nil
 	}
-	ts.members[id] = access
-	for _, id := range ts.order {
+	ts.members[id] = after
+	// A template stands after those it contains: none before this one has it.
+	for _, id := range ts.order[slices.Index(ts.order, id):] {
 		ts.whole[id] = ts.leastMember(ts.templates[id])
 	}
-	ts.changed("member access", id, strings.ToLower(member), a)
+	ts.changed("member access", id, after)
 	return nil
 }
 
@@ -670,11 +689,62 @@ func (ts *TagServer) Set(name string, v Value) error {
 func (ts *TagServer) SetAll(values []TagWrite) error {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
+	targets, err := ts.targets(values)
+	if err != nil {
+		return err
+	}
+	setAll(targets, values)
+	return nil
+}
+
+// CheckAll reports whether logic could set these values, and sets none: it
+// fails as SetAll does, and for a constant, which no logic writes. The mark is
+// that of the tags it was checked against, for [TagServer.SetAllAt].
+func (ts *TagServer) CheckAll(values []TagWrite) (ChangeMark, error) {
+	ts.mu.RLock()
+	defer ts.mu.RUnlock()
+	targets, err := ts.targets(values)
+	if err != nil {
+		return ChangeMark{}, err
+	}
+	for i, t := range targets {
+		if t.constant {
+			return ChangeMark{}, fmt.Errorf("%w: %q is a constant", ethernetip.ErrInvalidOption, values[i].Tag)
+		}
+	}
+	return ts.mark, nil
+}
+
+// SetAllAt is SetAll for the tags that had the change mark at. When they were
+// replaced or declared in another way since ([TagServer.ChangeMark]), it
+// returns [ErrChanged] and sets nothing.
+func (ts *TagServer) SetAllAt(at ChangeMark, values []TagWrite) error {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	if ts.mark != at {
+		return ErrChanged
+	}
+	targets, err := ts.targets(values)
+	if err != nil {
+		return err
+	}
+	setAll(targets, values)
+	return nil
+}
+
+func setAll(targets []target, values []TagWrite) {
+	for i, t := range targets {
+		t.set(0, values[i].Value.Data)
+	}
+}
+
+// targets returns where the values go, or why one does not fit. ts.mu is held.
+func (ts *TagServer) targets(values []TagWrite) ([]target, error) {
 	targets := make([]target, len(values))
 	for i, w := range values {
 		tp, err := ParseTag(w.Tag)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		of, rest, fail := ts.find(tp.Path)
 		var t target
@@ -682,18 +752,15 @@ func (ts *TagServer) SetAll(values []TagWrite) error {
 			t, fail = ts.resolve(of, rest, true)
 		}
 		if fail != nil || !t.takeBit(tp.Bit) {
-			return fmt.Errorf("%w: no tag %q", ethernetip.ErrInvalidOption, w.Tag)
+			return nil, fmt.Errorf("%w: no tag %q", ethernetip.ErrInvalidOption, w.Tag)
 		}
 		v := w.Value
 		if v.Type != t.typ || v.Handle != t.handle || v.Count < 1 || v.Count > t.avail || len(v.Data) != v.Count*t.elemSize {
-			return fmt.Errorf("%w: %s for tag %q", ErrType, v, w.Tag)
+			return nil, fmt.Errorf("%w: %s for tag %q", ErrType, v, w.Tag)
 		}
 		targets[i] = t
 	}
-	for i, t := range targets {
-		t.set(0, values[i].Value.Data)
-	}
-	return nil
+	return targets, nil
 }
 
 // Attach registers the emulation on a server: the symbol handler, the
