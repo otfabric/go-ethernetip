@@ -687,21 +687,13 @@ func (c *Client) dialTransport(ctx context.Context) (r dialResult) {
 	// A RegisterSession always encodes.
 	b, _ := reg.AppendTo(nil)
 	if _, err := conn.Write(b); err != nil {
-		r.err = fmt.Errorf("%w: RegisterSession: %w", ethernetip.ErrConnectFailed, err)
+		r.err = fmt.Errorf("%w: RegisterSession: %w", ethernetip.ErrConnectFailed, timedOut(ctx, err))
 		return r
 	}
 	r.sent = len(b)
 	pkt, _, err := encap.ReadPacket(conn, nil, c.opts.maxPacket)
 	if err != nil {
-		// The read deadline is the context's: it may expire before the
-		// context reports it.
-		var ne net.Error
-		if ctx.Err() != nil {
-			err = ctxErr(ctx)
-		} else if errors.As(err, &ne) && ne.Timeout() {
-			err = fmt.Errorf("%w: %w", ethernetip.ErrTimeout, err)
-		}
-		r.err = fmt.Errorf("%w: RegisterSession reply: %w", ethernetip.ErrConnectFailed, err)
+		r.err = fmt.Errorf("%w: RegisterSession reply: %w", ethernetip.ErrConnectFailed, timedOut(ctx, err))
 		return r
 	}
 	r.reply, r.replied = pkt, true
@@ -722,12 +714,17 @@ func (c *Client) dialTransport(ctx context.Context) (r dialResult) {
 	return r
 }
 
-// timedOut marks err, the failure of a dial or of a TLS handshake bounded by
-// ctx, with ethernetip.ErrTimeout when ctx's deadline passed or the
-// connection reported a timeout, as for the RegisterSession exchange.
+// timedOut names what ended a dial, a TLS handshake or the RegisterSession
+// exchange that failed with err and was bounded by ctx: the end of ctx, which
+// a connection reports as a failure of its own, or a timeout.
 func timedOut(ctx context.Context, err error) error {
 	var ne net.Error
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.As(err, &ne) && ne.Timeout() {
+	switch {
+	case expired(ctx) && errors.Is(err, context.DeadlineExceeded):
+		return fmt.Errorf("%w: %w", ethernetip.ErrTimeout, err)
+	case expired(ctx), ctx.Err() != nil && !errors.Is(err, ctx.Err()):
+		return fmt.Errorf("%w: %w", ctxErr(ctx), err)
+	case errors.As(err, &ne) && ne.Timeout():
 		return fmt.Errorf("%w: %w", ethernetip.ErrTimeout, err)
 	}
 	return err
@@ -1340,10 +1337,21 @@ func replyTo(cmd encap.Command, r reply) (encap.Packet, error) {
 
 // ctxErr maps the end of a request's context: a deadline is a timeout.
 func ctxErr(ctx context.Context) error {
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return fmt.Errorf("%w: %w", ethernetip.ErrTimeout, ctx.Err())
+	if expired(ctx) {
+		return fmt.Errorf("%w: %w", ethernetip.ErrTimeout, context.DeadlineExceeded)
 	}
 	return ctx.Err()
+}
+
+// expired reports whether ctx ended at its deadline. A socket given the
+// deadline of ctx can fail a moment before the timer of ctx runs: a deadline
+// that passed counts, when ctx was not canceled before.
+func expired(ctx context.Context) bool {
+	if err := ctx.Err(); err != nil {
+		return errors.Is(err, context.DeadlineExceeded)
+	}
+	dl, ok := ctx.Deadline()
+	return ok && !time.Now().Before(dl)
 }
 
 // nextSerial returns the next connection serial number; the 32-bit

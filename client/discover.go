@@ -238,7 +238,7 @@ func ListIdentity(ctx context.Context, addr string) (Device, error) {
 		return Device{}, err
 	}
 	if len(devs) == 0 {
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		if expired(ctx) {
 			return Device{}, fmt.Errorf("%w: no ListIdentity reply from %s", ctxErr(ctx), addr)
 		}
 		return Device{}, fmt.Errorf("%w: no ListIdentity reply from %s", ethernetip.ErrTimeout, addr)

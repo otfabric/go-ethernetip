@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -249,6 +250,49 @@ func TestConnectErrorsNameTheirContext(t *testing.T) {
 	defer scancel()
 	if _, err := ListIdentity(short, pc.LocalAddr().String()); !errors.Is(err, ethernetip.ErrTimeout) || !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("ListIdentity without an answer = %v, want ErrTimeout and the context's error", err)
+	}
+}
+
+// unreported is a context at whose deadline nothing happens yet: what a
+// socket with the same deadline sees when it fails first.
+type unreported struct {
+	context.Context
+	deadline time.Time
+}
+
+func (c unreported) Deadline() (time.Time, bool) { return c.deadline, true }
+
+// The deadline of a context is named also when the socket fails before the
+// context reports it.
+func TestDeadlineBeforeTheContextReportsIt(t *testing.T) {
+	ctx := func() context.Context {
+		return unreported{context.Background(), time.Now().Add(20 * time.Millisecond)}
+	}
+	pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = pc.Close() }()
+	silent := newRawTarget(t, func(*peer, encap.Packet) {})
+	_, identity := ListIdentity(ctx(), pc.LocalAddr().String())
+	_, dial := Dial(ctx(), silent.addr())
+	for name, err := range map[string]error{"ListIdentity": identity, "RegisterSession": dial} {
+		if !errors.Is(err, ethernetip.ErrTimeout) || !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("%s = %v, want ErrTimeout and context.DeadlineExceeded", name, err)
+		}
+	}
+
+	timeout := &net.OpError{Op: "write", Err: os.ErrDeadlineExceeded}
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := timedOut(canceled, timeout); !errors.Is(err, context.Canceled) || errors.Is(err, ethernetip.ErrTimeout) {
+		t.Errorf("canceled = %v", err)
+	}
+	if err := timedOut(context.Background(), timeout); !errors.Is(err, ethernetip.ErrTimeout) || errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a timeout of the connection's own = %v", err)
+	}
+	if err := timedOut(context.Background(), io.EOF); err.Error() != io.EOF.Error() {
+		t.Errorf("another failure = %v", err)
 	}
 }
 

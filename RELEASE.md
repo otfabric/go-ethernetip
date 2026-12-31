@@ -67,7 +67,9 @@ What a program may notice:
 - **client**: a reply that arrived before the write of its request failed is
   used. A caller that gives up no longer ends the connection attempt that
   others wait for, and the error of an attempt that ended with its context
-  matches `ErrTimeout` or `context.Canceled`. A partial answer to a Multiple
+  matches `ErrTimeout` or `context.Canceled`. A deadline is named
+  (`context.DeadlineExceeded`) also when the socket fails a moment before the
+  context reports it, for `ListIdentity` too. A partial answer to a Multiple
   Service Packet is taken for one only when it is of that service. An IPv6
   address in brackets without a port gets the port.
 - **implicit**: a connection whose goroutine was held up does not time out when

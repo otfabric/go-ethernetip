@@ -862,16 +862,29 @@ func TestAuthorizerUDPDiscovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = u.Close() }()
-	ask := func() bool {
-		b, _ := encap.Packet{Header: encap.Header{Command: encap.CommandListIdentity}}.Encode()
+	// ask reports whether request i is answered: silence is 300 ms, an
+	// answer that is due has the time a busy machine takes.
+	ask := func(i int, wait time.Duration) bool {
+		b, _ := encap.Packet{Header: encap.Header{Command: encap.CommandListIdentity, Context: [8]byte{7: byte(i)}}}.Encode()
 		_, _ = u.Write(b)
-		_ = u.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
-		_, err := u.Read(make([]byte, 600))
-		return err == nil
+		_ = u.SetReadDeadline(time.Now().Add(wait))
+		buf := make([]byte, 600)
+		n, err := u.Read(buf)
+		if err != nil {
+			return false
+		}
+		if r, err := encap.Decode(buf[:n]); err != nil || r.Context[7] != byte(i) {
+			t.Errorf("request %d: answer %+v %v", i, r.Header, err)
+		}
+		return true
 	}
-	for _, m := range []int32{0, 1, 2, 3, 0} {
+	for i, m := range []int32{0, 1, 2, 3, 0} {
 		mode.Store(m)
-		if got := ask(); got != (m == 0) {
+		wait := 300 * time.Millisecond
+		if m == 0 {
+			wait = 10 * time.Second
+		}
+		if got := ask(i, wait); got != (m == 0) {
 			t.Errorf("mode %d: answered %v", m, got)
 		}
 	}
