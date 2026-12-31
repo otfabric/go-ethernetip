@@ -104,7 +104,9 @@ a download or an online edit changes. `CheckChanges` compares them with the
 last ones and drops the held templates and tag lists when they differ; the
 end of the session drops them as well. A `Binding` reads them before and
 after a write and after a read, and answers `ErrChanged` rather than use
-what it knew. The attributes have no names and no meaning beyond "not the
+what it knew. These are requests of their own, not one step with the write: a
+change between them can leave the value in the tag there is then, and the
+error matches `ErrOutcomeUnknown` too. The attributes have no names and no meaning beyond "not the
 same as before": equal marks do not identify a project or a version.
 
 A device without the object, and a controller during a download, answer
@@ -232,6 +234,12 @@ afterwards, keeps its program name, checks and limits, and may be filled
 again; its checks and `OnWrite` do not come along. The connections stay, and a client that kept instance numbers may
 reach another tag with them: what a controller does with either is not
 documented.
+
+`Intercept` is given each read and write of a tag, with the name in the
+request and that of the tag behind an alias. It can delay the request, answer
+in its place, or do something after it; with `server.DropReply` the answer
+is lost and with `server.EndConnection` the connection. The faults of a
+[simulated controller](L5X.md#faults) are made with it.
 
 A project from an L5X file fills a `TagServer` by itself:
 [Simulated controller](L5X.md#simulated-controller).

@@ -59,6 +59,38 @@ func PeerOf(ctx context.Context) (Peer, bool) {
 	return e.sess.peer(), true
 }
 
+// DropReply makes the server send no answer to the packet that carried the
+// request whose context ctx is ([PeerOf] says which contexts are), as if it
+// had been lost on the way: the request is carried out as usual, and so are the
+// others of a Multiple Service Packet, which share the packet. The connection
+// stays. An originator that repeats the last request of a Class 3 connection,
+// with its sequence count and before the connection times out, gets the answer
+// that was lost, and the request is not carried out again; any other request
+// sent again is a new one. It is for
+// tests of originators, called before the handler returns. It reports whether
+// ctx is that of a request.
+func DropReply(ctx context.Context) bool {
+	e := exchangeOf(ctx)
+	if e == nil || e.sess == nil {
+		return false
+	}
+	e.noReply.Store(true)
+	return true
+}
+
+// EndConnection ends the TCP connection that the request whose context ctx is
+// arrived on, as [Server.Disconnect] does: the request is not answered. It
+// reports whether ctx is that of a request.
+func EndConnection(ctx context.Context) bool {
+	e := exchangeOf(ctx)
+	if e == nil || e.sess == nil {
+		return false
+	}
+	e.sess.byApp.Store(true)
+	e.sess.close()
+	return true
+}
+
 // OperationKind is the class of operation an [Authorizer] decides.
 type OperationKind uint8
 

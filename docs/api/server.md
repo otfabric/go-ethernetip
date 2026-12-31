@@ -42,6 +42,24 @@ var ErrDecisionEnded = fmt.Errorf("%w: decision returned after the server or the
 
 ErrDecisionEnded is the reason of an operation whose Authorizer allowed it after the server was closed, or after the connection the operation arrived on ended: the operation does not start.
 
+## Functions
+
+### func DropReply
+
+```go
+func DropReply(ctx context.Context) bool
+```
+
+DropReply makes the server send no answer to the packet that carried the request whose context ctx is ([PeerOf](#func-peerof) says which contexts are), as if it had been lost on the way: the request is carried out as usual, and so are the others of a Multiple Service Packet, which share the packet. The connection stays. An originator that repeats the last request of a Class 3 connection, with its sequence count and before the connection times out, gets the answer that was lost, and the request is not carried out again; any other request sent again is a new one. It is for tests of originators, called before the handler returns. It reports whether ctx is that of a request.
+
+### func EndConnection
+
+```go
+func EndConnection(ctx context.Context) bool
+```
+
+EndConnection ends the TCP connection that the request whose context ctx is arrived on, as [Server.Disconnect](#func-server-disconnect) does: the request is not answered. It reports whether ctx is that of a request.
+
 ## Types
 
 ### type Assembly
@@ -370,7 +388,7 @@ type Object interface {
 
 Object is a CIP object class the Message Router dispatches requests to. ServeCIP is called from the goroutine of the session that received the request, concurrently for different sessions: an Object must be safe for concurrent use.
 
-The handlers of a request (ServeCIP, a [SymbolHandler](#type-symbolhandler), a [ServiceFunc](#type-servicefunc), the functions of an [Attribute](#type-attribute), the reset handler) may call the server's methods, Close included (see [Server.Shutdown](#func-server-shutdown)). A handler that does not return normally is logged with its stack, at Error level, and its request is answered with general status 0x10 (device state conflict); the session goes on, and within a Multiple Service Packet so do the other services. A handler that calls runtime.Goexit ends the handling of the packet in hand: it is not answered (nor are the other services of its Multiple Service Packet), and a new goroutine serves the connection from its next packet on; a Class 3 request ended so is handled again when the originator repeats it. Handlers run on the goroutine of their TCP connection; the context they receive is canceled when the server closes or the connection ends (Server.Disconnect), and [PeerOf](#func-peerof) returns its originator.
+The handlers of a request (ServeCIP, a [SymbolHandler](#type-symbolhandler), a [ServiceFunc](#type-servicefunc), the functions of an [Attribute](#type-attribute), the reset handler) may call the server's methods, Close included (see [Server.Shutdown](#func-server-shutdown)). A handler that does not return normally is logged with its stack, at Error level, and its request is answered with general status 0x10 (device state conflict); the session goes on, and within a Multiple Service Packet so do the other services. A handler that calls runtime.Goexit ends the handling of the packet in hand: it is not answered (nor are the other services of its Multiple Service Packet), and a new goroutine serves the connection from its next packet on; a Class 3 request ended so is handled again when the originator repeats it. Handlers run on the goroutine of their TCP connection; the context they receive is canceled when the server closes or the TCP connection ends (Server.Disconnect), and [PeerOf](#func-peerof) returns its originator. It is not canceled when the Class 3 connection of the request times out or is closed: the request was received and goes on, and its reply is not sent.
 
 ### type Operation
 

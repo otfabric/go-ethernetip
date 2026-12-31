@@ -12,6 +12,8 @@
 //     with a member that no rule covers has no layout, and its tags are left out.
 //   - [Controller.Play] sets values at given times ([Scenario]), on a clock that
 //     the caller moves or in real time.
+//   - [Controller.Inject] makes requests of clients fail ([Fault]): refused, late,
+//     an answer or a connection lost. [Controller.Load] replaces the project.
 //
 // It is a simulation. No logic of the project runs, the layout of a structure
 // is not claimed to be that of a real controller, and a client has to read it from the

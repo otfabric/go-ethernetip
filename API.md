@@ -109,7 +109,7 @@ timeout rules.
 | `ListenAndServe`, `Listen` + `Serve`, `UseListeners`, `Close`, `Addr`, `UDPAddr`, `IOAddr` | lifecycle |
 | `AddAssembly` → `*Assembly` (`SetData`, `Data`, `Run`, `OnWrite`, `Superseded`, `Size`, `Kind`, `Instance`); `Assembly(instance)` | assemblies |
 | `RegisterObject`, `Object`, `Classes`, `HandleSymbols`, `Identity`, `SetIdentityStatus`, `Sessions`, `Connections`, `IOStats` | objects and state |
-| `WithAuthorizer(Authorizer)`, `Operation`, `OperationKind` (`OpConnection`, `OpRegisterSession`, `OpDiscovery`, `OpRequest`, `OpForwardOpen`, `OpForwardClose`), `ConnectionRequest`, `Ownership`, `RefusalError`, `ErrDecisionEnded`; `Peer`, `PeerOf`, `Request.Peer`; `Disconnect`, `CloseConnection` | application-defined decisions and ending what they granted ([SECURITY.md](SECURITY.md)) |
+| `WithAuthorizer(Authorizer)`, `Operation`, `OperationKind` (`OpConnection`, `OpRegisterSession`, `OpDiscovery`, `OpRequest`, `OpForwardOpen`, `OpForwardClose`), `ConnectionRequest`, `Ownership`, `RefusalError`, `ErrDecisionEnded`; `Peer`, `PeerOf`, `Request.Peer`; `Disconnect`, `CloseConnection`; for a request handler `DropReply`, `EndConnection` | application-defined decisions and ending what they granted ([SECURITY.md](SECURITY.md)) |
 | `WithSecurityEvents`, `SecurityEvent`, `SecurityEventKind`, `Limit` | security events ([OBSERVABILITY.md](OBSERVABILITY.md)) |
 | `Object`, `SymbolHandler`, `Request`, `NewObject` → `*StandardObject` (`AddInstance`, `RemoveInstance`, `Instance`, `SetClassAttribute`, `HandleService`), `Instance.SetAttribute`, `Attribute`, `ServiceFunc` | the object model ([docs/OBJECTS.md](docs/OBJECTS.md)) |
 
@@ -138,7 +138,8 @@ types `Timer`, `Counter` and `Control` for the predefined structures; the errors
 `AddStructTag`, `AddTemplate`, `AddAlias`, `Get`, `Set`, `SetAll`,
 `CheckAll`, `SetAllAt`,
 `SetAccess`, `SetMemberAccess`, `SetAllMemberAccess`, `SetConstant`, `Replace`, `ChangeMark`,
-`OnWrite`, `CheckRead`, `CheckWrite`, `Attach`. See
+`OnWrite`, `CheckRead`, `CheckWrite`, `Intercept` with its `TagRequest`,
+`Attach`. See
 [docs/LOGIX.md](docs/LOGIX.md).
 
 ## `eds`
@@ -180,12 +181,12 @@ templates that the client holds. See [docs/L5X.md](docs/L5X.md#comparison).
 ## `logixsim` (vendor specific)
 
 `New(project)` → `Controller` (`Report`, `Tags`, `Attach`, `Identity`,
-`Play`); `Report` with its `Finding` (`FoundKind`) and the `Code...`
+`Play`, `Inject`, `Load`); `Fault` with its `FaultKind`, and `Injected`
+(`Hits`, `Remove`); `Report` with its `Finding` (`FoundKind`) and the `Code...`
 constants, all in `FindingCodes`; `Layouts(project)` → `Layout` with the
 `Rule` IDs used, `Rules` has them all with their evidence; `Scenario`,
-`Step`; `Player` (`Advance`, `Run`, `Now`). A `Player` is safe for concurrent
-use, and the rest of a `Controller` is not changed after `New` but for the
-values of its tags. See
+`Step`; `Player` (`Advance`, `Run`, `Now`). A `Controller`, a `Player` and an
+`Injected` are safe for concurrent use. See
 [docs/L5X.md](docs/L5X.md#simulated-controller).
 
 ## Codecs: `cip`, `encap`, `implicit`

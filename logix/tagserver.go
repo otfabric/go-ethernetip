@@ -38,9 +38,10 @@ type TagServer struct {
 
 	mu sync.RWMutex
 	database
-	onWrite func(name string)
-	checkRd func(name string) cip.GeneralStatus
-	checkWr func(ctx context.Context, name string, v Value) cip.GeneralStatus
+	onWrite   func(name string)
+	checkRd   func(name string) cip.GeneralStatus
+	intercept func(ctx context.Context, r TagRequest, serve func() cip.Response) cip.Response
+	checkWr   func(ctx context.Context, name string, v Value) cip.GeneralStatus
 }
 
 // database is what a download replaces.
@@ -598,8 +599,8 @@ func (ts *TagServer) SetConstant(name string, constant bool) error {
 
 // Replace gives the emulation the tags, templates and program name of with,
 // in one step, as a download gives a controller another project. The checks,
-// OnWrite and the limits of ts stay. The change mark becomes one that ts did
-// not have before. Instance numbers are those of with, so that a number a
+// Intercept, OnWrite and the limits of ts stay. The change mark becomes one
+// that ts did not have before. Instance numbers are those of with, so that a number a
 // client kept can lead to another tag, or to none. A request that waited for
 // CheckRead or CheckWrite meanwhile is answered with general status 0x10 and
 // changes nothing.
@@ -785,6 +786,7 @@ type target struct {
 	tmpl     *Template // of a structure
 	bit      int       // a BOOL in a wider value: its bit in the octet at off; -1 otherwise
 	full     string
+	name     string         // the tag the path begins with: full, or that of an alias
 	dims     int            // dimensions of an array that no index took
 	dimLen   [3]uint32      // their lengths, of BOOLs when bool32
 	bool32   bool           // an array of BOOL, kept as DWORDs
@@ -830,6 +832,7 @@ func (t *target) set(offset int, data []byte) {
 var (
 	errNoTag   = cip.Response{Status: cip.StatusPathDestinationUnknown}
 	errBadPath = cip.Response{Status: cip.StatusPathSegmentError}
+	errGone    = cip.Response{Status: cip.StatusDeviceStateConflict}
 	errBeyond  = cip.Response{Status: cip.StatusGeneralError, Extended: []uint16{ExtAccessBeyondEnd}}
 	errType    = cip.Response{Status: cip.StatusGeneralError, Extended: []uint16{ExtTypeMismatch}}
 	errAccess  = cip.Response{Status: cip.StatusPrivilegeViolation}
@@ -884,6 +887,9 @@ func (ts *TagServer) resolve(e *tagEntry, path cip.Path, admin bool) (target, *c
 		e = e.alias.of
 	}
 	t.e, t.elemSize, t.avail, t.full = e, e.elemSize(), e.elements(), e.fullName()
+	if t.name = t.full; named != e {
+		t.name = named.fullName()
+	}
 	if e.tmpl != nil {
 		t.handle = e.tmpl.Handle
 	} else {
@@ -1059,18 +1065,73 @@ func (ts *TagServer) ServeSymbol(ctx context.Context, r *server.Request) cip.Res
 	})
 }
 
+// TagRequest is a read or a write of a tag, for [TagServer.Intercept].
+type TagRequest struct {
+	// Name is the full name of the tag that the request names: an alias, for one
+	// that goes through it. Tag is that of the tag that has the storage. Both
+	// are without index, member and bit.
+	Name, Tag string
+	// Service is the service, one of the tag services.
+	Service cip.Service
+}
+
+// Write reports whether the request writes.
+func (r TagRequest) Write() bool {
+	return r.Service != cip.ServiceReadTag && r.Service != cip.ServiceReadTagFragmented
+}
+
+// Intercept sets a function that is given each read and write of a tag, to
+// delay it, to refuse it, or to do something after it: serve carries the
+// request out, with all its checks, and returns the answer. What f returns is
+// what the client gets, and without a call of serve nothing is done. f calls
+// serve at most once, and before it returns.
+//
+// It is called for a request that addresses something a client can see, before its
+// access, type and range are checked; each request of a Multiple Service
+// Packet and each fragment comes by itself. It is a handler of the request
+// (see server.Object) as CheckWrite is, called without the database's lock:
+// the session waits for it, other sessions do not, and server.DropReply and
+// server.EndConnection can be used with ctx. When the server closed or ended the
+// TCP connection, or the database was replaced, before serve is called, serve
+// does nothing and answers 0x10. nil (the default) serves every request.
+func (ts *TagServer) Intercept(f func(ctx context.Context, r TagRequest, serve func() cip.Response) cip.Response) {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	ts.intercept = f
+}
+
 // serveTag serves the tag services. locate finds what the request addresses,
 // with ts.mu held; it is asked again after a check, during which the access
 // may have changed.
 func (ts *TagServer) serveTag(ctx context.Context, r *server.Request, locate func() (target, *cip.Response)) cip.Response {
+	var serve func(locate func() (target, *cip.Response)) cip.Response
 	switch r.Service {
 	case cip.ServiceReadTag, cip.ServiceReadTagFragmented:
-		return ts.serveRead(ctx, r, locate)
+		serve = func(locate func() (target, *cip.Response)) cip.Response { return ts.serveRead(ctx, r, locate) }
 	case cip.ServiceWriteTag, cip.ServiceWriteTagFragmented, cip.ServiceReadModifyWriteTag:
-		return ts.serveWrite(ctx, r, locate)
+		serve = func(locate func() (target, *cip.Response)) cip.Response { return ts.serveWrite(ctx, r, locate) }
 	default:
 		return cip.Response{Status: cip.StatusServiceNotSupported}
 	}
+	ts.mu.RLock()
+	f, gen := ts.intercept, ts.gen
+	if f == nil {
+		ts.mu.RUnlock()
+		return serve(locate)
+	}
+	t, fail := locate()
+	ts.mu.RUnlock()
+	if fail != nil {
+		return *fail
+	}
+	return f(ctx, TagRequest{Name: t.name, Tag: t.full, Service: r.Service}, func() cip.Response {
+		return serve(func() (target, *cip.Response) {
+			if ctx.Err() != nil || ts.gen != gen {
+				return target{}, &errGone
+			}
+			return locate()
+		})
+	})
 }
 
 func (ts *TagServer) serveRead(ctx context.Context, r *server.Request, locate func() (target, *cip.Response)) cip.Response {

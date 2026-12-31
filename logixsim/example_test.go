@@ -3,11 +3,13 @@
 package logixsim_test
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"time"
 
 	"github.com/otfabric/go-ethernetip/cip"
+	"github.com/otfabric/go-ethernetip/client"
 	"github.com/otfabric/go-ethernetip/l5x"
 	"github.com/otfabric/go-ethernetip/logix"
 	"github.com/otfabric/go-ethernetip/logixsim"
@@ -69,4 +71,42 @@ func ExampleController_Play() {
 	// 0s 1200
 	// 30s 600
 	// 1m0s 0
+}
+
+// A client is told nothing about a write that was done: its answer is lost.
+func ExampleController_Inject() {
+	c, err := logixsim.New(load("../testdata/l5x/otfabric_demo_controller.L5X"))
+	if err != nil {
+		panic(err)
+	}
+	fault, err := c.Inject(logixsim.Fault{Kind: logixsim.FaultLostAnswer, Tag: "LineSpeed", Writes: true, Times: 1})
+	if err != nil {
+		panic(err)
+	}
+	srv, err := server.New(server.WithIOAddress("127.0.0.1:0"), server.WithIdentity(c.Identity()))
+	if err != nil {
+		panic(err)
+	}
+	c.Attach(srv)
+	if err := srv.Listen("127.0.0.1:0"); err != nil {
+		panic(err)
+	}
+	go func() { _ = srv.Serve() }()
+	defer func() { _ = srv.Close() }()
+
+	ctx := context.Background()
+	cl, err := client.Dial(ctx, srv.Addr().String(), client.WithTimeout(200*time.Millisecond))
+	if err != nil {
+		panic(err)
+	}
+	defer func() { _ = cl.Close() }()
+	x, _ := logix.Ints(cip.TypeDINT, 600)
+	err = logix.NewClient(cl).Write(ctx, "LineSpeed", x)
+	v, _ := c.Tags().Get("LineSpeed")
+	n, _ := v.Int(0)
+	fmt.Println("the client says:", logix.OutcomeOf(err))
+	fmt.Println("the tag is:", n, "after", fault.Hits(), "fault")
+	// Output:
+	// the client says: unknown
+	// the tag is: 600 after 1 fault
 }

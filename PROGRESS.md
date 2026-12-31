@@ -109,5 +109,5 @@ These wait for a decision of the project owner; nothing is in progress.
 
 M3 of [docs/ROADMAP.md](docs/ROADMAP.md), a simulated controller from a
 project (points 11 to 15), started on 2026-12-31: points 11, the emulation,
-and 12, the simulated controller, are written; next is point 13, faults. M1
-and M2 are closed. See also [Open issues](#open-issues-owner-decisions).
+12, the simulated controller, and 13, its faults, are written; next is
+point 14, ethernetipctl. M1 and M2 are closed. See also [Open issues](#open-issues-owner-decisions).
