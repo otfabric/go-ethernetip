@@ -19,6 +19,7 @@
   l5x: Logix projects from L5X files, independent of all of the above
   logixproject: above l5x and logix, a project beside a controller
   logixsim: above l5x, logix and server, a project as a simulated controller
+  logixsnapshot: above l5x, logix and logixproject, values of tags in a file
 ```
 
 | Package | Responsibility | Depends on |
@@ -34,12 +35,13 @@
 | `l5x` | Reader of Logix projects in L5X files: declarations, values as exported, aliases and access ([ADR 0002](docs/adr/0002-l5x-project-model.md)) | — |
 | `logixproject` | Comparison of a Logix project with another one or with a controller, fingerprint of its declarations, Go code for its tags | `l5x`, `logix`, `cip`, root |
 | `logixsim` | A Logix project as a simulated controller: rules for a simulated layout, start values, scenarios on a clock, faults | `l5x`, `logix`, `server`, `cip`, root |
+| `logixsnapshot` | The values of chosen tags with their types in a file, and what differs between two of them; reads only ([ADR 0003](docs/adr/0003-logix-snapshots.md)) | `logixproject`, `l5x`, `logix`, `client`, `cip`, root |
 | root `ethernetip` | Sentinel and typed errors, `Logger` family, `Metrics` family, `State` | `cip`, `encap` |
 
 Vendor extensions stay in `logix` and `l5x`, which do not import each
 other; what needs a project and a controller is above both, in
-`logixproject` and `logixsim`, which no other package imports and which do
-not import each other (`TestLayers`). `cip`, `client` and `server` know
+`logixproject`, `logixsim` and `logixsnapshot`. No package imports these but
+`logixsnapshot`, which uses the comparison of `logixproject` (`TestLayers`). `cip`, `client` and `server` know
 nothing of Logix beyond a `server.SymbolHandler` hook for symbolic paths
 and the catalog entries marked *vendor*.
 

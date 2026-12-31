@@ -27,7 +27,7 @@ This repository follows **otfabric/engineering policy 1.12**, profile **protocol
 2. Never invent protocol semantics; ODVA specification text is never copied, and every code added to the catalog names its source.
 3. Never claim conformance or interoperability beyond the evidence in INTEROPERABILITY.md.
 4. No dependencies outside the standard library.
-5. Codecs stay pure: `cip`, `encap` and the codec of `implicit` do no I/O beyond `encap.ReadPacket`. Vendor extensions stay in `logix` (the network) and `l5x` (project files), which do not import each other; `logixproject` and `logixsim` are above both and do not import each other.
+5. Codecs stay pure: `cip`, `encap` and the codec of `implicit` do no I/O beyond `encap.ReadPacket`. Vendor extensions stay in `logix` (the network) and `l5x` (project files), which do not import each other; `logixproject` and `logixsim` are above both and do not import each other; `logixsnapshot` is above `logixproject` and only reads from a controller.
 6. Change the catalog or the sample EDS and run `make generate`; never edit generated files.
 
 ## Commands

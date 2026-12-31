@@ -25,6 +25,7 @@ Logix programming tools do).
 | `Poll(ctx, interval, tags, f)` | `ReadTags` at an interval |
 | `ReadChangeMark(ctx)`, `CheckChanges(ctx)` | Get Attribute List on class 0xAC |
 | `Browse(ctx)` | `ListTags` of the controller and of every program, each tag with its kind |
+| `Kind(ctx, tag)` | the kind of one tag of `ListTags`: what 1756-PM020H allows for it |
 | `Bind[T](ctx, c, tag)` | none of its own: the tag list, the templates and class 0xAC |
 | `BindReadOnly[T](ctx, c, tag)` | the same; the binding has no method to write |
 

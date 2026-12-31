@@ -1,5 +1,37 @@
 # go-ethernetip Releases
 
+## v0.25.0
+
+**Status:** draft
+**Date:** 2026-12-31
+**Previous release:** v0.24.0
+
+## Summary
+
+The values of chosen Logix tags can be saved in a file and compared later.
+The library part of the fourth milestone of
+[docs/ROADMAP.md](docs/ROADMAP.md). It only reads from a controller, and it
+was not used with a physical one. The API has additions only.
+
+## Changes
+
+### Added
+
+- **logixsnapshot**: a new package. `Take` reads the tags you name, with their
+  types and the time of each, and says of every value that it could not read
+  why. When the tags, the identity or the connection change meanwhile there is
+  no snapshot (`logix.ErrChanged`). `Snapshot.Write` and `Parse` have one file
+  format, version 1: JSON in which every value comes back with the same bits,
+  64-bit integers, NaN and infinity included, and one state has one text.
+  `Compare` tells whether the types agree and whether the values are equal,
+  each by itself, and beside them whether the identity and the project
+  fingerprint are the same. See [docs/SNAPSHOT.md](docs/SNAPSHOT.md) and
+  [ADR 0003](docs/adr/0003-logix-snapshots.md).
+- **logix**: `Client.Kind` tells how a listed tag may be read: as a whole, by
+  its members only, or not at all.
+
+---
+
 ## v0.24.0
 
 **Date:** 2026-12-31

@@ -14,8 +14,8 @@ import (
 
 // The reader of files and the client of a controller stay independent
 // (ADR 0002, point 1): l5x imports no package of the module, and of the
-// packages of the library only this one and logixsim import l5x, and neither the
-// other. The code generated from a project needs none of them.
+// packages of the library only this one, logixsim and logixsnapshot import l5x.
+// Nothing imports logixsim and logixsnapshot, and only logixsnapshot this one. The code generated from a project needs none of them.
 func TestLayers(t *testing.T) {
 	const module = "github.com/otfabric/go-ethernetip"
 	users := 0
@@ -46,14 +46,14 @@ func TestLayers(t *testing.T) {
 				t.Errorf("%s imports %s", path, name)
 			}
 			if name == module+"/l5x" {
-				if users++; dir != "../logixproject" && dir != "../logixsim" && dir != "../internal/cmd/genproject" {
+				if users++; dir != "../logixproject" && dir != "../logixsim" && dir != "../logixsnapshot" && dir != "../internal/cmd/genproject" {
 					t.Errorf("%s imports l5x", path)
 				}
 			}
-			if name == module+"/logixsim" {
-				t.Errorf("%s imports logixsim", path)
+			if name == module+"/logixsim" || name == module+"/logixsnapshot" {
+				t.Errorf("%s imports %s", path, name)
 			}
-			if name == module+"/logixproject" && dir != "../internal/cmd/genproject" {
+			if name == module+"/logixproject" && dir != "../logixsnapshot" && dir != "../internal/cmd/genproject" {
 				t.Errorf("%s imports logixproject", path)
 			}
 		}

@@ -109,5 +109,6 @@ These wait for a decision of the project owner; nothing is in progress.
 
 ## Next actions
 
-M1, M2 and M3 of [docs/ROADMAP.md](docs/ROADMAP.md) are closed. Next is M4,
-snapshots and guides (points 16 to 18), which has not started. See also [Open issues](#open-issues-owner-decisions).
+M1, M2 and M3 of [docs/ROADMAP.md](docs/ROADMAP.md) are closed. M4,
+snapshots and guides (points 16 to 18), has started: the library part is
+package `logixsnapshot`, not released. See also [Open issues](#open-issues-owner-decisions).

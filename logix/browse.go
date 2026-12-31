@@ -157,6 +157,10 @@ func (c *Client) Browse(ctx context.Context) ([]BrowsedTag, error) {
 	return out, nil
 }
 
+// Kind says what a tag of [Client.ListTags] is, as Browse does. It reads the
+// templates that it needs and that the client does not hold.
+func (c *Client) Kind(ctx context.Context, t Tag) (TagKind, error) { return c.kindOf(ctx, t) }
+
 // kindOf applies the rules of 1756-PM020H, page 43, to a tag of ListTags.
 func (c *Client) kindOf(ctx context.Context, t Tag) (TagKind, error) {
 	name, program := t.Name, false
