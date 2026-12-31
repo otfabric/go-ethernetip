@@ -472,8 +472,20 @@ func (cm *connectionManager) localPath(p cip.Path) (cip.Path, *failure) {
 type openParts struct {
 	class   cip.Class
 	points  []uint32
+	kinds   []cip.LogicalType // of points
 	config  []byte
 	hasData bool
+}
+
+// router tells whether the path is that of the Message Router's instance, @2/1, or the same
+// with the connection point 1 after it, which a recorded originator sends and a Logix
+// controller accepts (testdata/captures, logix-discovery). Another point has no source.
+func (op openParts) router() bool {
+	if op.class != cip.ClassMessageRouter || op.hasData || len(op.points) == 0 || op.points[0] != 1 {
+		return false
+	}
+	return len(op.points) == 1 ||
+		len(op.points) == 2 && op.points[1] == 1 && op.kinds[0] == cip.LogicalInstance && op.kinds[1] == cip.LogicalConnectionPoint
 }
 
 func (cm *connectionManager) parsePath(p cip.Path) (openParts, *failure) {
@@ -516,7 +528,7 @@ func (cm *connectionManager) parsePath(p cip.Path) (openParts, *failure) {
 				if !gotClass {
 					return op, connFailure(cip.ConnStatusInvalidSegment)
 				}
-				op.points = append(op.points, s.Value)
+				op.points, op.kinds = append(op.points, s.Value), append(op.kinds, s.Type)
 			default:
 				return op, connFailure(cip.ConnStatusInvalidSegment)
 			}
@@ -641,7 +653,7 @@ type explicitConn struct {
 
 func (cm *connectionManager) openExplicit(ctx context.Context, ex *exchange, r *Request, fo cip.ForwardOpen, parts openParts) (cip.ForwardOpenReply, []encap.Item, *failure) {
 	remote := r.Remote
-	if parts.class != cip.ClassMessageRouter || len(parts.points) != 1 || parts.points[0] != 1 || parts.hasData {
+	if !parts.router() {
 		return cip.ForwardOpenReply{}, nil, connFailure(cip.ConnStatusInvalidSegment)
 	}
 	if fo.OTParams.Type != cip.ConnectionPointToPoint || fo.TOParams.Type != cip.ConnectionPointToPoint {

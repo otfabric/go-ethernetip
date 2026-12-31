@@ -1,6 +1,7 @@
 package server
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/otfabric/go-ethernetip/cip"
@@ -37,6 +38,24 @@ func TestClass3ReplyBeyondConnectionSize(t *testing.T) {
 	// The connection stays usable.
 	if _, _, r := connectedResponse(t, p.unitData(reply.OTConnID, 3, req(1))); !r.OK() {
 		t.Errorf("after the refused reply: %s", r.Status)
+	}
+}
+
+// The Message Router with the connection point 1, @2/1 and point 1, is opened and closed as
+// the Message Router alone: a recorded originator asks so, and a Logix controller accepts it.
+func TestClass3MessageRouterConnectionPoint(t *testing.T) {
+	s := startIOServer(t)
+	p := dialPeer(t, s)
+	p.register()
+	fo := fwdOpen(3, cip.TriggerApplication, append(slices.Clone(explicitPath), cip.ConnectionPointSegment(1)))
+	fo.OTRPI = 10_000_000
+	reply, _ := p.mustOpen(fo)
+	req := cip.Request{Service: cip.ServiceGetAttributeSingle, Path: cip.AttributePath(cip.ClassIdentity, 1, 1)}
+	if _, _, r := connectedResponse(t, p.unitData(reply.OTConnID, 1, req)); !r.OK() || len(r.Data) != 2 {
+		t.Errorf("request on the connection: %s", r.Status)
+	}
+	if n := len(s.Connections()); n != 1 {
+		t.Errorf("%d connections", n)
 	}
 }
 

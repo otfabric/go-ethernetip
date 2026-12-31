@@ -319,8 +319,7 @@ else is.
 | Identity Get_Attributes_All | Micro850: attributes 1 to 8 and more octets | attributes 1 to 7 and the state | the Micro800's further attributes are not identified |
 | Micro800 objects (0xA2, 0x33A, 0x350, File 0x37, Identity attributes 15 to 17), Port/TCP/IP/Ethernet Link class and instance data | values | refusals, or the server's own interface | not held, or the device's own configuration |
 | PCCC Execute (0x4B to class 0x67) | PCCC replies | 0x05 | PCCC is not implemented |
-| Class 3 Forward_Open to the Message Router with a connection point (`@2/1`, point 1; class C) | success | 0x01 / 0x0315, invalid segment | the server takes the Message Router's path without more; recorded as a gap |
-| Requests and Forward_Close on that connection | values; success | not sent; 0x01 / 0x0107, no such connection | follows from the refusal, and is no comparison of the requests themselves |
+| Forward_Close of the Logix controller of class C | success, the size of the request's path where that of an application reply belongs | success, 0 | no application reply follows; what the 1756-L63 answers |
 | Tag list (class C) | the bit position of a BOOL | none | the emulation does not know it |
 | Member number after a Symbol instance (class C) | the member of the structure | 0x04, path segment error | the emulation takes members by name |
 | T->O multicast group of a Class 1 connection | 239.192.5.128 | the ODVA default allocation (239.192.5.96 for host 36 of a /24) | the target's mask and multicast configuration are not in the recording |

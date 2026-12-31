@@ -1,5 +1,25 @@
 # go-ethernetip Releases
 
+## v0.26.0
+
+**Status:** draft
+**Previous release:** v0.25.0
+
+## Summary
+
+Hardening before the API is frozen (fifth milestone of
+[docs/ROADMAP.md](docs/ROADMAP.md)).
+
+## Changes
+
+### Added
+
+- **server**: a Class 3 connection to the Message Router is also accepted when
+  its path ends in the connection point 1. A recorded originator asks so, and
+  a Logix controller accepts it. Another point is refused as before (0x0315).
+
+---
+
 ## v0.25.0
 
 **Date:** 2026-12-31
