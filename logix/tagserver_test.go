@@ -21,9 +21,10 @@ import (
 )
 
 type harness struct {
-	t   *testing.T
-	ts  *TagServer
-	srv *server.Server
+	t     *testing.T
+	ts    *TagServer
+	srv   *server.Server
+	sizes map[string]int // octets of an element, from list
 }
 
 func newHarness(t *testing.T, opts ...TagServerOption) *harness {
@@ -46,7 +47,7 @@ func newHarness(t *testing.T, opts ...TagServerOption) *harness {
 	must(t, err)
 	t.Cleanup(func() { _ = srv.Close() })
 	ts.Attach(srv)
-	return &harness{t: t, ts: ts, srv: srv}
+	return &harness{t: t, ts: ts, srv: srv, sizes: map[string]int{}}
 }
 
 func must(t testing.TB, err error) {
@@ -152,6 +153,13 @@ func TestTagServerAddErrors(t *testing.T) {
 	inv("array beyond", ts.AddTemplate(tm(1, 1, 8, Member{Name: "A", Type: NewAtomicType(cip.TypeINT, 1, 0), Info: 5})))
 	inv("bool array beyond", ts.AddTemplate(tm(1, 1, 4, Member{Name: "A", Type: NewAtomicType(cip.TypeBOOL, 1, 0), Info: 33})))
 	inv("bool beyond", ts.AddTemplate(tm(1, 1, 4, Member{Name: "A", Type: NewAtomicType(cip.TypeBOOL, 0, 0), Info: 1, Offset: 4})))
+	boolAt := func(bit uint16, off uint32) Member {
+		return Member{Name: "A", Type: NewAtomicType(cip.TypeBOOL, 0, 0), Info: bit, Offset: off}
+	}
+	inv("bit beyond the size", ts.AddTemplate(tm(1, 1, 4, boolAt(8, 3))))
+	inv("bit 31 beyond the size", ts.AddTemplate(tm(1, 1, 3, boolAt(31, 0))))
+	inv("bit 32", ts.AddTemplate(tm(1, 1, 64, boolAt(32, 0))))
+	must(t, ts.AddTemplate(tm(3, 3, 4, boolAt(31, 0))))
 	inv("unknown member template", ts.AddTemplate(tm(1, 1, 4, Member{Name: "A", Type: NewStructType(0x777, 0)})))
 	inv("self", ts.AddTemplate(tm(1, 1, 4, Member{Name: "A", Type: NewStructType(1, 0)})))
 	inv("struct member beyond", ts.AddTemplate(tm(1, 1, 8, Member{Name: "A", Type: NewStructType(0x10, 1), Info: 3})))

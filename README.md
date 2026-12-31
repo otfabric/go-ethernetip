@@ -292,7 +292,8 @@ tags, err := lc.ListTags(ctx, "")
 ```
 
 `logix.NewTagServer()` attached to a `server.Server` emulates a controller's
-tags (symbolic and instance addressing, fragmentation, templates), enough
+tags (symbolic and instance addressing, fragmentation, templates, aliases,
+access by tag and member, constants), enough
 for pycomm3 and cpppo to work against it. See [docs/LOGIX.md](docs/LOGIX.md).
 
 ## EDS files

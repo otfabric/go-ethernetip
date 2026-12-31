@@ -195,11 +195,44 @@ fragment of a fragmented write is asked about on its own.
 
 `SetAccess` gives a tag an external access: a read-only tag refuses writes
 with 0x0F, and a tag with `AccessNone` is not in the tag list and answers
-0x05. The tag list has it as attribute 10 of the Symbol object. Class 0xAC
-is served: every tag, template and access that is added or changed gives it
-other values (`ChangeMark`), so a client's change detection can be tested.
+0x05. The tag list has it as attribute 10 of the Symbol object, and the
+octets of an element as attribute 7, as recorded controllers do.
+`SetMemberAccess` does the same for a member of a template, in every tag of
+that type. A structure with a member that is not read/write, at any depth,
+cannot be written as a whole, and one with a member of `AccessNone` cannot
+be read as a whole (1756-PM020H, page 33); its other members can.
+`SetConstant` makes a tag one that no client writes.
+
 What a controller answers for a refused access is not in 1756-PM020H: 0x0F
-is what cB-Sigma's enip answers.
+is what cB-Sigma's enip answers for a tag, and this emulation answers it
+for a member and a constant too. A client is told neither the access of a
+member nor which tags are constants.
+
+`AddAlias("PumpSpeed", "Pump.Speed")` adds another name for a tag, an
+element, a member or a bit, which must exist. It has no value of its own.
+The access through it is the least of its own and of everything on the way
+to the storage, so an alias never opens what its target closes, and an
+alias of a constant is a constant. `CheckRead`, `CheckWrite` and `OnWrite`
+hear the name of the tag that has the storage. The manual has aliases in
+the tag list (page 41) and does not say how they look there: the emulation
+lists one as a tag with the type of its target and the access that is left.
+
+`SetAll` sets several values in one step: a request sees all or none of
+them. A client that reads them with several requests, or several in one
+packet, can still see values from before and after.
+
+`Replace` gives the emulation the tags, templates and program name of
+another `TagServer` in one step, as a download would. A request that waits
+for `CheckRead` or `CheckWrite` meanwhile answers 0x10 and touches neither
+database. The database is moved, not copied: the other `TagServer` is empty
+afterwards, keeps its program name, checks and limits, and may be filled
+again; its checks and `OnWrite` do not come along. The connections stay, and a client that kept instance numbers may
+reach another tag with them: what a controller does with either is not
+documented.
+
+Class 0xAC is served: every tag, alias, template, access and constant that
+is added or changed, and `Replace`, gives it other values (`ChangeMark`), so
+a client's change detection can be tested. A value does not change it.
 
 It is a test tool: no programs, tasks, modes or alarms; who else may read or
 write a tag is the application's, through `CheckRead` and `CheckWrite`.

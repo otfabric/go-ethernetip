@@ -237,3 +237,81 @@ func TestLogixConnected(t *testing.T) {
 		t.Fatal("unknown instance read")
 	}
 }
+
+// TestLogixAliases: a client finds an alias as a tag of its own, binds it and
+// writes through it; what the target or a member forbids stays forbidden, and
+// a database that is replaced is noticed before the next write.
+func TestLogixAliases(t *testing.T) {
+	ctx := ctxT(t)
+	a, ts := startLogix(t)
+	must(t, ts.AddAlias("Rate", "Motors[1].Speed"))
+	must(t, ts.AddAlias("Active", "Motors[1].Running"))
+	must(t, ts.AddAlias("Limit", "Count"))
+	must(t, ts.SetConstant("Count", true))
+	must(t, ts.SetMemberAccess(motorTemplate.ID, "Running", logix.AccessReadOnly))
+	lc := logix.NewClient(dial(t, a.addr), logix.WithExternalAccess())
+
+	tags, err := lc.ListTags(ctx, "")
+	must(t, err)
+	access := map[string]logix.ExternalAccess{}
+	for _, tag := range tags {
+		access[tag.Name] = tag.Access
+	}
+	if access["Rate"] != logix.AccessReadWrite || access["Active"] != logix.AccessReadOnly || access["Limit"] != logix.AccessReadWrite {
+		t.Fatalf("access %v", access)
+	}
+	rate, err := logix.Bind[float32](ctx, lc, "Rate")
+	must(t, err)
+	must(t, rate.Write(ctx, 2.5))
+	v, err := lc.Read(ctx, "Motors[1].Speed", 1)
+	must(t, err)
+	if f, _ := v.Float(0); f != 2.5 {
+		t.Fatalf("Speed %v", f)
+	}
+	on, _ := logix.Ints(cip.TypeBOOL, 1)
+	one, _ := logix.Ints(cip.TypeDINT, 1)
+	for name, v := range map[string]logix.Value{"Active": on, "Limit": one} {
+		if st, ok := ethernetip.StatusOf(lc.Write(ctx, name, v)); !ok || st != cip.StatusPrivilegeViolation {
+			t.Errorf("write of %s: %v %v", name, st, ok)
+		}
+	}
+	motor, err := lc.Read(ctx, "Motors[1]", 1)
+	must(t, err)
+	if st, _ := ethernetip.StatusOf(lc.Write(ctx, "Motors[1]", motor)); st != cip.StatusPrivilegeViolation {
+		t.Errorf("write of the whole structure: %v", st)
+	}
+
+	// A BOOL above bit 7 of its host is one BOOL for a binding too.
+	must(t, ts.AddTemplate(logix.Template{ID: 0x200, Name: "Status", Handle: 0x2000, Size: 4, Members: []logix.Member{
+		{Name: "ZZZZZZZZZZStatus0", Type: logix.NewAtomicType(cip.TypeDINT, 0, 0)},
+		{Name: "Done", Type: logix.NewAtomicType(cip.TypeBOOL, 0, 0), Info: 29},
+	}}))
+	must(t, ts.AddStructTag("State", 0x200))
+	must(t, ts.AddAlias("Done", "State.Done"))
+	for _, name := range []string{"State.Done", "Done"} {
+		must(t, ts.Set("State", logix.Value{Handle: 0x2000, Count: 1, Data: make([]byte, 4)}))
+		done, err := logix.Bind[bool](ctx, lc, name)
+		must(t, err)
+		must(t, done.Write(ctx, true))
+		if on, err := done.Read(ctx); err != nil || !on {
+			t.Errorf("%s: %v %v", name, on, err)
+		}
+		if v, _ := ts.Get("State"); v.Data[3] != 0x20 {
+			t.Errorf("%s: the host is % X", name, v.Data)
+		}
+	}
+	rate, err = logix.Bind[float32](ctx, lc, "Rate")
+	must(t, err)
+
+	with := logix.NewTagServer()
+	must(t, with.AddTag("Rate", cip.TypeDINT))
+	must(t, ts.Replace(with))
+	if err := rate.Write(ctx, 3); !errors.Is(err, logix.ErrChanged) {
+		t.Errorf("a binding of the project before: %v", err)
+	}
+	got, err := ts.Get("Rate")
+	must(t, err)
+	if x, _ := got.Int(0); x != 0 {
+		t.Errorf("Rate %d", x)
+	}
+}

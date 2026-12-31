@@ -321,7 +321,7 @@ else is.
 | PCCC Execute (0x4B to class 0x67) | PCCC replies | 0x05 | PCCC is not implemented |
 | Class 3 Forward_Open to the Message Router with a connection point (`@2/1`, point 1; class C) | success | 0x01 / 0x0315, invalid segment | the server takes the Message Router's path without more; recorded as a gap |
 | Requests and Forward_Close on that connection | values; success | not sent; 0x01 / 0x0107, no such connection | follows from the refusal, and is no comparison of the requests themselves |
-| Tag list (class C) | attribute 7 with the octets of an element; the bit position of a BOOL | 0; none | the emulation does not know them |
+| Tag list (class C) | the bit position of a BOOL | none | the emulation does not know it |
 | Member number after a Symbol instance (class C) | the member of the structure | 0x04, path segment error | the emulation takes members by name |
 | T->O multicast group of a Class 1 connection | 239.192.5.128 | the ODVA default allocation (239.192.5.96 for host 36 of a /24) | the target's mask and multicast configuration are not in the recording |
 

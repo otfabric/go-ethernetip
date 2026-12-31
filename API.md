@@ -135,7 +135,8 @@ types `Timer`, `Counter` and `Control` for the predefined structures; the errors
 `ParseTag`; `Value` (`Int`, `Uint`, `Float`, `Bool`, `Text`) with `Ints`,
 `Uints`, `Floats`, `Strings`; `Template`, `Member`, `Field`, `SymbolType`;
 `NewTagServer(WithProgramName, WithMaxReply)` with `AddTag`,
-`AddStructTag`, `AddTemplate`, `Get`, `Set`, `SetAccess`, `ChangeMark`,
+`AddStructTag`, `AddTemplate`, `AddAlias`, `Get`, `Set`, `SetAll`,
+`SetAccess`, `SetMemberAccess`, `SetConstant`, `Replace`, `ChangeMark`,
 `OnWrite`, `CheckRead`, `CheckWrite`, `Attach`. See
 [docs/LOGIX.md](docs/LOGIX.md).
 

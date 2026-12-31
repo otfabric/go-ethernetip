@@ -129,6 +129,8 @@ last refusal. An
 | output assembly owned by an I/O connection | 0x0C object state conflict |
 | a request handler that does not return normally (`ServeCIP`, a `SymbolHandler`, a `ServiceFunc`, an `Attribute` function, the reset handler, `Assembly.OnWrite` for Set_Attribute_Single, `logix.TagServer.OnWrite`); within a Multiple Service Packet, that service only | 0x10 device state conflict, logged at Error level with its stack |
 | a Forward_Open whose configuration data's `Assembly.OnWrite` does not return normally | 0x10 device state conflict; no connection is opened |
+| a tag request to `logix.TagServer` that waited in `CheckRead` or `CheckWrite` while `Replace` changed the database | 0x10 device state conflict; nothing is read or written |
+| a tag request to `logix.TagServer` for a member, a whole structure or a constant whose access does not allow it | 0x0F privilege violation |
 | a request, Forward_Open or Forward_Close the `Authorizer` refused (a panic or a late allow too) | 0x0F privilege violation, with the triad for a Forward_Open or Forward_Close, or what a `*server.RefusalError` selects |
 | a RegisterSession / TCP discovery the `Authorizer` refused | status 0x0002 / 0x0001, or what a `*server.RefusalError` selects |
 | a TCP connection or UDP discovery the `Authorizer` refused | closed / not answered |

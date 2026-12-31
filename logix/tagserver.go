@@ -35,17 +35,41 @@ type TagServer struct {
 	maxUnconn   int
 	programName string
 
-	mu        sync.RWMutex
+	mu sync.RWMutex
+	database
+	onWrite func(name string)
+	checkRd func(name string) cip.GeneralStatus
+	checkWr func(ctx context.Context, name string, v Value) cip.GeneralStatus
+}
+
+// database is what a download replaces.
+type database struct {
 	tags      map[string]*tagEntry // by lower-case full name
 	byInst    map[uint32]*tagEntry
 	programs  map[string]uint32 // lower-case "program:x" -> instance
 	progNames map[uint32]string
 	templates map[uint16]*Template
+	order     []uint16                    // the templates as added: a type after those it contains
+	members   map[uint16][]ExternalAccess // of a template's members, when set
+	whole     map[uint16]ExternalAccess   // the least of all members, nested ones too
 	nextInst  uint32
 	mark      ChangeMark
-	onWrite   func(name string)
-	checkRd   func(name string) cip.GeneralStatus
-	checkWr   func(ctx context.Context, name string, v Value) cip.GeneralStatus
+	gen       int // counts the databases (see Replace)
+}
+
+func newDatabase() database {
+	return database{
+		tags:      map[string]*tagEntry{},
+		byInst:    map[uint32]*tagEntry{},
+		programs:  map[string]uint32{},
+		progNames: map[uint32]string{},
+		templates: map[uint16]*Template{StringTemplate.ID: new(StringTemplate)},
+		order:     []uint16{StringTemplate.ID},
+		members:   map[uint16][]ExternalAccess{},
+		whole:     map[uint16]ExternalAccess{StringTemplate.ID: AccessReadWrite},
+		nextInst:  1,
+		mark:      ChangeMark{Attr1: 1, Attr2: 1, Attr3: fnvOffset, Attr4: fnvOffset, Attr10: 1},
+	}
 }
 
 type tagEntry struct {
@@ -57,6 +81,28 @@ type tagEntry struct {
 	dims    [3]uint32
 	data    []byte
 	access  ExternalAccess
+	// constant: no originator writes it.
+	constant bool
+	alias    *alias
+}
+
+// alias is what a tag that stands for another one stands for. It has no data.
+type alias struct {
+	of    *tagEntry // may be an alias itself
+	path  cip.Path  // from of
+	bit   int       // of the integer at path, or -1
+	depth int       // aliases to the storage, this one included
+}
+
+// maxAliases is how many aliases may follow each other: as many as package
+// l5x follows by default.
+const maxAliases = 16
+
+func (t *tagEntry) fullName() string {
+	if t.program != "" {
+		return t.program + "." + t.name
+	}
+	return t.name
 }
 
 func (t *tagEntry) elemSize() int {
@@ -126,13 +172,7 @@ func NewTagServer(opts ...TagServerOption) *TagServer {
 		maxReply:    3990,
 		maxUnconn:   480,
 		programName: "OTFabric",
-		tags:        map[string]*tagEntry{},
-		byInst:      map[uint32]*tagEntry{},
-		programs:    map[string]uint32{},
-		progNames:   map[uint32]string{},
-		templates:   map[uint16]*Template{StringTemplate.ID: new(StringTemplate)},
-		nextInst:    1,
-		mark:        ChangeMark{Attr1: 1, Attr2: 1, Attr3: fnvOffset, Attr4: fnvOffset, Attr10: 1},
+		database:    newDatabase(),
 	}
 	for _, o := range opts {
 		o(ts)
@@ -146,11 +186,11 @@ const (
 	fnvPrime  = 16777619
 )
 
-// changed gives the database another change mark after its tags or templates
-// changed in what the arguments say. Which of its values a controller
-// changes, and how, is not documented: here the attributes 3 and 4 follow
-// from all changes so far, so that another database has another mark, and
-// attribute 10 counts them. ts.mu is held.
+// changed gives the database another change mark after its tags, templates or
+// their access changed in what the arguments say. Which of its values a
+// controller changes, and how, is not documented: here the attributes 3 and 4
+// follow from all changes so far, so that another database has another mark,
+// and attribute 10 counts them. ts.mu is held.
 func (ts *TagServer) changed(what ...any) {
 	h := ts.mark.Attr3
 	for _, b := range fmt.Appendf(nil, "%v", what) {
@@ -161,8 +201,9 @@ func (ts *TagServer) changed(what ...any) {
 }
 
 // ChangeMark returns the values the emulation answers for class 0xAC. They
-// change with every tag, template and external access; a tag's value does
-// not change them. They are the emulation's own: no controller has them.
+// change with every tag, alias, template, external access and constant, and
+// with Replace; a tag's value does not change them. They are the emulation's
+// own: no controller has them.
 func (ts *TagServer) ChangeMark() ChangeMark {
 	ts.mu.RLock()
 	defer ts.mu.RUnlock()
@@ -173,7 +214,8 @@ func (ts *TagServer) ChangeMark() ChangeMark {
 // with AccessNone is not in the tag list and is answered as one that does
 // not exist (0x05). A write to a tag with AccessReadOnly is refused with
 // general status 0x0F, before CheckWrite, as cB-Sigma's enip refuses it:
-// what a controller answers in the two cases is not in 1756-PM020H.
+// what a controller answers in the two cases is not in 1756-PM020H. An alias
+// has its own access and never more than what it stands for has left.
 func (ts *TagServer) SetAccess(name string, a ExternalAccess) error {
 	if a < AccessReadWrite || a > AccessNone {
 		return fmt.Errorf("%w: external access %d", ethernetip.ErrInvalidOption, a)
@@ -248,7 +290,8 @@ func (ts *TagServer) CheckWrite(f func(ctx context.Context, name string, v Value
 
 // AddTemplate adds a structure template. Its ID (1 to 0x0FFF) and handle
 // must be unique, it has at most 65535 members (attribute 2 is 16 bits)
-// and its members must fit its size.
+// and its members must fit its size. Info of a BOOL member that is no array is
+// its bit, 0 to 31, from the octet at Offset on.
 func (ts *TagServer) AddTemplate(t Template) error {
 	if t.ID == 0 || t.ID > 0x0FFF || t.Size == 0 || t.Name == "" {
 		return fmt.Errorf("%w: template %q id %d size %d", ethernetip.ErrInvalidOption, t.Name, t.ID, t.Size)
@@ -277,7 +320,66 @@ func (ts *TagServer) AddTemplate(t Template) error {
 	}
 	t.Members = append([]Member(nil), t.Members...)
 	ts.templates[t.ID] = &t
+	ts.order = append(ts.order, t.ID)
+	ts.whole[t.ID] = ts.leastMember(&t)
 	ts.changed("template", t.ID, t.Name, t.Handle, t.Size, t.Members)
+	return nil
+}
+
+// leastMember returns the least access of the members of t and of the types
+// in it. ts.mu is held.
+func (ts *TagServer) leastMember(t *Template) ExternalAccess {
+	least := AccessReadWrite
+	for _, a := range ts.members[t.ID] {
+		least = max(least, a)
+	}
+	for _, m := range t.Members {
+		if m.Type.IsStruct() {
+			least = max(least, ts.whole[m.Type.Template()])
+		}
+	}
+	return least
+}
+
+// SetMemberAccess sets the external access of a member of the template id, in
+// every tag of that type; read/write until then. A structure with a member
+// that is not read/write, in a type nested in it too, cannot be written as a
+// whole, and one with a member of AccessNone cannot be read as a whole
+// (1756-PM020H, page 33). A refused access to a member or a whole is answered
+// with general status 0x0F, as SetAccess does; the manual has no status for
+// it. A controller does not tell a client the access of a member, and neither
+// does the emulation.
+func (ts *TagServer) SetMemberAccess(id uint16, member string, a ExternalAccess) error {
+	if a < AccessReadWrite || a > AccessNone {
+		return fmt.Errorf("%w: external access %d", ethernetip.ErrInvalidOption, a)
+	}
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	t := ts.templates[id]
+	if t == nil {
+		return fmt.Errorf("%w: no template %d", ethernetip.ErrInvalidOption, id)
+	}
+	before := ts.members[id]
+	if before == nil {
+		before = slices.Repeat([]ExternalAccess{AccessReadWrite}, len(t.Members))
+	}
+	access, found := slices.Clone(before), false
+	for i := range t.Members {
+		if strings.EqualFold(t.Members[i].Name, member) {
+			access[i], found = a, true
+		}
+	}
+	switch {
+	case !found:
+		return fmt.Errorf("%w: template %q has no member %q", ethernetip.ErrInvalidOption, t.Name, member)
+	case slices.Equal(access, before):
+		return nil
+	}
+	ts.members[id] = access
+	for _, id := range ts.order {
+		ts.whole[id] = ts.leastMember(ts.templates[id])
+	}
+	ts.changed("member access", id, strings.ToLower(member), a)
 	return nil
 }
 
@@ -299,8 +401,11 @@ func (ts *TagServer) memberSize(m Member) (int64, error) {
 		}
 		return int64(sub.Size) * count, nil
 	case m.Type.Atomic() == cip.TypeBOOL:
-		if m.Type.Dims() == 0 && m.Info < 8 {
-			return 1, nil
+		if m.Type.Dims() == 0 {
+			if m.Info > 31 {
+				return 0, fmt.Errorf("bit %d of a BOOL, above 31", m.Info)
+			}
+			return int64(m.Info/8) + 1, nil // to the octet that has the bit
 		}
 		return (int64(m.Info) + 31) / 32 * 4, nil
 	}
@@ -338,41 +443,50 @@ func (ts *TagServer) AddTag(name string, t cip.DataType, dims ...int) error {
 	if !t.Known() || t.Size() == 0 {
 		return fmt.Errorf("%w: tag type %s", ethernetip.ErrInvalidOption, t)
 	}
-	return ts.add(name, NewAtomicType(t, len(dims), 0), nil, dims)
+	return ts.add(name, NewAtomicType(t, len(dims), 0), dims)
 }
 
 // AddStructTag adds a structure tag or array of template id; the STRING
 // template (StringTemplate.ID) is predefined.
 func (ts *TagServer) AddStructTag(name string, id uint16, dims ...int) error {
-	ts.mu.RLock()
-	tmpl := ts.templates[id]
-	ts.mu.RUnlock()
-	if tmpl == nil {
-		return fmt.Errorf("%w: no template %d", ethernetip.ErrInvalidOption, id)
-	}
-	return ts.add(name, NewStructType(id, len(dims)), tmpl, dims)
+	return ts.add(name, NewStructType(id, len(dims)), dims)
 }
 
-func (ts *TagServer) add(name string, typ SymbolType, tmpl *Template, dims []int) error {
+func (ts *TagServer) add(name string, typ SymbolType, dims []int) error {
 	if len(dims) > 3 {
 		return fmt.Errorf("%w: %d dimensions", ethernetip.ErrInvalidOption, len(dims))
 	}
-	program, tag, err := splitProgram(name)
-	if err != nil || !validSymbol(tag) && (program != "" || !validModuleTag(tag)) {
-		return fmt.Errorf("%w: tag name %q", ethernetip.ErrInvalidOption, name)
-	}
-	e := &tagEntry{name: tag, program: program, typ: typ, tmpl: tmpl, access: AccessReadWrite}
+	e := &tagEntry{typ: typ, access: AccessReadWrite}
 	for i, d := range dims {
 		if d < 1 || d > 1<<20 {
 			return fmt.Errorf("%w: dimension %d", ethernetip.ErrInvalidOption, d)
 		}
 		e.dims[i] = uint32(d)
 	}
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	if typ.IsStruct() {
+		if e.tmpl = ts.templates[typ.Template()]; e.tmpl == nil {
+			return fmt.Errorf("%w: no template %d", ethernetip.ErrInvalidOption, typ.Template())
+		}
+	}
 	if e.size() > 1<<24 {
 		return fmt.Errorf("%w: tag %q larger than 16 MiB", ethernetip.ErrInvalidOption, name)
 	}
-	ts.mu.Lock()
-	defer ts.mu.Unlock()
+	if err := ts.insert(name, e); err != nil {
+		return err
+	}
+	e.data = make([]byte, e.elements()*e.elemSize())
+	ts.changed("tag", strings.ToLower(name), uint16(e.typ), e.dims)
+	return nil
+}
+
+// insert gives e its name and an instance. ts.mu is held.
+func (ts *TagServer) insert(name string, e *tagEntry) error {
+	program, tag, err := splitProgram(name)
+	if err != nil || !validSymbol(tag) && (program != "" || !validModuleTag(tag)) {
+		return fmt.Errorf("%w: tag name %q", ethernetip.ErrInvalidOption, name)
+	}
 	key := strings.ToLower(name)
 	if ts.tags[key] != nil {
 		return fmt.Errorf("%w: tag %q exists", ethernetip.ErrInvalidOption, name)
@@ -385,19 +499,123 @@ func (ts *TagServer) add(name string, typ SymbolType, tmpl *Template, dims []int
 			ts.nextInst++
 		}
 	}
-	e.inst = ts.nextInst
+	e.name, e.program, e.inst = tag, program, ts.nextInst
 	ts.nextInst++
-	e.data = make([]byte, e.elements()*e.elemSize())
-	if tmpl == &StringTemplate || (tmpl != nil && tmpl.ID == StringTemplate.ID) {
-		e.tmpl = ts.templates[StringTemplate.ID]
-	}
 	ts.tags[key] = e
 	ts.byInst[e.inst] = e
-	ts.changed("tag", key, uint16(e.typ), e.dims)
 	return nil
 }
 
-// Get returns the whole value of a tag.
+// AddAlias adds a tag that stands for another one, or for an element, a member
+// or a bit of it: target is a name as [ParseTag] takes it, with the program of
+// a program's tag. The alias has no value of its own: who reads or writes it
+// reads or writes the storage of the target, under either name. Of an array of
+// BOOL an index counts DWORDs, as everywhere in this package: BOOL 33 of
+// "Bits" is "Bits[1].1".
+//
+// The access through an alias is the least of its own, of the target's, of the
+// members on the way and of the aliases between them, as they are at the time
+// of a request; an alias of a constant is a constant. CheckRead, CheckWrite and
+// OnWrite hear the name of the tag that has the storage, whichever name a
+// client used.
+//
+// The tag list has an alias as a tag with the type of its target
+// (1756-PM020H, page 41, has aliases in the list and does not say with which
+// type) and with the access that is left.
+func (ts *TagServer) AddAlias(name, target string) error {
+	tp, err := ParseTag(target)
+	if err != nil {
+		return fmt.Errorf("%w: alias %q: %w", ethernetip.ErrInvalidOption, name, err)
+	}
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	of, rest, fail := ts.find(tp.Path)
+	if fail != nil {
+		return fmt.Errorf("%w: alias %q: no tag %q", ethernetip.ErrInvalidOption, name, target)
+	}
+	a := &alias{of: of, path: rest, bit: tp.Bit, depth: 1}
+	if of.alias != nil {
+		a.depth += of.alias.depth
+	}
+	if a.depth > maxAliases {
+		return fmt.Errorf("%w: alias %q: more than %d aliases follow each other", ethernetip.ErrInvalidOption, name, maxAliases)
+	}
+	t, fail := ts.resolve(of, rest, true)
+	if fail != nil || !t.takeBit(tp.Bit) {
+		return fmt.Errorf("%w: alias %q: %q is no tag, element, member or bit", ethernetip.ErrInvalidOption, name, target)
+	}
+	e := &tagEntry{access: AccessReadWrite, alias: a, tmpl: t.tmpl, dims: t.dimLen}
+	switch {
+	case t.tmpl != nil:
+		e.typ = NewStructType(t.tmpl.ID, t.dims)
+	case t.bool32:
+		e.typ = NewAtomicType(cip.TypeBOOL, t.dims, 0)
+	default:
+		e.typ = NewAtomicType(t.typ, t.dims, 0)
+	}
+	if err := ts.insert(name, e); err != nil {
+		return err
+	}
+	ts.changed("alias", strings.ToLower(name), strings.ToLower(target))
+	return nil
+}
+
+// SetConstant says whether a tag is a constant: no originator writes it, and
+// Set does. A refused write is answered with general status 0x0F. A client is
+// not told which tags are constants: 1756-PM020H has nothing about them.
+func (ts *TagServer) SetConstant(name string, constant bool) error {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	e := ts.tags[strings.ToLower(name)]
+	if e == nil {
+		return fmt.Errorf("%w: no tag %q", ethernetip.ErrInvalidOption, name)
+	}
+	if e.constant != constant {
+		e.constant = constant
+		ts.changed("constant", strings.ToLower(name), constant)
+	}
+	return nil
+}
+
+// Replace gives the emulation the tags, templates and program name of with,
+// in one step, as a download gives a controller another project. The checks,
+// OnWrite and the limits of ts stay. The change mark becomes one that ts did
+// not have before. Instance numbers are those of with, so that a number a
+// client kept can lead to another tag, or to none. A request that waited for
+// CheckRead or CheckWrite meanwhile is answered with general status 0x10 and
+// changes nothing.
+//
+// The database is moved, not copied: with gives it away and has none of its
+// tags and templates after it, only STRING, so that the two never share a
+// value. It keeps its program name, checks, OnWrite and limits, gets another
+// change mark, and may be filled and used again; what is to be served twice is
+// built twice. The checks and OnWrite of with do not come along. If with
+// serves clients itself, they see the empty database, and a request that waits
+// in one of its checks is answered with 0x10 too. A Replace that returns an
+// error has changed neither.
+//
+// The connections stay: whether a controller keeps them is not documented.
+func (ts *TagServer) Replace(with *TagServer) error {
+	if with == nil || with == ts {
+		return fmt.Errorf("%w: no other tag server to replace the tags with", ethernetip.ErrInvalidOption)
+	}
+	with.mu.Lock()
+	next, name := with.database, with.programName
+	with.database = newDatabase()
+	with.mark, with.gen = next.mark, next.gen+1
+	with.changed("replaced")
+	with.mu.Unlock()
+
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	mark := next.mark
+	next.mark, next.gen = ts.mark, ts.gen+1
+	ts.database, ts.programName = next, name
+	ts.changed("replace", mark)
+	return nil
+}
+
+// Get returns the whole value of a tag, or of what an alias stands for.
 func (ts *TagServer) Get(name string) (Value, error) {
 	ts.mu.RLock()
 	defer ts.mu.RUnlock()
@@ -405,10 +623,11 @@ func (ts *TagServer) Get(name string) (Value, error) {
 	if e == nil {
 		return Value{}, fmt.Errorf("%w: no tag %q", ethernetip.ErrInvalidOption, name)
 	}
-	return e.value(0, e.elements(), append([]byte(nil), e.data...)), nil
+	t, _ := ts.resolve(e, nil, true) // a tag's own name resolves: AddAlias checked it
+	return e.value(e.elements(), t.get(e.elements())), nil
 }
 
-func (e *tagEntry) value(_, count int, data []byte) Value {
+func (e *tagEntry) value(count int, data []byte) Value {
 	if e.tmpl != nil {
 		return Value{Handle: e.tmpl.Handle, Count: count, Data: data}
 	}
@@ -419,8 +638,10 @@ func (e *tagEntry) value(_, count int, data []byte) Value {
 	return Value{Type: t, Count: count, Data: data}
 }
 
-// Set replaces the whole value of a tag; the value's type and size must
-// be the tag's.
+// Set replaces the whole value of a tag, or of what an alias stands for; the
+// value's type and size must be the tag's. It is the controller's own doing:
+// neither the external access nor a constant binds it, and no check or OnWrite
+// is called.
 func (ts *TagServer) Set(name string, v Value) error {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
@@ -428,11 +649,50 @@ func (ts *TagServer) Set(name string, v Value) error {
 	if e == nil {
 		return fmt.Errorf("%w: no tag %q", ethernetip.ErrInvalidOption, name)
 	}
-	want := e.value(0, e.elements(), nil)
-	if v.Type != want.Type || v.Handle != want.Handle || len(v.Data) != len(e.data) {
-		return fmt.Errorf("%w: %s for tag %q of %s[%d]", ErrType, v, name, want.Type, e.elements())
+	n := e.elements()
+	want := e.value(n, nil)
+	if v.Type != want.Type || v.Handle != want.Handle || len(v.Data) != n*e.elemSize() {
+		return fmt.Errorf("%w: %s for tag %q of %s[%d]", ErrType, v, name, want.Type, n)
 	}
-	copy(e.data, v.Data)
+	t, _ := ts.resolve(e, nil, true) // as in Get
+	t.set(0, v.Data)
+	return nil
+}
+
+// SetAll sets several values in one step, in their order: a request sees all
+// of them or none. A name is one that [ParseTag] takes: a tag, an alias, an
+// element, a member or a bit, and a value of several elements begins there.
+// Any value that does not fit leaves all as they were. Like Set it is the
+// controller's own doing.
+//
+// A client that reads several tags still asks for each on its own: a call
+// between two of its reads gives it values from before and after.
+func (ts *TagServer) SetAll(values []TagWrite) error {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	targets := make([]target, len(values))
+	for i, w := range values {
+		tp, err := ParseTag(w.Tag)
+		if err != nil {
+			return err
+		}
+		of, rest, fail := ts.find(tp.Path)
+		var t target
+		if fail == nil {
+			t, fail = ts.resolve(of, rest, true)
+		}
+		if fail != nil || !t.takeBit(tp.Bit) {
+			return fmt.Errorf("%w: no tag %q", ethernetip.ErrInvalidOption, w.Tag)
+		}
+		v := w.Value
+		if v.Type != t.typ || v.Handle != t.handle || v.Count < 1 || v.Count > t.avail || len(v.Data) != v.Count*t.elemSize {
+			return fmt.Errorf("%w: %s for tag %q", ErrType, v, w.Tag)
+		}
+		targets[i] = t
+	}
+	for i, t := range targets {
+		t.set(0, values[i].Value.Data)
+	}
 	return nil
 }
 
@@ -449,14 +709,55 @@ func (ts *TagServer) Attach(s *server.Server) {
 
 // target is the part of a tag a path addresses.
 type target struct {
-	e        *tagEntry
-	off      int // octet offset in e.data
+	e        *tagEntry // that has the storage
+	off      int       // octet offset in e.data
 	elemSize int
 	avail    int // elements from off to the end of the addressed array
 	typ      cip.DataType
 	handle   uint16
-	bit      int // a BOOL member: its bit in the octet at off; -1 otherwise
+	tmpl     *Template // of a structure
+	bit      int       // a BOOL in a wider value: its bit in the octet at off; -1 otherwise
 	full     string
+	dims     int            // dimensions of an array that no index took
+	dimLen   [3]uint32      // their lengths, of BOOLs when bool32
+	bool32   bool           // an array of BOOL, kept as DWORDs
+	access   ExternalAccess // the least on the way to it
+	whole    ExternalAccess // and in it: that of a structure with all its members
+	constant bool
+}
+
+// takeBit goes on to a bit of an integer; bit -1 stays where it is. It
+// reports whether there is such a bit.
+func (t *target) takeBit(bit int) bool {
+	if bit < 0 {
+		return true
+	}
+	if t.dims > 0 || t.tmpl != nil || t.bit >= 0 || !t.typ.IsInteger() || bit >= 8*t.elemSize || t.avail < 1 {
+		return false
+	}
+	t.off, t.bit = t.off+bit/8, bit%8
+	t.typ, t.elemSize, t.avail = cip.TypeBOOL, 1, 1
+	return true
+}
+
+// get returns a copy of n elements.
+func (t *target) get(n int) []byte {
+	if t.bit >= 0 {
+		return []byte{(t.e.data[t.off] >> t.bit) & 1}
+	}
+	return slices.Clone(t.e.data[t.off : t.off+n*t.elemSize])
+}
+
+// set stores data at octet offset of the target.
+func (t *target) set(offset int, data []byte) {
+	switch {
+	case t.bit >= 0 && data[0] != 0:
+		t.e.data[t.off] |= 1 << t.bit
+	case t.bit >= 0:
+		t.e.data[t.off] &^= 1 << t.bit
+	default:
+		copy(t.e.data[t.off+offset:], data)
+	}
 }
 
 var (
@@ -467,54 +768,64 @@ var (
 	errAccess  = cip.Response{Status: cip.StatusPrivilegeViolation}
 )
 
-// resolve finds what path addresses, starting at entry e (instance
-// addressing) or at the symbol segments of path. ts.mu is held.
-func (ts *TagServer) resolve(e *tagEntry, path cip.Path) (target, *cip.Response) {
-	i := 0
+// find returns the tag whose name begins path, and the rest of path. ts.mu is
+// held.
+func (ts *TagServer) find(path cip.Path) (*tagEntry, cip.Path, *cip.Response) {
+	name, n := "", 1
+	if len(path) == 0 {
+		return nil, nil, &errBadPath
+	}
+	sym, ok := path[0].(cip.SymbolSegment)
+	if ok && strings.HasPrefix(strings.ToLower(sym.Name), "program:") {
+		if len(path) < 2 {
+			return nil, nil, &errBadPath
+		}
+		name, n = sym.Name+".", 2
+		sym, ok = path[1].(cip.SymbolSegment)
+	}
+	if !ok {
+		return nil, nil, &errBadPath
+	}
+	e := ts.tags[strings.ToLower(name+sym.Name)]
 	if e == nil {
-		if len(path) == 0 {
-			return target{}, &errBadPath
-		}
-		program := ""
-		sym, ok := path[0].(cip.SymbolSegment)
-		if !ok {
-			return target{}, &errBadPath
-		}
-		i = 1
-		if strings.HasPrefix(strings.ToLower(sym.Name), "program:") {
-			program = sym.Name
-			if len(path) < 2 {
-				return target{}, &errBadPath
-			}
-			if sym, ok = path[1].(cip.SymbolSegment); !ok {
-				return target{}, &errBadPath
-			}
-			i = 2
-		}
-		name := sym.Name
-		if program != "" {
-			name = program + "." + name
-		}
-		if e = ts.tags[strings.ToLower(name)]; e == nil {
+		return nil, nil, &errNoTag
+	}
+	return e, path[n:], nil
+}
+
+// resolve finds what path addresses in the tag e, through aliases to the
+// storage, with the access that is left on the way. What has no access is
+// refused, unless the controller itself (admin) asks. ts.mu is held.
+func (ts *TagServer) resolve(e *tagEntry, path cip.Path, admin bool) (target, *cip.Response) {
+	named, whole, bit := e, len(path) == 0, -1
+	t := target{access: AccessReadWrite, bit: -1}
+	for {
+		t.access, t.constant = max(t.access, e.access), t.constant || e.constant
+		if t.access == AccessNone && !admin {
 			return target{}, &errNoTag
 		}
+		if e.alias == nil {
+			break
+		}
+		if e.alias.bit >= 0 {
+			if len(path) > 0 {
+				return target{}, &errBadPath // nothing is below a bit
+			}
+			bit = e.alias.bit
+		}
+		path = slices.Concat(e.alias.path, path)
+		e = e.alias.of
 	}
-	if e.access == AccessNone {
-		return target{}, &errNoTag
-	}
-	t := target{e: e, elemSize: e.elemSize(), avail: e.elements(), bit: -1, full: e.name}
-	if e.program != "" {
-		t.full = e.program + "." + e.name
-	}
+	t.e, t.elemSize, t.avail, t.full = e, e.elemSize(), e.elements(), e.fullName()
 	if e.tmpl != nil {
 		t.handle = e.tmpl.Handle
 	} else {
-		t.typ = e.value(0, 0, nil).Type
+		t.typ = e.value(0, nil).Type
 	}
 	dims, dimLen := e.typ.Dims(), e.dims
 	tmpl := e.tmpl
 	bool32 := e.tmpl == nil && e.typ.Atomic() == cip.TypeBOOL && dims > 0
-	for i < len(path) {
+	for i := 0; i < len(path); {
 		// Indices of the current array.
 		var idx []uint32
 		for i < len(path) {
@@ -569,13 +880,20 @@ func (ts *TagServer) resolve(e *tagEntry, path cip.Path) (target, *cip.Response)
 		}
 		i++
 		var m *Member
+		access := AccessReadWrite
 		for k := range tmpl.Members {
 			if strings.EqualFold(tmpl.Members[k].Name, sym.Name) && !tmpl.Members[k].Hidden() {
 				m = &tmpl.Members[k]
+				if set := ts.members[tmpl.ID]; set != nil {
+					access = set[k]
+				}
 			}
 		}
 		if m == nil {
 			return t, &errNoTag
+		}
+		if t.access = max(t.access, access); t.access == AccessNone && !admin {
+			return t, &errAccess
 		}
 		t.off += int(m.Offset)
 		t.avail, t.handle, tmpl, bool32 = 1, 0, nil, false
@@ -587,8 +905,11 @@ func (ts *TagServer) resolve(e *tagEntry, path cip.Path) (target, *cip.Response)
 				return t, &errNoTag
 			}
 			t.typ, t.handle, t.elemSize = 0, tmpl.Handle, int(tmpl.Size)
-		case m.Type.Atomic() == cip.TypeBOOL && m.Type.Dims() == 0 && m.Info < 8:
-			t.typ, t.elemSize, t.bit = cip.TypeBOOL, 1, int(m.Info)
+		case m.Type.Atomic() == cip.TypeBOOL && m.Type.Dims() == 0:
+			// Bit 0 to 7 of a SINT host, and up to 31 from the start of a
+			// wider one (1756-PM020H, page 47), as Template.Decode reads it.
+			t.off += int(m.Info / 8)
+			t.typ, t.elemSize, t.bit = cip.TypeBOOL, 1, int(m.Info%8)
 		default:
 			t.typ, t.elemSize = m.Type.Atomic(), m.Type.Atomic().Size()
 		}
@@ -600,7 +921,47 @@ func (ts *TagServer) resolve(e *tagEntry, path cip.Path) (target, *cip.Response)
 			}
 		}
 	}
+	if t.tmpl = tmpl; dims > 0 {
+		t.dims, t.dimLen, t.bool32 = dims, dimLen, bool32
+	}
+	if !t.takeBit(bit) {
+		return t, &errBadPath
+	}
+	if t.whole = t.access; tmpl != nil {
+		// 1756-PM020H, page 33: a member of less access restricts the whole.
+		t.whole = max(t.whole, ts.whole[tmpl.ID])
+	}
+	if whole && named.alias != nil {
+		// An alias of an element is that element, not the rest of the array.
+		t.avail = min(t.avail, named.elements())
+	}
 	return t, nil
+}
+
+// left returns the access that a client has to a tag, which for an alias is
+// the least on the way to the storage. ts.mu is held.
+func (ts *TagServer) left(e *tagEntry) ExternalAccess {
+	if e.alias == nil {
+		return e.access
+	}
+	t, _ := ts.resolve(e, nil, true)
+	return t.access
+}
+
+// readable and writable say why an originator is refused, once a target is
+// resolved: a structure with a member of less access, or a constant.
+func (t *target) readable() *cip.Response {
+	if t.whole == AccessNone {
+		return &errAccess
+	}
+	return nil
+}
+
+func (t *target) writable() *cip.Response {
+	if t.whole != AccessReadWrite || t.constant {
+		return &errAccess
+	}
+	return nil
 }
 
 // limit returns the largest reply data of a request.
@@ -622,63 +983,93 @@ func (ts *TagServer) ServeSymbol(ctx context.Context, r *server.Request) cip.Res
 		// A program-scoped tag list: Program:X, then the Symbol object.
 		return ts.listTags(r)
 	}
-	return ts.serveTag(ctx, nil, r, r.Path)
+	return ts.serveTag(ctx, r, func() (target, *cip.Response) {
+		e, rest, fail := ts.find(r.Path)
+		if fail != nil {
+			return target{}, fail
+		}
+		return ts.resolve(e, rest, false)
+	})
 }
 
-func (ts *TagServer) serveTag(ctx context.Context, e *tagEntry, r *server.Request, path cip.Path) cip.Response {
+// serveTag serves the tag services. locate finds what the request addresses,
+// with ts.mu held; it is asked again after a check, during which the access
+// may have changed.
+func (ts *TagServer) serveTag(ctx context.Context, r *server.Request, locate func() (target, *cip.Response)) cip.Response {
 	switch r.Service {
 	case cip.ServiceReadTag, cip.ServiceReadTagFragmented:
-		ts.mu.RLock()
-		t, fail := ts.resolve(e, path)
-		check := ts.checkRd
-		ts.mu.RUnlock()
-		if fail != nil {
-			return *fail
-		}
-		if check != nil {
-			if st := check(t.full); st != cip.StatusSuccess {
-				return cip.Response{Status: st}
-			}
-			if ctx.Err() != nil {
-				// Allowed after the server closed or the request's
-				// connection ended: nothing is read.
-				return cip.Response{Status: cip.StatusDeviceStateConflict}
-			}
-		}
-		// The data is read as it is now, after the check. t stays valid
-		// without the lock: tags and templates are only ever added, and a
-		// tag's data is never reallocated. Only its access may have changed.
-		ts.mu.RLock()
-		defer ts.mu.RUnlock()
-		if t.e.access == AccessNone {
-			return errNoTag
-		}
-		return ts.read(t, r)
+		return ts.serveRead(ctx, r, locate)
 	case cip.ServiceWriteTag, cip.ServiceWriteTagFragmented, cip.ServiceReadModifyWriteTag:
-		ts.mu.Lock()
-		t, fail := ts.resolve(e, path)
-		f, check := ts.onWrite, ts.checkWr
-		var resp cip.Response
-		switch {
-		case fail != nil:
-			resp = *fail
-			ts.mu.Unlock()
-		case t.e.access == AccessReadOnly:
-			resp = errAccess
-			ts.mu.Unlock()
-		case check != nil:
-			resp = ts.checkedWrite(ctx, t, r, check)
-		default:
-			resp = ts.apply(t, r)
-			ts.mu.Unlock()
-		}
-		if resp.OK() && f != nil {
-			f(t.full)
-		}
-		return resp
+		return ts.serveWrite(ctx, r, locate)
 	default:
 		return cip.Response{Status: cip.StatusServiceNotSupported}
 	}
+}
+
+func (ts *TagServer) serveRead(ctx context.Context, r *server.Request, locate func() (target, *cip.Response)) cip.Response {
+	read := func() (target, cip.Response) {
+		t, fail := locate()
+		if fail == nil {
+			fail = t.readable()
+		}
+		if fail != nil {
+			return t, *fail
+		}
+		if ts.checkRd != nil {
+			return t, cip.Response{}
+		}
+		return t, ts.read(t, r)
+	}
+	ts.mu.RLock()
+	check, gen := ts.checkRd, ts.gen
+	t, resp := read()
+	ts.mu.RUnlock()
+	if check == nil || !resp.OK() {
+		return resp
+	}
+	if st := check(t.full); st != cip.StatusSuccess {
+		return cip.Response{Status: st}
+	}
+	ts.mu.RLock()
+	defer ts.mu.RUnlock()
+	if ctx.Err() != nil || ts.gen != gen {
+		// Allowed after the server closed or the request's connection ended,
+		// or for a database that is gone: nothing is read.
+		return cip.Response{Status: cip.StatusDeviceStateConflict}
+	}
+	// The data is read as it is now, after the check.
+	t, fail := locate()
+	if fail == nil {
+		fail = t.readable()
+	}
+	if fail != nil {
+		return *fail
+	}
+	return ts.read(t, r)
+}
+
+func (ts *TagServer) serveWrite(ctx context.Context, r *server.Request, locate func() (target, *cip.Response)) cip.Response {
+	ts.mu.Lock()
+	t, fail := locate()
+	if fail == nil {
+		fail = t.writable()
+	}
+	f, check := ts.onWrite, ts.checkWr
+	var resp cip.Response
+	switch {
+	case fail != nil:
+		resp = *fail
+		ts.mu.Unlock()
+	case check != nil:
+		resp = ts.checkedWrite(ctx, t, r, check, locate)
+	default:
+		resp = ts.apply(t, r)
+		ts.mu.Unlock()
+	}
+	if resp.OK() && f != nil {
+		f(t.full)
+	}
+	return resp
 }
 
 // apply applies a write request to t's tag. ts.mu is held.
@@ -695,8 +1086,8 @@ func (ts *TagServer) apply(t target, r *server.Request) cip.Response {
 // then applied to the tag as it is (a Read-Modify-Write to the current
 // value, a write to the elements it addresses, whole). ts.mu is held on
 // entry and released on return.
-func (ts *TagServer) checkedWrite(ctx context.Context, t target, r *server.Request, check func(context.Context, string, Value) cip.GeneralStatus) cip.Response {
-	live := t.e.data
+func (ts *TagServer) checkedWrite(ctx context.Context, t target, r *server.Request, check func(context.Context, string, Value) cip.GeneralStatus, locate func() (target, *cip.Response)) cip.Response {
+	live, gen := t.e.data, ts.gen
 	t.e.data = slices.Clone(live)
 	resp := ts.apply(t, r)
 	scratch := t.e.data
@@ -705,26 +1096,26 @@ func (ts *TagServer) checkedWrite(ctx context.Context, t target, r *server.Reque
 		ts.mu.Unlock()
 		return resp
 	}
-	v := t.e.value(0, t.e.elements(), scratch)
+	v := t.e.value(t.e.elements(), scratch)
 	ts.mu.Unlock()
 	if st := check(ctx, t.full, v); st != cip.StatusSuccess {
 		return cip.Response{Status: st}
 	}
-	if ctx.Err() != nil {
-		// Taken after the server closed or the request's connection
-		// ended: the write does not take effect.
-		return cip.Response{Status: cip.StatusDeviceStateConflict}
-	}
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
-	switch t.e.access {
-	case AccessNone:
-		return errNoTag
-	case AccessReadOnly:
-		return errAccess
-	default:
-		return ts.apply(t, r)
+	if ctx.Err() != nil || ts.gen != gen {
+		// Taken after the server closed or the request's connection ended,
+		// or for a database that is gone: the write does not take effect.
+		return cip.Response{Status: cip.StatusDeviceStateConflict}
 	}
+	t, fail := locate()
+	if fail == nil {
+		fail = t.writable()
+	}
+	if fail != nil {
+		return *fail
+	}
+	return ts.apply(t, r)
 }
 
 func appendTypeCode(b []byte, t target) []byte {
@@ -753,7 +1144,7 @@ func (ts *TagServer) read(t target, r *server.Request) cip.Response {
 		if count != 1 {
 			return errBeyond
 		}
-		data = []byte{(t.e.data[t.off] >> t.bit) & 1}
+		data = t.get(1)
 	} else {
 		data = t.e.data[t.off : t.off+count*t.elemSize]
 	}
@@ -804,11 +1195,7 @@ func (ts *TagServer) write(t target, r *server.Request) cip.Response {
 			return cip.Response{Status: cip.StatusNotEnoughData}
 		}
 		// Octets after the BOOL are ignored, as for the other types.
-		if data[0] != 0 {
-			t.e.data[t.off] |= 1 << t.bit
-		} else {
-			t.e.data[t.off] &^= 1 << t.bit
-		}
+		t.set(0, data)
 		return cip.Response{}
 	}
 	total := count * t.elemSize
@@ -824,16 +1211,15 @@ func (ts *TagServer) write(t target, r *server.Request) cip.Response {
 	if offset < 0 || offset > total-len(data) {
 		return cip.Response{Status: cip.StatusTooMuchData}
 	}
-	copy(t.e.data[t.off+offset:], data)
 	if t.typ == cip.TypeBOOL {
 		// A BOOL holds 0 or 1: a recorded Micro850 reads back 1 after a
 		// write of 0xFF (testdata/captures, unknown_micro850_honeypot).
+		data = slices.Clone(data)
 		for i := range data {
-			if b := &t.e.data[t.off+offset+i]; *b != 0 {
-				*b = 1
-			}
+			data[i] = min(data[i], 1)
 		}
 	}
+	t.set(offset, data)
 	return cip.Response{}
 }
 
@@ -862,7 +1248,7 @@ func (ts *TagServer) readModifyWrite(t target, data []byte) cip.Response {
 }
 
 // symbol attributes of the tag list.
-func (ts *TagServer) appendSymbol(b []byte, inst uint32, name string, typ SymbolType, dims [3]uint32, access ExternalAccess, attrs []uint16) []byte {
+func (ts *TagServer) appendSymbol(b []byte, inst uint32, name string, typ SymbolType, size int, dims [3]uint32, access ExternalAccess, attrs []uint16) []byte {
 	b = cip.AppendUint32(b, inst)
 	for _, a := range attrs {
 		switch a {
@@ -873,7 +1259,10 @@ func (ts *TagServer) appendSymbol(b []byte, inst uint32, name string, typ Symbol
 		case 3, 5, 6:
 			b = cip.AppendUint32(b, 0)
 		case 7:
-			b = cip.AppendUint16(b, 0)
+			// The octets of an element, 0 for an entry of the system, as
+			// recorded controllers give them (testdata/captures/README.md,
+			// "Tag lists and templates").
+			b = cip.AppendUint16(b, uint16(min(size, math.MaxUint16)))
 		case 8:
 			for _, d := range dims {
 				b = cip.AppendUint32(b, d)
@@ -928,26 +1317,27 @@ func (ts *TagServer) listTags(r *server.Request) cip.Response {
 		inst   uint32
 		name   string
 		typ    SymbolType
+		size   int
 		dims   [3]uint32
 		access ExternalAccess
 	}
 	var syms []sym
 	if program == "" {
 		for inst, p := range ts.progNames {
-			syms = append(syms, sym{inst, p, 0x1068, [3]uint32{}, AccessReadWrite})
+			syms = append(syms, sym{inst, p, 0x1068, 0, [3]uint32{}, AccessReadWrite})
 		}
 	} else if _, ok := ts.programs[strings.ToLower(program)]; !ok {
 		return errNoTag
 	}
 	for _, e := range ts.tags {
-		if strings.EqualFold(e.program, program) && e.access != AccessNone {
+		if access := ts.left(e); strings.EqualFold(e.program, program) && access != AccessNone {
 			typ := e.typ
 			if e.tmpl == nil && typ.Atomic() == cip.TypeBOOL && typ.Dims() > 0 {
 				// Logix lists a BOOL array as a DWORD array, its
 				// dimension in bits.
 				typ = NewAtomicType(cip.TypeDWORD, typ.Dims(), 0)
 			}
-			syms = append(syms, sym{e.inst, e.name, typ, e.dims, e.access})
+			syms = append(syms, sym{e.inst, e.name, typ, e.elemSize(), e.dims, access})
 		}
 	}
 	sort.Slice(syms, func(i, j int) bool { return syms[i].inst < syms[j].inst })
@@ -957,7 +1347,7 @@ func (ts *TagServer) listTags(r *server.Request) cip.Response {
 		if s.inst < start {
 			continue
 		}
-		next := ts.appendSymbol(nil, s.inst, s.name, s.typ, s.dims, s.access, attrs)
+		next := ts.appendSymbol(nil, s.inst, s.name, s.typ, s.size, s.dims, s.access, attrs)
 		if len(out)+len(next) > limit {
 			if len(out) == 0 {
 				return cip.Response{Status: cip.StatusReplyDataTooLarge}
@@ -985,7 +1375,13 @@ func (o *symbolObject) ServeCIP(ctx context.Context, r *server.Request) cip.Resp
 	if e == nil {
 		return errNoTag
 	}
-	return o.ts.serveTag(ctx, e, r, r.Rest)
+	return o.ts.serveTag(ctx, r, func() (target, *cip.Response) {
+		e := o.ts.byInst[r.Instance] // of the database as it is now
+		if e == nil {
+			return target{}, &errNoTag
+		}
+		return o.ts.resolve(e, r.Rest, false)
+	})
 }
 
 // templateObject is the Template object.
@@ -1078,6 +1474,8 @@ func (o *programNameObject) ServeCIP(_ context.Context, r *server.Request) cip.R
 	if r.Service != cip.ServiceGetAttributesAll {
 		return cip.Response{Status: cip.StatusServiceNotSupported}
 	}
+	o.ts.mu.RLock()
+	defer o.ts.mu.RUnlock()
 	b, _ := cip.AppendString(nil, o.ts.programName)
 	return cip.Response{Data: b}
 }

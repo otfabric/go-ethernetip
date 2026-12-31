@@ -191,13 +191,13 @@ What M2 does not do, open and not covered by any figure:
 | A write through an alias | What it needs is not established, so none is generated | — |
 | Layout of a data type from a project alone | An L5X file has no offsets | Point 12, as a simulation |
 
-**M3**
+**M3**, started on 2026-12-31
 
 11. Emulation: aliases, access by member, constants, several values
     together, a database replaced (L11). Also the octets of an element in
-    the tag list (Symbol attribute 7), which recorded controllers give and
-    the emulation answers with 0. The bit position of a BOOL tag and a
-    member by its number only if a client needs them
+    the tag list (Symbol attribute 7), which recorded controllers give.
+    In v0.24.0. Left out: the bit position of a BOOL tag and a member by
+    its number, which no client has needed so far
     ([recorded gaps](GAP-ANALYSIS.md#7-what-wireshark-dissects-and-the-library-does-not)).
 12. Twin: project, simulated layout, scenarios, clock (L12).
 13. Faults: refused, late, lost answer, connection lost, restart, a

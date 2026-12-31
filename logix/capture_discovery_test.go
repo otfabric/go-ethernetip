@@ -518,9 +518,9 @@ func TestCaptureDownloadScope(t *testing.T) {
 }
 
 // The emulation answers the recorded tag list requests: the same names,
-// types and dimensions as the controller for the tags it can hold. Attribute
-// 7, the octets of an element, is 0 in the emulation, and a BOOL has no bit
-// position there (docs/LIMITATIONS.md).
+// types and dimensions as the controller for the tags it can hold. The
+// octets of an element too (attribute 7); a BOOL has no bit position in the
+// emulation (docs/LIMITATIONS.md).
 func TestCaptureTagServerLists(t *testing.T) {
 	r := recording(t, "logix-discovery")
 	c := discovery(t, r)
@@ -578,7 +578,7 @@ func TestCaptureTagServerLists(t *testing.T) {
 			if typ&0xFF == uint16(cip.TypeBOOL) {
 				typ &^= 0x0700
 			}
-			if !ok || g.typ != typ || g.dims != s.dims || g.size != 0 {
+			if !ok || g.typ != typ || g.dims != s.dims || g.size != s.size {
 				t.Errorf("%s: the emulation answers %+v, the controller %+v", s.name, g, s)
 			}
 			held--
