@@ -422,7 +422,11 @@ func TestIOConnectionTimes(t *testing.T) {
 				id := open().TOConnID
 				time.Sleep(tc.first - time.Nanosecond)
 				alive(1, "just before the first timeout")
-				for i, d := range b.io.take() {
+				sent := b.io.take()
+				if want := int(tc.first / (50 * time.Millisecond)); len(sent) != want {
+					t.Fatalf("%d datagrams before the first timeout, want %d", len(sent), want)
+				}
+				for i, d := range sent {
 					if at := d.at.Sub(began); d.msg.ConnID != id || d.to != netip.MustParseAddrPort("10.0.0.1:2222") ||
 						at != time.Duration(i)*50*time.Millisecond || d.msg.EncapSeq != uint32(i+1) {
 						t.Fatalf("datagram %d at %v: connection %#x to %v, sequence %d", i, at, d.msg.ConnID, d.to, d.msg.EncapSeq)

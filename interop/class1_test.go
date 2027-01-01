@@ -134,7 +134,9 @@ func TestListenOnlyOfReferenceToGo(t *testing.T) {
 	}
 	t.Run("WithoutOwner", func(t *testing.T) {
 		record(t, "Forward_Open refusal (listen-only without owner)", "ref->go", name, "")
-		if r := listen("200"); r.obj("forwardOpen").num("status") == 0 && r.obj("forwardOpen")["refused"] != true {
+		r := listen("200")
+		fo := r.obj("forwardOpen")
+		if ext, _ := fo["extendedStatus"].([]any); !r.ok() || fo.num("status") != 1 || len(ext) == 0 || ext[0].(float64) != 0x0119 {
 			t.Fatalf("%v", r)
 		}
 	})
@@ -143,7 +145,9 @@ func TestListenOnlyOfReferenceToGo(t *testing.T) {
 		out := strings.Repeat("d4", 32)
 		owner := make(chan result, 1)
 		go func() {
-			owner <- client(t, img, "io", "--host", host, "--config", "151", "--output", "150", "--input", "100",
+			r := result{}
+			defer func() { owner <- r }() // also when client ends this goroutine
+			r = client(t, img, "io", "--host", host, "--config", "151", "--output", "150", "--input", "100",
 				"--output-size", "32", "--input-size", "32", "--rpi-ms", "50", "--duration-ms", "12000", "--output-data", out, "--multicast")
 		}()
 		var r result

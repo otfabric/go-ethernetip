@@ -71,12 +71,21 @@ func TestLateInputOfTheConnectionBefore(t *testing.T) {
 	send(second.TOConnID, 1, 0x22)
 	// The endpoint takes the datagrams in their order: the late one was
 	// there before the input.
-	if got := <-inputs; !bytes.Equal(got, want) {
+	input := func() []byte {
+		select {
+		case d := <-inputs:
+			return d
+		case <-time.After(10 * time.Second):
+			t.Fatalf("no input; %+v", io.Stats())
+			return nil
+		}
+	}
+	if got := input(); !bytes.Equal(got, want) {
 		t.Fatalf("input % X, want the new connection's", got)
 	}
 	send(first.TOConnID, 1001, 0xEE)
 	send(second.TOConnID, 2, 0x22)
-	<-inputs
+	input()
 	if got, _, _ := io.Input(); !bytes.Equal(got, want) || len(inputs) != 0 || io.Stats().Received != 2 {
 		t.Errorf("input % X, %d more, %+v", got, len(inputs), io.Stats())
 	}

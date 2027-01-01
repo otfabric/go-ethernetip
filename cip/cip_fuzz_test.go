@@ -163,7 +163,11 @@ func FuzzDecodeUnconnectedSend(f *testing.F) {
 			return
 		}
 		enc, err := u.Encode()
-		if tooLong(err, u.Request.Path) || tooLong(err, u.Route) || errors.Is(err, cip.ErrTooLarge) && len(b) > 0xFFFF {
+		if tooLong(err, u.Request.Path) || tooLong(err, u.Route) {
+			return
+		}
+		// The encoder can write a path with more octets than it was read from.
+		if req, reqErr := u.Request.Encode(); errors.Is(err, cip.ErrTooLarge) && reqErr == nil && len(req) > 0xFFFF {
 			return
 		}
 		if err != nil {
