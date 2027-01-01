@@ -349,7 +349,7 @@ func (a *assembler) udp(num int, ts time.Time, src, dst string, t []byte) error 
 	}
 	sport, dport := binary.BigEndian.Uint16(t[0:2]), binary.BigEndian.Uint16(t[2:4])
 	n := int(binary.BigEndian.Uint16(t[4:6]))
-	if n < 8 || n > len(t) {
+	if n <= 8 || n > len(t) { // n is 8 for a datagram without data: no message
 		return nil
 	}
 	payload := t[8:n]

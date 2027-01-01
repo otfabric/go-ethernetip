@@ -18,6 +18,9 @@ func FuzzRead(f *testing.F) {
 		frame{src: srv, dst: cli, sport: ExplicitPort, dport: 4000, seq: 500, flags: 0x18, payload: rep},
 	))
 	f.Add(pcap(udp))
+	empty := udp
+	empty.payload = nil
+	f.Add(pcap(empty)) // a datagram without data is no message
 	f.Add(pcapng(udp.bytes(), 6))
 	f.Add([]byte{})
 	f.Fuzz(func(t *testing.T, b []byte) {

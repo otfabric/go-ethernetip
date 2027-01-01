@@ -3,6 +3,8 @@
 package cip_test
 
 import (
+	"bytes"
+	"errors"
 	"reflect"
 	"testing"
 	"unicode/utf8"
@@ -18,12 +20,18 @@ func FuzzDecodeForwardClose(f *testing.F) {
 		}
 		f.Add(b)
 	}
+	// The largest path, 255 words, with a symbol in the short form (0x61): the
+	// encoder writes the ANSI extended form, which is 2 octets longer.
+	f.Add(append([]byte{5, 1, 1, 0, 2, 0, 3, 0, 0, 0, 255, 0, 0x61, 'A'}, bytes.Repeat([]byte{0x24, 1}, 254)...))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		v, err := cip.DecodeForwardClose(b)
 		if err != nil {
 			return
 		}
 		enc, err := v.Encode()
+		if p, perr := v.Path.Encode(); errors.Is(err, cip.ErrTooLarge) && perr == nil && len(p) > 2*255 {
+			return
+		}
 		if err != nil {
 			t.Fatalf("%+v does not encode: %v", v, err)
 		}

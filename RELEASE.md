@@ -74,6 +74,10 @@ What a program may notice, and the compiler does not tell:
   same time, from a callback, and past the bound.
 - [API.md](API.md#conventions) states that an interface which applications
   implement gets no further method.
+- Two findings of the scheduled fuzzing of 2027-01-01: the capture reader of
+  the tests took a UDP datagram without data for a message, and
+  `FuzzDecodeForwardClose` did not allow for the largest path, which can be 2
+  octets longer when it is encoded again. The library was not at fault.
 
 ---
 
