@@ -45,7 +45,7 @@ the number of bits. `Bool(i)` of a DWORD value is bit i.
 them, and `Template` beyond 65536 Read Template replies for one
 definition, as a fragmented read does: `WithMaxTagListReplies`,
 `WithMaxTagListData` and `WithMaxTemplateReplies` raise or lower these
-bounds (a value below 1 keeps the default).
+bounds (a value below 1 is an error).
 
 ### Go types for tags
 

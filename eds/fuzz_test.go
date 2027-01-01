@@ -3,8 +3,11 @@
 package eds
 
 import (
+	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -36,6 +39,9 @@ func FuzzParse(f *testing.F) {
 	f.Fuzz(func(t *testing.T, s string) {
 		file, err := ParseString(s)
 		if err != nil {
+			if !errors.Is(err, ErrSyntax) || errors.Is(err, ErrInvalid) {
+				t.Fatalf("Parse: %v", err)
+			}
 			return
 		}
 		out := file.Format()
@@ -49,16 +55,30 @@ func FuzzParse(f *testing.F) {
 		if out2 := again.Format(); out2 != out {
 			t.Fatalf("Format is not stable:\n%q\n%q", out, out2)
 		}
-		Validate(file)
-		_, _ = file.Device()
-		_, _ = file.Params()
-		_, _ = file.Assemblies()
-		if cs, err := file.Connections(); err == nil {
-			for _, c := range cs {
-				c.Classes()
+		// What Validate finds no error in, the views read and the generator
+		// makes code of.
+		valid := !slices.ContainsFunc(Validate(file), func(i Issue) bool { return i.Severity == Error })
+		usable := func(what string, err error) {
+			if err != nil && (valid || !errors.Is(err, ErrInvalid)) {
+				t.Fatalf("%s: %v, and no error of Validate is %t\n%q", what, err, valid, s)
 			}
 		}
-		_, _ = GenerateGo(file, GenerateOptions{})
+		_, err = file.Device()
+		usable("Device", err)
+		_, err = file.Params()
+		usable("Params", err)
+		_, err = file.Assemblies()
+		usable("Assemblies", err)
+		cs, err := file.Connections()
+		usable("Connections", err)
+		for _, c := range cs {
+			c.Classes()
+		}
+		src, err := GenerateGo(file, GenerateOptions{})
+		usable("GenerateGo", err)
+		if again, err2 := GenerateGo(file, GenerateOptions{}); !bytes.Equal(src, again) || (err == nil) != (err2 == nil) {
+			t.Fatalf("other code for the same file\n%q", s)
+		}
 	})
 }
 

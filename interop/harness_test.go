@@ -26,6 +26,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -231,11 +232,16 @@ func stopAll() {
 	}
 }
 
+var containers atomic.Int64 // started by this run
+
 // startServer starts a server container and waits for its "ready" event.
 // extra are docker run options before the image; args the command.
 func startServer(t *testing.T, img string, extra []string, args ...string) *container {
 	t.Helper()
-	name := fmt.Sprintf("eip-%s-%d", strings.NewReplacer("/", "-", ":", "-", ".", "-", "@", "-").Replace(filepath.Base(img)), time.Now().UnixNano())
+	// The network's name is unique to the run, the count to the container: two tests read the
+	// same time from a clock of microseconds.
+	name := fmt.Sprintf("eip-%s-%s-%d", strings.NewReplacer("/", "-", ":", "-", ".", "-", "@", "-").Replace(filepath.Base(img)),
+		strings.TrimPrefix(network, "ethernetip-interop-"), containers.Add(1))
 	run := append([]string{"run", "-d", "--rm", "--name", name, "--network", network, "--label", "ethernetip-interop.run=1"}, extra...)
 	run = append(append(run, img), args...)
 	if _, err := dockerOut(run...); err != nil {

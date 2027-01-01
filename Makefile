@@ -44,13 +44,10 @@ build: ## Build the examples into ./bin
 	done
 
 # The self-contained examples: each starts both sides and exits by itself.
-RUN_EXAMPLES := quickstart io logix eds
 
-examples: ## Run the self-contained examples (each must exit successfully)
-	@for e in $(RUN_EXAMPLES); do \
-		echo "Running example $$e"; \
-		go run ./examples/$$e >/dev/null || { echo "example $$e failed"; exit 1; }; \
-	done
+examples: ## Run the self-contained examples and compare what they print (examples/examples_test.go)
+	@echo "Running examples"
+	@go test -count=1 ./examples
 
 fmt: ## Format Go code with the gofmt of the Go version in go.mod (what CI uses)
 	@echo "Running gofmt (go$(GO_MOD_VERSION))"

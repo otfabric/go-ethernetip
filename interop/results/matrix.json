@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-30T14:49:05Z",
+  "generated": "2027-01-01T16:42:40Z",
   "images": {
     "cbsigma": "{\"adapter\":\"cbsigma\",\"adapterVersion\":\"v0.11.0\",\"contract\":\"1.1\",\"upstream\":\"cB-Sigma/enip\",\"upstreamRevision\":\"49d9fb246a82c8d3cd2d54e31a93b9b12ed642ef\",\"upstreamVersion\":\"0.2.1\"}",
     "cpppo": "{\"adapter\": \"cpppo\", \"adapterVersion\": \"v0.11.0\", \"contract\": \"1.1\", \"upstream\": \"cpppo\", \"upstreamRevision\": \"88b20c22c9fed40cc19ef8e8d88534906348f06a\", \"upstreamVersion\": \"6.1.0\"}",
@@ -33,6 +33,22 @@
   },
   "rows": [
     {
+      "feature": "Class 1 I/O, exclusive owner, point-to-point",
+      "direction": "go-\u003eref",
+      "reference": "cbsigma",
+      "status": "pass",
+      "test": "TestGoScannerToReferenceTargets/cbsigma/Class_1_I/O,_exclusive_owner,_point-to-point",
+      "note": "opened, closed and opened again; the data that it consumes is not compared (enip has no call for it), only that it keeps the connection, which it ends without O-\u003eT packets"
+    },
+    {
+      "feature": "Class 1 I/O, input only (heartbeat O-\u003eT)",
+      "direction": "go-\u003eref",
+      "reference": "cbsigma",
+      "status": "n/a",
+      "test": "",
+      "note": "the server declares no inputOnly"
+    },
+    {
       "feature": "Class 3 connected explicit messaging",
       "direction": "go-\u003eref",
       "reference": "cbsigma",
@@ -52,6 +68,14 @@
       "reference": "cbsigma",
       "status": "pass",
       "test": "TestGoClientToReferenceServers/cbsigma/logix-engineering/Class_3_connected_explicit_messaging"
+    },
+    {
+      "feature": "Forward_Open refusal (connection size)",
+      "direction": "go-\u003eref",
+      "reference": "cbsigma",
+      "status": "pass",
+      "test": "TestGoScannerToReferenceTargets/cbsigma/Forward_Open_refusal_(connection_size)",
+      "note": "O-\u003eT and T-\u003eO, each one octet short"
     },
     {
       "feature": "Get_Attribute_Single",
@@ -94,6 +118,13 @@
       "reference": "cbsigma",
       "status": "pass",
       "test": "TestGoClientToReferenceServers/cbsigma/logix-engineering/Get_Attributes_All_(Identity)"
+    },
+    {
+      "feature": "Large_Forward_Open",
+      "direction": "go-\u003eref",
+      "reference": "cbsigma",
+      "status": "pass",
+      "test": "TestGoScannerToReferenceTargets/cbsigma/Large_Forward_Open"
     },
     {
       "feature": "ListIdentity (TCP)",
@@ -659,7 +690,7 @@
       "reference": "cpppo",
       "status": "n/a",
       "test": "",
-      "note": "cpppo has no implicit messaging"
+      "note": "cpppo's target has input-only connections only, and the fixture that it serves has no point for one"
     },
     {
       "feature": "Class 3 connected explicit messaging",
@@ -727,7 +758,7 @@
       "reference": "cpppo",
       "status": "n/a",
       "test": "",
-      "note": "cpppo 5.2.5 rejects service 0x4E: it answers SendRRData with encapsulation status 0x0008"
+      "note": "cpppo has no service 0x4E: it answers SendRRData with encapsulation status 0x0008"
     },
     {
       "feature": "Logix several tags, one outcome each",
@@ -743,7 +774,7 @@
       "reference": "cpppo",
       "status": "n/a",
       "test": "",
-      "note": "cpppo's simulator has no structure templates"
+      "note": "the fixture that cpppo serves has no structures"
     },
     {
       "feature": "Logix tag as a Go type",
@@ -754,12 +785,12 @@
       "note": "WithoutChangeCheck: cpppo's class 0xAC answers without the number of attributes"
     },
     {
-      "feature": "Logix tag list (0x55) and LogixDriver open",
+      "feature": "Logix tag list (0x55)",
       "direction": "go-\u003eref",
       "reference": "cpppo",
-      "status": "n/a",
-      "test": "",
-      "note": "cpppo has no Symbol object tag list"
+      "status": "pass",
+      "test": "TestGoClientCpppo/TagList",
+      "note": "with the tags Assembly100 and Assembly150, which cpppo has for the assemblies of the fixture"
     },
     {
       "feature": "Multiple Service Packet",
@@ -774,7 +805,15 @@
       "reference": "cpppo",
       "status": "n/a",
       "test": "",
-      "note": "cpppo has no implicit messaging"
+      "note": "cpppo's scanner opens input-only connections only"
+    },
+    {
+      "feature": "Class 1 I/O, input only (heartbeat O-\u003eT)",
+      "direction": "ref-\u003ego",
+      "reference": "cpppo",
+      "status": "pass",
+      "test": "TestCpppoToGo/InputOnly",
+      "note": "cpppo's implicit scanner with its InputOnly profile"
     },
     {
       "feature": "Get_Attribute_Single",
@@ -864,6 +903,14 @@
       "test": "TestReferenceClientsToGo/eeip/Class_1_I/O,_input_only_(heartbeat_O-\u003eT)"
     },
     {
+      "feature": "Class 1 I/O, listen-only (multicast, next to its owner)",
+      "direction": "ref-\u003ego",
+      "reference": "eeip",
+      "status": "pass",
+      "test": "TestListenOnlyOfReferenceToGo/NextToItsOwner",
+      "note": "the owner is another EEIP.NET process; both have the data that the owner sends, echoed by the target"
+    },
+    {
       "feature": "Class 3 connected explicit messaging",
       "direction": "ref-\u003ego",
       "reference": "eeip",
@@ -884,6 +931,13 @@
       "reference": "eeip",
       "status": "pass",
       "test": "TestReferenceClientsToGo/eeip/Forward_Open_refusal_(connection_size)"
+    },
+    {
+      "feature": "Forward_Open refusal (listen-only without owner)",
+      "direction": "ref-\u003ego",
+      "reference": "eeip",
+      "status": "pass",
+      "test": "TestListenOnlyOfReferenceToGo/WithoutOwner"
     },
     {
       "feature": "Get_Attribute_Single",
@@ -1691,6 +1745,21 @@
       "note": "the adapter has no set-attribute operation"
     },
     {
+      "feature": "Class 1 I/O, exclusive owner, point-to-point",
+      "direction": "go-\u003eref",
+      "reference": "gologix",
+      "status": "pass",
+      "test": "TestGoScannerToReferenceTargets/gologix/Class_1_I/O,_exclusive_owner,_point-to-point",
+      "note": "opened, closed and opened again with other data"
+    },
+    {
+      "feature": "Class 1 I/O, input only (heartbeat O-\u003eT)",
+      "direction": "go-\u003eref",
+      "reference": "gologix",
+      "status": "pass",
+      "test": "TestGoScannerToReferenceTargets/gologix/Class_1_I/O,_input_only_(heartbeat_O-\u003eT)"
+    },
+    {
       "feature": "Class 3 connected explicit messaging",
       "direction": "go-\u003eref",
       "reference": "gologix",
@@ -1705,6 +1774,14 @@
       "status": "n/a",
       "test": "",
       "note": "the server declares no getAttributeSingle"
+    },
+    {
+      "feature": "Forward_Open refusal (connection size)",
+      "direction": "go-\u003eref",
+      "reference": "gologix",
+      "status": "n/a",
+      "test": "",
+      "note": "reference limitation: gologix does not check the sizes"
     },
     {
       "feature": "Get_Attribute_Single",
@@ -1735,6 +1812,14 @@
       "reference": "gologix",
       "status": "pass",
       "test": "TestGoClientToReferenceServers/gologix/adapter/Get_Attributes_All_(Identity)"
+    },
+    {
+      "feature": "Large_Forward_Open",
+      "direction": "go-\u003eref",
+      "reference": "gologix",
+      "status": "n/a",
+      "test": "",
+      "note": "reference limitation: gologix accepts it and produces no data"
     },
     {
       "feature": "ListIdentity (TCP)",

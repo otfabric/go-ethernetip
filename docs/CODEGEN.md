@@ -18,8 +18,8 @@ Machine-readable sources investigated: eds_pie's `ethernetip_lib.json`,
 grammar and class codes, used to cross-check class codes), ODVA's CIP
 Identification and CIP Security JSON schemas (registration and terms
 required, no licence for redistribution: not used), Rockwell's L5X export
-format (documented in a public manual, no XSD published: not used; the
-Logix data model comes from the tag services themselves). No
+format (documented in a public manual; [package `l5x`](#tags-from-logix-projects)
+reads it, and no part of Rockwell's schema is copied). No
 machine-readable CIP object library with a redistributable licence exists;
 the catalog is the curated alternative.
 

@@ -21,7 +21,7 @@ Thank you for your interest in contributing to `go-ethernetip`!
 - `make fmt` and `make fmt-check` run the gofmt of the Go version in go.mod, which Go downloads (`GOTOOLCHAIN`) on first use
 
 ```sh
-make check        # everything CI checks
+make check        # the gate before a push; CI adds interop, fuzz, 32-bit and other systems
 make test         # tests with the race detector
 make coverage-check
 make fuzz         # FUZZTIME=30s per target by default
@@ -32,6 +32,9 @@ make interop      # needs Docker
 # One reference only, or another build of an image
 ETHERNETIP_INTEROP_ADAPTERS=cpppo make interop
 ETHERNETIP_INTEROP_CPPPO_IMAGE=ghcr.io/otfabric/ethernetip-interop-cpppo:dev make interop
+
+# Against the last released version, built from the module proxy (no Docker; part of make interop)
+go test -tags interop -v ./interop/previous
 
 # Against the latest published go-ethernetip (the Self-interop workflow, run by hand)
 ETHERNETIP_INTEROP_ADAPTERS=otfabric ETHERNETIP_INTEROP_OTFABRIC_IMAGE=ghcr.io/otfabric/ethernetip-interop-otfabric:latest make interop

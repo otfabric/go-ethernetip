@@ -396,6 +396,8 @@ func TestRegisterSessionAfterDisconnect(t *testing.T) {
 		t.Fatalf("%d sessions, the source holds %+v after the connection ended; want 0, one TCP place", sessions, held1)
 	}
 	// It is refused as a decision returned too late is, and at no limit.
+	// Disconnect gives the place back before the connection's goroutine reports it.
+	waitFor(t, "refusal", func() bool { return len(ev.of(EventSessionRefused)) > 0 })
 	if e := ev.of(EventSessionRefused); len(e) != 1 || !errors.Is(e[0].Err, ErrDecisionEnded) || len(ev.of(EventLimit)) != 0 {
 		t.Fatalf("refusals %+v, limits %+v; want one, ErrDecisionEnded, and none", e, ev.of(EventLimit))
 	}

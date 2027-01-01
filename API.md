@@ -249,7 +249,7 @@ not changed by any function here. See [docs/SNAPSHOT.md](docs/SNAPSHOT.md).
 `IdentityItem`, `ServiceItem`, `SequencedAddress`, `ConnectedAddress`.
 
 `implicit`: `Message`, `Decode`, `Payload`, `AppendPayload`, `SplitPayload`,
-`Format`, `SeqNewer`; `Listen`/`ListenConn` → `*Endpoint` (`Open` →
+`Format`, `SeqNewer`; `Listen`/`ListenConn` → `*Endpoint` (`WithMulticastInterface`; `Open` →
 `*Connection`, `LocalAddr`, `Consumes`, `Stats` → `EndpointStats`, `Close`, `Shutdown`);
 `Conn` (`ReadFromUDPAddrPort`, `WriteToUDPAddrPort`, `LocalAddr`, `Close`)
 and `MulticastConn` (`JoinGroup`, `LeaveGroup`, `SetMulticastInterface`),

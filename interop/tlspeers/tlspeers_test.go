@@ -80,6 +80,22 @@ func tool(t *testing.T, name string) string {
 	return ""
 }
 
+// openSSL returns the path of openssl, or ends the test: macOS has LibreSSL by that name,
+// which knows neither -verify_ip nor an address with -accept.
+func openSSL(t *testing.T) string {
+	t.Helper()
+	p := tool(t, "openssl")
+	out, err := exec.Command(p, "version").Output()
+	if err == nil && strings.HasPrefix(string(out), "OpenSSL ") {
+		return p
+	}
+	if os.Getenv(requireTLSPeers) != "" {
+		t.Fatalf("%s is set: %s is %q, not OpenSSL (%v)", requireTLSPeers, p, out, err)
+	}
+	t.Skipf("%s is %q, not OpenSSL (%v)", p, out, err)
+	return ""
+}
+
 func ctxT(t *testing.T) context.Context {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	t.Cleanup(cancel)
@@ -287,7 +303,7 @@ func cipOf(t *testing.T, pkt encap.Packet) []byte {
 // of the product name) and UnRegisterSession, built here, to the library's
 // server, which sees the client's certificate as verified.
 func TestOpenSSLClient(t *testing.T) {
-	openssl := tool(t, "openssl")
+	openssl := openSSL(t)
 	for _, v := range versions {
 		t.Run(v.name, func(t *testing.T) {
 			p := newPKI(t)
@@ -359,7 +375,7 @@ func freePort(t *testing.T) string {
 // client sees OpenSSL's certificate as verified, and refuses a server it
 // does not trust with a typed fact.
 func TestOpenSSLServer(t *testing.T) {
-	openssl := tool(t, "openssl")
+	openssl := openSSL(t)
 	for _, v := range versions {
 		t.Run(v.name, func(t *testing.T) {
 			p := newPKI(t)
