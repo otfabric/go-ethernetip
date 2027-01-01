@@ -159,6 +159,12 @@ func TestListenOnlyOfReferenceToGo(t *testing.T) {
 		if !r.ok() || r.obj("forwardOpen").num("status") != 0 || r.num("received") < 10 || r.str("lastInput") != out {
 			t.Errorf("listen-only: %v", r)
 		}
+		if to, _ := r["timedOut"].(bool); to {
+			t.Errorf("listen-only timed out: %v", r)
+		}
+		if fc := r.obj("forwardClose"); fc.num("status") != 0 || fc["error"] != nil {
+			t.Errorf("Forward_Close of the listener: %v", r)
+		}
 		checkIO(t, <-owner, out) // closing the listener did not end it
 	})
 }

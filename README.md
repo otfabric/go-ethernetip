@@ -431,11 +431,15 @@ NAT).
 
 `ETHERNETIP_INTEROP_ADAPTERS=cpppo` runs one reference only.
 
+`interop/previous` runs this commit against the last released go-ethernetip, as
+originator and as target, on every pull request. It builds that version from the
+module proxy, so it always is the last one.
+
 The Self-interop workflow, run by hand, runs a commit against the latest
 published go-ethernetip (`ethernetip-interop-otfabric:latest`), as a client and a
-server of the generic tests. It finds a change on the wire that breaks an earlier
+server of the generic tests. Both find a change on the wire that breaks an earlier
 release. A pass is not independent verification: it is go-ethernetip on both
-sides, and its results are not in the coverage matrix.
+sides, and the results are not in the coverage matrix.
 
 The [coverage matrix](INTEROPERABILITY.md#interop-matrix) lists each
 feature per reference and direction, with the features a reference does

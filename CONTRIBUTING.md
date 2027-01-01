@@ -33,6 +33,9 @@ make interop      # needs Docker
 ETHERNETIP_INTEROP_ADAPTERS=cpppo make interop
 ETHERNETIP_INTEROP_CPPPO_IMAGE=ghcr.io/otfabric/ethernetip-interop-cpppo:dev make interop
 
+# Against the last released version, built from the module proxy (no Docker; part of make interop)
+go test -tags interop -v ./interop/previous
+
 # Against the latest published go-ethernetip (the Self-interop workflow, run by hand)
 ETHERNETIP_INTEROP_ADAPTERS=otfabric ETHERNETIP_INTEROP_OTFABRIC_IMAGE=ghcr.io/otfabric/ethernetip-interop-otfabric:latest make interop
 ```
