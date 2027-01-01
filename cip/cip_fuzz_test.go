@@ -4,6 +4,7 @@ package cip_test
 
 import (
 	"bytes"
+	"errors"
 	"reflect"
 	"testing"
 
@@ -45,6 +46,14 @@ func FuzzDecodePath(f *testing.F) {
 	})
 }
 
+// tooLong tells whether err is that p, decoded from a path of at most 255
+// words, is longer when it is encoded: a symbol in the short form (0x61) is
+// written in the ANSI extended form, which has 2 octets more.
+func tooLong(err error, p cip.Path) bool {
+	b, perr := p.Encode()
+	return errors.Is(err, cip.ErrTooLarge) && perr == nil && len(b) > 2*255
+}
+
 func FuzzDecodeRequest(f *testing.F) {
 	f.Add(unhex(f, "0E 03 20 01 24 01 30 07"))
 	f.Add(unhex(f, "4C 03 91 03 546167 00 0100"))
@@ -56,10 +65,11 @@ func FuzzDecodeRequest(f *testing.F) {
 		}
 		_ = r.String()
 		enc, err := r.Encode()
-		if err != nil {
-			// A decoded path can use encodings the encoder refuses
-			// (32-bit class); it must still not panic.
+		if tooLong(err, r.Path) {
 			return
+		}
+		if err != nil {
+			t.Fatalf("%+v does not encode: %v", r, err)
 		}
 		r2, err := cip.DecodeRequest(enc)
 		if err != nil {
@@ -128,8 +138,11 @@ func FuzzDecodeForwardOpen(f *testing.F) {
 			return
 		}
 		enc, err := fo.Encode()
+		if tooLong(err, fo.Path) {
+			return
+		}
 		if err != nil {
-			return // e.g. a 32-bit class segment in the path
+			t.Fatalf("%+v does not encode: %v", fo, err)
 		}
 		fo2, err := cip.DecodeForwardOpen(enc, large)
 		if err != nil {
@@ -150,8 +163,11 @@ func FuzzDecodeUnconnectedSend(f *testing.F) {
 			return
 		}
 		enc, err := u.Encode()
-		if err != nil {
+		if tooLong(err, u.Request.Path) || tooLong(err, u.Route) || errors.Is(err, cip.ErrTooLarge) && len(b) > 0xFFFF {
 			return
+		}
+		if err != nil {
+			t.Fatalf("%+v does not encode: %v", u, err)
 		}
 		u2, err := cip.DecodeUnconnectedSend(enc)
 		if err != nil {
