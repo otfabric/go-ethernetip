@@ -44,7 +44,10 @@ func main() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	route, _ := cip.ParseRoute("1/0")
+	route, err := cip.ParseRoute("1/0")
+	if err != nil {
+		log.Fatal(err)
+	}
 	c, err := client.Dial(ctx, addr, client.WithRoute(route))
 	if err != nil {
 		log.Fatal(err)

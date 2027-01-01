@@ -905,13 +905,17 @@ ParsePath parses the text form of a path:
   - "@class/instance\[/attribute]", numbers decimal or 0x-prefixed hex, "@4/100/3", "@0x04/0x64/3";
   - the hex octets of a padded EPATH, "20 04 24 64 30 03" (spaces optional).
 
+A decimal number with a leading zero is an error, and so are 0b1, 0o7 and 1\_000: @4/0100 is the instance 100 to one reader and 64 to another.
+
 #### func ParseRoute
 
 ```go
 func ParseRoute(s string) (Path, error)
 ```
 
-ParseRoute parses a route path in the comma-separated form "port/link": "1/0" (backplane, slot 0), "1/0,2/192.168.1.10" (slot 0, then port 2 to a node by IP address). Numeric links of 0..255 are one octet; any other link is its text.
+ParseRoute parses a route path in the comma-separated form "port/link": "1/0" (backplane, slot 0), "1/0,2/192.168.1.10" (slot 0, then port 2 to a node by IP address). Numeric links of 0..255 are one octet; any other link is its text. Ports and links that are ambiguous numbers are errors, as in [ParsePath](#func-parsepath): 1/010 is neither slot 10, slot 8 nor the text "010".
+
+Check the error before the route is used: a nil route addresses the target itself.
 
 #### func (Path) AppendTo
 

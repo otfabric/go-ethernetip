@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -101,6 +102,25 @@ func TestNumbersAreDecimalOrHex(t *testing.T) {
 		if x, err := parseNumber(v); err == nil {
 			t.Errorf("number(%s) = %v", v, x)
 		}
+	}
+}
+
+// A number that was read as octal before gets a warning with both values; one
+// with the same value in both, or none in octal, does not.
+func TestOctalLookingNumbers(t *testing.T) {
+	src := "[Device]\nVendCode=010;ProdType=012;ProdCode=08;MajRev=01;MinRev=0x10;ProdName=\"0100\";\n"
+	var got []string
+	for _, i := range Validate(mustParse(t, src)) {
+		if strings.Contains(i.Message, "octal") {
+			if i.Severity != Warning {
+				t.Errorf("%v is no warning", i)
+			}
+			got = append(got, i.Message)
+		}
+	}
+	want := []string{"VendCode: 010 is read as the decimal 10, not as the octal 8", "ProdType: 012 is read as the decimal 12, not as the octal 10"}
+	if !slices.Equal(got, want) {
+		t.Errorf("%q, want %q", got, want)
 	}
 }
 

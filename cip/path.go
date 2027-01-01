@@ -4,6 +4,7 @@ package cip
 
 import (
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -641,6 +642,9 @@ func decodeLogical(r *Reader, head byte, packed bool) (Segment, error) {
 //     "@4/100/3", "@0x04/0x64/3";
 //   - the hex octets of a padded EPATH, "20 04 24 64 30 03" (spaces
 //     optional).
+//
+// A decimal number with a leading zero is an error, and so are 0b1, 0o7 and
+// 1_000: @4/0100 is the instance 100 to one reader and 64 to another.
 func ParsePath(s string) (Path, error) {
 	s = strings.TrimSpace(s)
 	if strings.HasPrefix(s, "@") {
@@ -652,7 +656,10 @@ func ParsePath(s string) (Path, error) {
 		types := []LogicalType{LogicalClass, LogicalInstance, LogicalAttribute}
 		limits := []uint64{math.MaxUint16, math.MaxUint32, math.MaxUint16}
 		for i, part := range parts {
-			v, err := number.ParseUint(strings.TrimSpace(part), 32)
+			v, err := number.ParseClear(strings.TrimSpace(part), 32)
+			if errors.Is(err, number.ErrAmbiguous) {
+				return nil, fmt.Errorf("%w: path %q: %s %q: %w", ErrMalformed, s, types[i], part, err)
+			}
 			if err != nil || v > limits[i] {
 				return nil, fmt.Errorf("%w: path %q: bad %s %q", ErrMalformed, s, types[i], part)
 			}
@@ -670,7 +677,11 @@ func ParsePath(s string) (Path, error) {
 // ParseRoute parses a route path in the comma-separated form "port/link":
 // "1/0" (backplane, slot 0), "1/0,2/192.168.1.10" (slot 0, then port 2 to
 // a node by IP address). Numeric links of 0..255 are one octet; any other
-// link is its text.
+// link is its text. Ports and links that are ambiguous numbers are errors, as
+// in [ParsePath]: 1/010 is neither slot 10, slot 8 nor the text "010".
+//
+// Check the error before the route is used: a nil route addresses the target
+// itself.
 func ParseRoute(s string) (Path, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -681,6 +692,12 @@ func ParseRoute(s string) (Path, error) {
 		port, link, ok := strings.Cut(strings.TrimSpace(hop), "/")
 		if !ok {
 			return nil, fmt.Errorf("%w: route hop %q: want port/link", ErrMalformed, hop)
+		}
+		// Before the link is taken for text: 010 is no name of a node.
+		for _, n := range []string{port, link} {
+			if number.Ambiguous(n) {
+				return nil, fmt.Errorf("%w: route hop %q: %q: %w", ErrMalformed, hop, n, number.ErrAmbiguous)
+			}
 		}
 		pv, err := number.ParseUint(port, 16)
 		if err != nil || pv == 0 {

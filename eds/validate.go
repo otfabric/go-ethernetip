@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/otfabric/go-ethernetip/cip"
+	"github.com/otfabric/go-ethernetip/internal/number"
 )
 
 // Severity is the weight of an [Issue].
@@ -57,7 +58,8 @@ var (
 // no Error issue can be used by the typed views and the generator.
 //
 // It checks: [File] and [Device] come first, with their required entries;
-// dates, times and revisions are well formed; numbers are numbers; data
+// dates, times and revisions are well formed; numbers are numbers (one that
+// C's notation would take for another, octal value gets a warning); data
 // types of parameters are elementary types whose size matches; minimum,
 // maximum and default are ordered; ParamN and AssemN references resolve;
 // EPATHs decode; assembly members fill their size; sections are not
@@ -70,6 +72,7 @@ func Validate(f *File) []Issue {
 	v.file()
 	v.device()
 	v.duplicates()
+	v.octalLooking()
 	v.params()
 	v.assemblies()
 	v.connections()
@@ -244,6 +247,29 @@ func (v *validator) duplicates() {
 				v.add(Error, e.Line, s.Name, "%s repeats the entry of line %d", e.Keyword, l)
 			}
 			seen[k] = e.Line
+		}
+	}
+}
+
+// octalLooking warns of the numbers that a reader with C's notation, as this
+// package until v0.25.0, takes for another value than their decimal one.
+func (v *validator) octalLooking() {
+	for _, name := range []string{"Device", "Params", "Assembly", "Connection Manager"} {
+		s := v.f.Section(name)
+		if s == nil {
+			continue
+		}
+		for _, e := range s.Entries {
+			for _, f := range e.Fields {
+				n := strings.TrimSpace(f.Value)
+				if f.Kind != FieldToken || len(n) < 2 || n[0] != '0' || !number.Ambiguous(n) {
+					continue
+				}
+				octal, err := strconv.ParseUint(n, 0, 64)
+				if dec, derr := number.ParseUint(n, 64); err == nil && derr == nil && octal != dec {
+					v.add(Warning, e.Line, s.Name, "%s: %s is read as the decimal %d, not as the octal %d", e.Keyword, n, dec, octal)
+				}
+			}
 		}
 	}
 }

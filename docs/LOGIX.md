@@ -8,7 +8,7 @@ them. They live in package `logix`, apart from the CIP packages.
 ## Client
 
 `logix.NewClient(doer)` works over a `*client.Client` (unconnected; usually
-`WithRoute(cip.ParseRoute("1/0"))` to reach slot 0) or a `*client.Conn`
+`WithRoute` and the route `cip.ParseRoute("1/0")` to reach slot 0) or a `*client.Conn`
 (Class 3, `ConnectionOptions{Large: true}` with `WithMaxData(3900)`, as
 Logix programming tools do).
 
