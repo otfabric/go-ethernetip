@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"math"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -126,7 +127,7 @@ func TestClassThreeTiming(t *testing.T) {
 const fakeOTID = 0x0BADF00D
 
 func fakeConnTarget(t *testing.T, mangle func(*cip.ForwardOpenReply), unit func(p *peer, pkt encap.Packet, toID uint32, seq uint16, req cip.Request)) *fakeTarget {
-	var toID uint32
+	var lastTO atomic.Uint32 // of the last connection, in any session
 	return newFakeTarget(t, func(p *peer, pkt encap.Packet) {
 		if pkt.Command == encap.CommandSendUnitData {
 			rr, err := encap.DecodeRRData(pkt.Data)
@@ -139,7 +140,7 @@ func fakeConnTarget(t *testing.T, mangle func(*cip.ForwardOpenReply), unit func(
 			if err != nil {
 				t.Error(err)
 			}
-			unit(p, pkt, toID, binary.LittleEndian.Uint16(it.Data), req)
+			unit(p, pkt, lastTO.Load(), binary.LittleEndian.Uint16(it.Data), req)
 			return
 		}
 		req := decodeRR(t, pkt)
@@ -150,7 +151,7 @@ func fakeConnTarget(t *testing.T, mangle func(*cip.ForwardOpenReply), unit func(
 				t.Error(err)
 				return
 			}
-			toID = fo.TOConnID
+			lastTO.Store(fo.TOConnID)
 			r := cip.ForwardOpenReply{OTConnID: fakeOTID, TOConnID: fo.TOConnID, Triad: fo.Triad, OTAPI: fo.OTRPI, TOAPI: fo.TORPI}
 			if mangle != nil {
 				mangle(&r)
