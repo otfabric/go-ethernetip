@@ -13,13 +13,15 @@ project from an L5X file, after
 simulated controller from a project, and its image;
 [acceptance](docs/ROADMAP.md#acceptance-of-m3). And M4, snapshots of chosen
 tags and a watch, both only reading;
-[acceptance](docs/ROADMAP.md#acceptance-of-m4). Outstanding: a comparison
+[acceptance](docs/ROADMAP.md#acceptance-of-m4). Closed on 2027-01-01: M5, the
+corrections of four reviews and the changes before the API is frozen;
+[acceptance](docs/ROADMAP.md#acceptance-of-m5). Outstanding: a comparison
 with a [physical controller](docs/ROADMAP.md#outstanding-a-physical-controller).
 
 The table under Status ends on 2026-12-11. The releases since then are
 in [RELEASE.md](RELEASE.md) and in the release notes of ethernetip-interop
-and ethernetipctl; on 2026-12-31 they are go-ethernetip v0.25.0,
-ethernetipctl v0.17.0 and ethernetip-interop v0.11.0.
+and ethernetipctl; on 2027-01-01 they are go-ethernetip v0.27.0,
+ethernetipctl v0.19.0 and ethernetip-interop v0.11.0.
 
 ## Decisions
 
