@@ -1,7 +1,8 @@
 # Roadmap: engineering workflows for Rockwell Logix
 
 Proposed on 2026-12-30. The maintainer accepted M1 as closed and approved
-ADR 0002 with amendments the same day. M2 and M3 were closed on 2026-12-31. The
+ADR 0002 with amendments the same day. M2, M3 and M4 were closed on 2026-12-31,
+M5 on 2027-01-01. The
 [decisions](#decisions-for-the-maintainer) are answered below.
 The baseline behind it is
 [GAP-ANALYSIS.md](GAP-ANALYSIS.md); the first design is
@@ -48,9 +49,9 @@ exact commit, the independent evidence, what differs and what is left.
 | M2 (done on 2026-12-31, see [acceptance](#acceptance-of-m2)) | Project from L5X, Go code | L9, L10, C1, C2 | `inspect`, `validate`, `compare` and generated Go code from a project |
 | M3 (done on 2026-12-31, see [acceptance](#acceptance-of-m3)) | Simulated controller, image | L11, L12, C4 to C7, H8 | A controller from a project and a scenario; the same simulated controller read by independent clients and by generated code |
 | M4 (done on 2026-12-31, see [acceptance](#acceptance-of-m4)) | Snapshots, guides | L13, C8 | Data of chosen tags saved, compared and checked against a project; three guides |
-| M5 | Gaps with evidence, hardening, freeze | From the list of that time | A hardening round over the three repositories; then the API is frozen |
+| M5 (done on 2027-01-01, see [acceptance](#acceptance-of-m5)) | Hardening and the changes before a freeze | From the list of that time | Four reviews of the library and the command with their corrections; the API and the JSON output changed where a freeze would have kept a mistake. The freeze itself, v1.0.0, is a decision of its own |
 | M6 | Other families and services | P5 to P8 | Assessment only, on demand |
-| Outstanding | [A physical controller](#outstanding-a-physical-controller) | — | What M1 to M4 do, compared with a Logix controller. Not done; no milestone waits for it |
+| Outstanding | [A physical controller](#outstanding-a-physical-controller) | — | What M1 to M5 do, compared with a Logix controller. Not done; no milestone waits for it |
 
 ### Pull requests
 
@@ -351,7 +352,7 @@ have, as for M3.
   the digest of 0.16.0 is unchanged.
 
 **Known differences:** none new. That of libplctag with a lost answer
-([M3](#acceptance-of-m3)) stays; its report is not sent.
+([M3](#acceptance-of-m3)) stays; its report was sent later ([M5](#acceptance-of-m5)).
 
 What M4 does not do, open and not covered by any figure:
 
@@ -373,9 +374,65 @@ accepts, is accepted for the point 1. The external access of a tag has no
 recording; what would settle it is
 [a project with its recording](../testdata/captures/README.md#a-project-with-its-recording).
 
+#### Acceptance of M5
+
+M5 was closed on 2027-01-01, after its parts were released and what was
+published was tested.
+
+| What | Version | Commit |
+|---|---|---|
+| go-ethernetip: corrections of the reviews | v0.26.0 | 9a8aac2 |
+| ethernetipctl: the same | v0.18.0 | 608d8b7 |
+| go-ethernetip: the API changes of ADR 0004 | v0.27.0 | 061de32 |
+| ethernetipctl: the changes of the JSON output | v0.19.0 | bf02bb6 |
+| Image, `ghcr.io/otfabric/ethernetipctl:0.19.0` | `sha256:c98676b987d4526d1a4b66618464e9373ab1db491d9b8d141e31f29d71cfb375` | bf02bb6 |
+| — linux/amd64 | `sha256:74a604f11e68e600909dd1f02024bd276f9736c60e373c7983f99303f7a794fa` | |
+| — linux/arm64 | `sha256:5598b409250b744891e25b99357e70a05642ba0549a7702c4eb17b76cf39ccc3` | |
+| ethernetip-interop | v0.11.0, unchanged | d6e268e |
+
+| Asked for | What there is |
+|---|---|
+| Corrections before features | 62 findings, each corrected with a test or written down ([below](#the-hardening-round)) |
+| Numbers | One that readers disagree about is refused before a connection; nothing is reinterpreted |
+| Changes of a device | Need a choice of route on the command line; the environment does not make it |
+| Contracts | The breaks that a freeze would have made permanent, in one release each, with what to write instead ([upgrading.md](upgrading.md#v0270), release notes of ethernetipctl) |
+| Snapshots | Version 1 of the format is unchanged |
+
+| Run | Result |
+|---|---|
+| Independent implementations with the code of v0.27.0, native amd64 and arm64 | passed |
+| CI of ethernetipctl at the released code, its suite on native amd64 and arm64 | passed |
+| The same suite against the published digests of 0.19.0: arm64, and amd64 emulated | 56 passed, 3 skipped, 0 failed on each |
+
+**What was published:**
+
+- The module of v0.27.0 has the files of the tag and its sum is in the public
+  checksum database.
+- The seven archives of v0.19.0 match their checksums. Each binary names
+  commit bf02bb6, an unmodified tree and go-ethernetip v0.27.0 with the public
+  sum. The one for macOS arm64 passed the end-to-end tests; the others were not
+  run.
+- The image is pulled without an account and has a build provenance that names
+  the release workflow and commit bf02bb6. `latest` is the same digest; the
+  digest of 0.18.0 is unchanged.
+
+**Known differences:** none new. That of libplctag with a lost answer
+([M3](#acceptance-of-m3)) is reported as
+[libplctag/libplctag#705](https://github.com/libplctag/libplctag/issues/705).
+
+What M5 leaves open:
+
+| | Why | Where |
+|---|---|---|
+| A physical controller | Nothing was compared with one | [Outstanding](#outstanding-a-physical-controller) |
+| Build provenance of the binary archives | They have checksums only; it belongs in the release workflow that the organisation shares | LIMITATIONS.md of ethernetipctl |
+| The Nightly of ethernetipctl | It ran into the time limit of `go test` on 2027-01-01. The limit is corrected, and a run started by hand passed; a scheduled one is still to pass | [ethernetipctl#69](https://github.com/otfabric/ethernetipctl/issues/69) |
+| The own image of the harness | Has go-ethernetip v0.22.0 | [otfabric/ethernetip-interop](https://github.com/otfabric/ethernetip-interop) |
+| v1.0.0 | After a hardening round of the whole stack, and a decision of the maintainer | [ADR 0004](adr/0004-api-and-cli-freeze.md) |
+
 #### Outstanding: a physical controller
 
-Open. Nothing of M1 to M4 was compared with a physical Logix controller: the
+Open. Nothing of M1 to M5 was compared with a physical Logix controller: the
 evidence is official documents, recordings of real controllers, independent
 implementations and simulation. What it would settle:
 
