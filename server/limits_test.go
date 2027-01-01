@@ -5,6 +5,7 @@ package server
 import (
 	"encoding/binary"
 	"fmt"
+	"net/netip"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -200,6 +201,27 @@ func TestMulticastAddressesComeRound(t *testing.T) {
 			t.Errorf("%d connection IDs for %d productions", len(ids), multicastAddresses+2)
 		}
 	}, WithMaxConnectionsPerOriginator(multicastAddresses+2))
+}
+
+// Each host number has its own 32 multicast addresses, up to host 1024; the
+// next one has those of host 1 again.
+func TestMulticastBlockOfAHost(t *testing.T) {
+	for _, tc := range []struct{ ip, want string }{
+		{"10.1.0.1", "239.192.1.0"},
+		{"10.1.0.2", "239.192.1.32"},
+		{"10.1.2.0", "239.192.64.224"},
+		{"10.1.2.1", "239.192.65.0"},
+		{"10.1.4.0", "239.192.128.224"},
+		{"10.1.4.1", "239.192.1.0"},
+	} {
+		s, err := New(WithInterface(Interface{IP: netip.MustParseAddr(tc.ip), Mask: netip.MustParseAddr("255.255.0.0")}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := s.multicastBase().String(); got != tc.want {
+			t.Errorf("%s: %s, want %s", tc.ip, got, tc.want)
+		}
+	}
 }
 
 // The inactivity timeout a client can set (TCP/IP Interface, attribute 13)
