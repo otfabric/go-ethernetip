@@ -421,7 +421,7 @@ an inhibit time; a T->O connection ID of 0; whether a Logix controller gives
 a session handle again.
 
 To decide before the API is frozen; [ADR 0004](adr/0004-api-and-cli-freeze.md)
-proposes an answer to each, and to those of the command. Each is a break, or becomes one
+has the decision on each, and on those of the command. Each is a break, or becomes one
 afterwards; none is a defect that a caller cannot work around.
 
 | | Today | If it is changed |
