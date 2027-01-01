@@ -8,6 +8,7 @@ import (
 	"go/format"
 	"go/token"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -39,7 +40,9 @@ type GenerateOptions struct {
 //     octets of parameters with numeric types, a struct with Encode and
 //     Decode methods;
 //   - per I/O connection whose path names assembly points, a function that
-//     returns its scanner.IOConfig.
+//     returns its scanner.IOConfig. When the file allows transport class 0 and
+//     class 1 there are two, with the suffixes Class0 and Class1: the file
+//     gives no preference, so the caller chooses.
 //
 // The output is gofmt-formatted and deterministic: the same file gives the
 // same source. Validate the file first: GenerateGo fails on the errors that
@@ -526,7 +529,6 @@ func (g *gen) formatAssembly(v string) (Assembly, bool) {
 
 func (g *gen) connectionDecls(conns []Connection) {
 	for _, c := range conns {
-		id := g.ident("Connection", c.Name, c.Number)
 		var points []uint32
 		var cls bool
 		for _, s := range c.Path {
@@ -543,8 +545,10 @@ func (g *gen) connectionDecls(conns []Connection) {
 				// Members, attributes and service IDs do not name I/O points.
 			}
 		}
-		class := c.Class()
-		if !cls || (len(points) != 2 && len(points) != 3) || (class != 0 && class != 1) {
+		classes := c.Classes()
+		zero, one := slices.Contains(classes, 0), slices.Contains(classes, 1)
+		if !cls || (len(points) != 2 && len(points) != 3) || !zero && !one {
+			_ = g.ident("Connection", c.Name, c.Number) // the names of the others do not depend on it
 			g.p("// Connection%d, %q, has no assembly path of an I/O connection: no configuration is generated.\n\n", c.Number, c.Name)
 			continue
 		}
@@ -560,18 +564,48 @@ func (g *gen) connectionDecls(conns []Connection) {
 		if !ok || rpi <= 0 || rpi > math.MaxInt64/int64(time.Microsecond) {
 			rpi = 10000
 		}
-		g.p("// %s returns the scanner configuration of Connection%d, %q.\n", id, c.Number, c.Name)
-		if c.Help != "" {
-			g.p("// %s\n", goComment(c.Help))
+		write := func(id, why string, zero bool) {
+			g.p("// %s returns the scanner configuration of Connection%d, %q%s.\n", id, c.Number, c.Name, why)
+			if c.Help != "" {
+				g.p("// %s\n", goComment(c.Help))
+			}
+			if len(classes) > 1 {
+				g.p("//\n// The file allows the transport classes %s; the scanner has 0 and 1.\n//\n", listClasses(classes))
+			}
+			g.p("// The RPI defaults to the EDS's O->T RPI; the real-time formats are the\n// scanner's defaults (32-bit run/idle header O->T, modeless T->O).\n")
+			g.p("func %s() scanner.IOConfig {\n\treturn scanner.IOConfig{\n", id)
+			if cfg != 0 {
+				g.p("\t\tConfigInstance: %d,\n", cfg)
+			}
+			g.p("\t\tOutputInstance: %d,\n\t\tInputInstance: %d,\n\t\tOutputSize: %d,\n\t\tInputSize: %d,\n", ot, to, otSize, toSize)
+			g.p("\t\tRPI: %d * time.Microsecond,\n\t\tClassZero: %v,\n\t}\n}\n\n", rpi, zero)
 		}
-		g.p("// The RPI defaults to the EDS's O->T RPI; the real-time formats are the\n// scanner's defaults (32-bit run/idle header O->T, modeless T->O).\n")
-		g.p("func %s() scanner.IOConfig {\n\treturn scanner.IOConfig{\n", id)
-		if cfg != 0 {
-			g.p("\t\tConfigInstance: %d,\n", cfg)
+		if zero && one {
+			// The file leaves the choice to the originator, and so does this:
+			// the caller names the class.
+			id := g.ident("Connection", c.Name, c.Number, "%sClass0", "%sClass1")
+			write(id+"Class1", ", with transport class 1", false)
+			write(id+"Class0", ", with transport class 0", true)
+			continue
 		}
-		g.p("\t\tOutputInstance: %d,\n\t\tInputInstance: %d,\n\t\tOutputSize: %d,\n\t\tInputSize: %d,\n", ot, to, otSize, toSize)
-		g.p("\t\tRPI: %d * time.Microsecond,\n\t\tClassZero: %v,\n\t}\n}\n\n", rpi, class == 0)
+		write(g.ident("Connection", c.Name, c.Number), "", zero)
 	}
+}
+
+// listClasses returns "0, 1 and 3".
+func listClasses(cs []uint8) string {
+	var sb strings.Builder
+	for i, c := range cs {
+		switch {
+		case i == 0:
+		case i == len(cs)-1:
+			sb.WriteString(" and ")
+		default:
+			sb.WriteString(", ")
+		}
+		sb.WriteString(strconv.Itoa(int(c)))
+	}
+	return sb.String()
 }
 
 // sizeOf returns the application size of a direction: the size field

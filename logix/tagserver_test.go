@@ -17,6 +17,7 @@ import (
 	ethernetip "github.com/otfabric/go-ethernetip"
 	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/client"
+	"github.com/otfabric/go-ethernetip/internal/testenv"
 	"github.com/otfabric/go-ethernetip/server"
 )
 
@@ -40,7 +41,7 @@ func newHarness(t *testing.T, opts ...TagServerOption) *harness {
 	must(t, ts.AddTag("Bits", cip.TypeBOOL, 64))
 	must(t, ts.AddTag("Flag", cip.TypeBOOL))
 	must(t, ts.AddTag("Speed", cip.TypeREAL))
-	must(t, ts.AddStructTag("Text", StringTemplate.ID))
+	must(t, ts.AddStructTag("Text", StringTemplate().ID))
 	must(t, ts.AddStructTag("Outs", outer.ID, 2))
 	must(t, ts.AddTag("Program:Main.Local", cip.TypeSINT))
 	srv, err := server.New()
@@ -802,7 +803,7 @@ func TestTagServerTemplateObject(t *testing.T) {
 	wantStatus(t, "no attributes", attrs(0x20), cip.StatusNotEnoughData)
 	wantStatus(t, "unknown template", attrs(0x30, 1), cip.StatusPathDestinationUnknown)
 	wantStatus(t, "instance above 16 bits", attrs(0x10020, 1), cip.StatusPathDestinationUnknown)
-	if r := attrs(uint32(StringTemplate.ID), 1); !r.OK() || !bytes.Equal(r.Data[6:], le16(StringHandle)) {
+	if r := attrs(uint32(StringTemplate().ID), 1); !r.OK() || !bytes.Equal(r.Data[6:], le16(StringHandle)) {
 		t.Fatalf("STRING template %+v", r)
 	}
 
@@ -876,7 +877,7 @@ func TestTagServerPartialElementBoundary(t *testing.T) {
 	must(t, h.ts.AddTag("Dints", cip.TypeDINT, 500))
 	must(t, h.ts.AddTag("Lreals", cip.TypeLREAL, 200))
 	must(t, h.ts.AddStructTag("Inners", 0x10, 300))
-	must(t, h.ts.AddStructTag("Texts", StringTemplate.ID, 10))
+	must(t, h.ts.AddStructTag("Texts", StringTemplate().ID, 10))
 	fill := func(name string) []byte {
 		g, _ := h.ts.Get(name)
 		for i := range g.Data {
@@ -898,7 +899,7 @@ func TestTagServerPartialElementBoundary(t *testing.T) {
 		{"Inners", 300, 4, 4, 476},
 		{"Texts", 10, 4, 88, 440},
 	}
-	c := NewClient(tsDoer{h})
+	c := testenv.Must(New(tsDoer{h}))
 	for _, cs := range cases {
 		all := fill(cs.name)
 		frag := func(off int) cip.Response {
@@ -1056,7 +1057,7 @@ func TestTagServerOnWriteDoesNotReturnNormally(t *testing.T) {
 	cl, err := client.Dial(ctx, srv.Addr().String())
 	must(t, err)
 	t.Cleanup(func() { _ = cl.Close() })
-	c := NewClient(cl)
+	c := testenv.Must(New(cl))
 
 	v, _ := Ints(cip.TypeDINT, 77)
 	var ce *ethernetip.CIPError

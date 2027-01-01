@@ -72,7 +72,7 @@ func TestTagServerCheckReadBlocks(t *testing.T) {
 	cb, err := client.Dial(context.Background(), srv.Addr().String(), client.WithTimeout(time.Minute))
 	must(t, err)
 	defer func() { _ = cb.Close() }()
-	b := NewClient(cb)
+	b := testenv.Must(New(cb))
 	wrote := make(chan error, 1)
 	go func() {
 		v, _ := Ints(cip.TypeDINT, 8)

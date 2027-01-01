@@ -107,8 +107,8 @@ func TestConnLaterCloseWaitsForFirst(t *testing.T) {
 	d.conn.writeArmed.Store(true)
 	d.mu.Unlock()
 	testenv.LaterCloseWaits(t,
-		func() { _ = cn.Close(context.Background()) },
-		func() { _ = cn.Close(context.Background()) },
+		func() { _ = cn.Close() },
+		func() { _ = cn.Close() },
 		func() bool { cn.mu.Lock(); defer cn.mu.Unlock(); return cn.closing },
 		d.g.open)
 }
@@ -135,8 +135,8 @@ func TestConnLaterCloseBounded(t *testing.T) {
 	d.conn.writeArmed.Store(true)
 	d.mu.Unlock()
 	testenv.LaterCloseBounded(t,
-		func() { _ = cn.Close(context.Background()) },
-		cn.Close,
+		func() { _ = cn.Close() },
+		cn.Shutdown,
 		func() bool { cn.mu.Lock(); defer cn.mu.Unlock(); return cn.closing },
 		d.g.open, ethernetip.ErrClosed)
 }

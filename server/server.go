@@ -443,11 +443,11 @@ func (s *Server) IOAddr() netip.AddrPort {
 }
 
 // Close stops the server: it is Shutdown(context.Background()), bounded
-// by WithCloseTimeout (5 s by default). It returns nil; Abandoned counts
-// the goroutines it stopped waiting for.
+// by WithCloseTimeout (5 s by default), except that goroutines abandoned
+// inside application code are no error of Close: Abandoned counts them.
 func (s *Server) Close() error {
-	_ = s.Shutdown(context.Background())
-	return nil
+	_, _, err := s.shutdownAll(context.Background())
+	return err
 }
 
 // Shutdown stops the server: listeners close, sessions end, every
@@ -499,15 +499,29 @@ func (s *Server) Close() error {
 // the library runs, a later call returns nil at once: the first may be
 // waiting for its goroutine.
 func (s *Server) Shutdown(ctx context.Context) error {
+	n, cause, err := s.shutdownAll(ctx)
+	if n == 0 {
+		return err
+	}
+	if cause != nil {
+		return fmt.Errorf("%w: %w: %d goroutines abandoned in application code", ethernetip.ErrClosed, cause, n)
+	}
+	return fmt.Errorf("%w: %d goroutines abandoned in application code", ethernetip.ErrClosed, n)
+}
+
+// shutdownAll is Shutdown: it returns the number of goroutines abandoned, the
+// error of the bound that ended (nil when none did), and for a later call the
+// error of its own wait.
+func (s *Server) shutdownAll(ctx context.Context) (n uint64, cause, err error) {
 	ctx, cancel := context.WithTimeout(ctx, s.opts.closeTimeout)
 	defer cancel()
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
 		if err := closewait.Wait(ctx, s.closeDone, appframe.Inside()); err != nil {
-			return fmt.Errorf("%w: the first Shutdown has not returned: %w", ethernetip.ErrClosed, err)
+			return 0, nil, fmt.Errorf("%w: the first Shutdown has not returned: %w", ethernetip.ErrClosed, err)
 		}
-		return nil
+		return 0, nil, nil
 	}
 	s.closed = true
 	defer close(s.closeDone)
@@ -569,13 +583,8 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	// Then the log entries made so far, those of the reports included.
 	s.logs.Drain(ctx)
 	s.logs.Close()
-	if n := uint64(s.wg.Wait(ctx)) + epN; n > 0 {
-		if cause := context.Cause(ctx); cause != nil {
-			return fmt.Errorf("%w: %w: %d goroutines abandoned in application code", ethernetip.ErrClosed, cause, n)
-		}
-		return fmt.Errorf("%w: %d goroutines abandoned in application code", ethernetip.ErrClosed, n)
-	}
-	return nil
+	n = uint64(s.wg.Wait(ctx)) + epN
+	return n, context.Cause(ctx), nil
 }
 
 // Abandoned returns the number of the server's goroutines that Close and

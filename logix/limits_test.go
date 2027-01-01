@@ -15,6 +15,7 @@ import (
 	ethernetip "github.com/otfabric/go-ethernetip"
 	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/client"
+	"github.com/otfabric/go-ethernetip/internal/testenv"
 	"github.com/otfabric/go-ethernetip/server"
 )
 
@@ -130,23 +131,23 @@ func TestTextLengthField(t *testing.T) {
 func TestReadHostileReplies(t *testing.T) {
 	// A type code above one octet is not an atomic type.
 	d := &fakeDoer{t: t, resps: []cip.Response{ok(0xC4, 0x01, 1, 0, 0, 0)}}
-	if _, err := NewClient(d).Read(ctx, "X", 1); !errors.Is(err, ethernetip.ErrProtocol) {
+	if _, err := testenv.Must(New(d)).Read(ctx, "X", 1); !errors.Is(err, ethernetip.ErrProtocol) {
 		t.Fatalf("type 0x01C4: %v", err)
 	}
 	// A fragment of another type.
 	d = &fakeDoer{t: t, resps: []cip.Response{partial(0xC3, 0, 1, 0), ok(0xC4, 0, 2, 0)}}
-	if _, err := NewClient(d).Read(ctx, "X", 2); !errors.Is(err, ethernetip.ErrProtocol) {
+	if _, err := testenv.Must(New(d)).Read(ctx, "X", 2); !errors.Is(err, ethernetip.ErrProtocol) {
 		t.Fatalf("fragment of another type: %v", err)
 	}
 	// A controller that keeps sending partial transfers beyond the
 	// requested elements is stopped at once.
 	d = &fakeDoer{t: t, resps: []cip.Response{partial(0xC3, 0, 1, 0, 2, 0, 3, 0), partial(0xC3, 0, 4, 0)}}
-	if _, err := NewClient(d).Read(ctx, "X", 1); !errors.Is(err, ethernetip.ErrProtocol) || len(d.reqs) != 1 {
+	if _, err := testenv.Must(New(d)).Read(ctx, "X", 1); !errors.Is(err, ethernetip.ErrProtocol) || len(d.reqs) != 1 {
 		t.Fatalf("beyond the elements: %v after %d requests", err, len(d.reqs))
 	}
 	// Exactly the requested elements in fragments is fine.
 	d = &fakeDoer{t: t, resps: []cip.Response{partial(0xC3, 0, 1, 0), ok(0xC3, 0, 2, 0)}}
-	if v, err := NewClient(d).Read(ctx, "X", 2); err != nil || len(v.Data) != 4 {
+	if v, err := testenv.Must(New(d)).Read(ctx, "X", 2); err != nil || len(v.Data) != 4 {
 		t.Fatalf("two fragments: %+v %v", v, err)
 	}
 }
@@ -166,7 +167,7 @@ func (e *endlessDoer) Do(_ context.Context, req cip.Request) (cip.Response, erro
 
 func TestReadEndlessStructure(t *testing.T) {
 	d := &endlessDoer{size: 1 << 16}
-	_, err := NewClient(d).Read(ctx, "S", 1)
+	_, err := testenv.Must(New(d)).Read(ctx, "S", 1)
 	if !errors.Is(err, ethernetip.ErrProtocol) || !strings.Contains(err.Error(), "16 MiB") {
 		t.Fatalf("endless partial transfers: %v", err)
 	}
@@ -199,13 +200,13 @@ func TestTemplateAttributesHostile(t *testing.T) {
 	}
 	words := uint32(maxDefinition+23) / 4
 	d := &fakeDoer{t: t, resps: []cip.Response{attrs(words), {Status: cip.StatusInvalidParameter}}}
-	_, err = NewClient(d).Template(ctx, 0x30)
+	_, err = testenv.Must(New(d)).Template(ctx, 0x30)
 	var ce *ethernetip.CIPError
 	if !errors.As(err, &ce) || len(d.reqs) != 2 || d.reqs[1].Service != cip.ServiceReadTemplate {
 		t.Fatalf("largest definition: %v after %d requests", err, len(d.reqs))
 	}
 	d = &fakeDoer{t: t, resps: []cip.Response{attrs(words + 1)}}
-	if _, err := NewClient(d).Template(ctx, 0x30); !errors.Is(err, ethernetip.ErrProtocol) || len(d.reqs) != 1 {
+	if _, err := testenv.Must(New(d)).Template(ctx, 0x30); !errors.Is(err, ethernetip.ErrProtocol) || len(d.reqs) != 1 {
 		t.Fatalf("definition above the limit: %v after %d requests", err, len(d.reqs))
 	}
 }
@@ -266,11 +267,11 @@ func (c *countedDoer) Do(_ context.Context, req cip.Request) (cip.Response, erro
 
 func TestReadFragmentLimit(t *testing.T) {
 	d := &countedDoer{last: maxReadFragments}
-	if v, err := NewClient(d).Read(ctx, "S", 1); err != nil || len(v.Data) != maxReadFragments {
+	if v, err := testenv.Must(New(d)).Read(ctx, "S", 1); err != nil || len(v.Data) != maxReadFragments {
 		t.Fatalf("%d replies: %d octets, %v", maxReadFragments, len(v.Data), err)
 	}
 	d = &countedDoer{last: maxReadFragments + 1}
-	if _, err := NewClient(d).Read(ctx, "S", 1); !errors.Is(err, ethernetip.ErrProtocol) || d.n != maxReadFragments {
+	if _, err := testenv.Must(New(d)).Read(ctx, "S", 1); !errors.Is(err, ethernetip.ErrProtocol) || d.n != maxReadFragments {
 		t.Fatalf("%d replies: %v after %d", maxReadFragments+1, err, d.n)
 	}
 }
@@ -281,7 +282,7 @@ func TestWriteSizeBound(t *testing.T) {
 	ctx := context.Background()
 	d := &fakeDoer{t: t}
 	big := Value{Type: cip.TypeSINT, Count: 0xFFFF, Data: make([]byte, maxReadData+1)}
-	if err := NewClient(d).Write(ctx, "X", big); !errors.Is(err, ethernetip.ErrInvalidOption) || len(d.reqs) != 0 {
+	if err := testenv.Must(New(d)).Write(ctx, "X", big); !errors.Is(err, ethernetip.ErrInvalidOption) || len(d.reqs) != 0 {
 		t.Fatalf("write of %d octets: %v, %d requests", len(big.Data), err, len(d.reqs))
 	}
 }
@@ -290,7 +291,7 @@ func TestWriteSizeBound(t *testing.T) {
 func TestReadCountBound(t *testing.T) {
 	d := &fakeDoer{t: t}
 	for _, n := range []int{0, 0x10000} {
-		if _, err := NewClient(d).Read(context.Background(), "X", n); !errors.Is(err, ethernetip.ErrInvalidOption) || len(d.reqs) != 0 {
+		if _, err := testenv.Must(New(d)).Read(context.Background(), "X", n); !errors.Is(err, ethernetip.ErrInvalidOption) || len(d.reqs) != 0 {
 			t.Errorf("Read count %d: %v, %d requests", n, err, len(d.reqs))
 		}
 	}
@@ -307,7 +308,7 @@ func TestTemplateEmptyFragment(t *testing.T) {
 		"partial": {Status: cip.StatusPartialTransfer},
 	} {
 		d := &fakeDoer{t: t, resps: []cip.Response{attrs, empty}}
-		if _, err := NewClient(d).Template(context.Background(), 0x30); !errors.Is(err, ethernetip.ErrProtocol) || len(d.reqs) != 2 {
+		if _, err := testenv.Must(New(d)).Template(context.Background(), 0x30); !errors.Is(err, ethernetip.ErrProtocol) || len(d.reqs) != 2 {
 			t.Errorf("%s: %v after %d requests", name, err, len(d.reqs))
 		}
 	}
@@ -332,16 +333,16 @@ func (d *tagListDoer) Do(_ context.Context, req cip.Request) (cip.Response, erro
 // maxReadFragments replies and maxReadData octets of them.
 func TestListTagsReplyLimit(t *testing.T) {
 	d := &tagListDoer{last: maxReadFragments, nameLen: 1}
-	if tags, err := NewClient(d).ListTags(ctx, ""); err != nil || len(tags) != maxReadFragments {
+	if tags, err := testenv.Must(New(d)).ListTags(ctx, ""); err != nil || len(tags) != maxReadFragments {
 		t.Fatalf("%d replies: %d tags, %v", maxReadFragments, len(tags), err)
 	}
 	d = &tagListDoer{last: maxReadFragments + 1, nameLen: 1}
-	if _, err := NewClient(d).ListTags(ctx, ""); !errors.Is(err, ethernetip.ErrProtocol) || d.n != maxReadFragments {
+	if _, err := testenv.Must(New(d)).ListTags(ctx, ""); !errors.Is(err, ethernetip.ErrProtocol) || d.n != maxReadFragments {
 		t.Fatalf("%d replies: %v after %d", maxReadFragments+1, err, d.n)
 	}
 	// Replies of almost 64 KiB each: 16 MiB is reached after 257.
 	d = &tagListDoer{last: -1, nameLen: 0xFFFF}
-	_, err := NewClient(d).ListTags(ctx, "")
+	_, err := testenv.Must(New(d)).ListTags(ctx, "")
 	if !errors.Is(err, ethernetip.ErrProtocol) || d.n > maxReadData/0xFFFF+1 {
 		t.Fatalf("large replies: %v after %d", err, d.n)
 	}
@@ -361,7 +362,7 @@ func TestTemplateReplyLimit(t *testing.T) {
 		}
 		return partial(0)
 	}}
-	_, err := NewClient(h).Template(ctx, 0x20)
+	_, err := testenv.Must(New(h)).Template(ctx, 0x20)
 	if !errors.Is(err, ethernetip.ErrProtocol) || h.n != 1+maxReadFragments {
 		t.Fatalf("one-octet definition: %v after %d requests", err, h.n)
 	}
@@ -483,19 +484,37 @@ func TestTagServerTagSizeOverflow(t *testing.T) {
 }
 
 // The ClientOptions of the ListTags and Template bounds keep the released
-// values as their defaults, and ignore a value below 1.
+// values as their defaults.
 func TestListAndTemplateBoundDefaults(t *testing.T) {
-	for name, opts := range map[string][]ClientOption{
-		"no option":  nil,
-		"0 ignored":  {WithMaxTagListReplies(0), WithMaxTagListData(0), WithMaxTemplateReplies(0)},
-		"-1 ignored": {WithMaxTagListReplies(-1), WithMaxTagListData(-1), WithMaxTemplateReplies(-1)},
-		"min int ignored": {WithMaxTagListReplies(math.MinInt), WithMaxTagListData(math.MinInt),
-			WithMaxTemplateReplies(math.MinInt)},
+	c := testenv.Must(New(&fakeDoer{t: t}))
+	if c.maxData != 480 || c.maxListReplies != 65536 || c.maxListData != 16<<20 || c.maxTemplateReplies != 65536 {
+		t.Errorf("data %d, list replies %d, list data %d, template replies %d; want 480, 65536, 16 MiB, 65536",
+			c.maxData, c.maxListReplies, c.maxListData, c.maxTemplateReplies)
+	}
+}
+
+// TestClientOptionsRefuseWhatTheyCannotHave: a limit below its least value is
+// an error that names it, and no client is returned; the least value is taken.
+func TestClientOptionsRefuseWhatTheyCannotHave(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		opt   func(int) ClientOption
+		least int
+		got   func(*Client) int
+	}{
+		{"WithMaxData", WithMaxData, 64, func(c *Client) int { return c.maxData }},
+		{"WithMaxTagListReplies", WithMaxTagListReplies, 1, func(c *Client) int { return c.maxListReplies }},
+		{"WithMaxTagListData", WithMaxTagListData, 1, func(c *Client) int { return c.maxListData }},
+		{"WithMaxTemplateReplies", WithMaxTemplateReplies, 1, func(c *Client) int { return c.maxTemplateReplies }},
 	} {
-		c := NewClient(&fakeDoer{t: t}, opts...)
-		if c.maxListReplies != 65536 || c.maxListData != 16<<20 || c.maxTemplateReplies != 65536 {
-			t.Errorf("%s: list replies %d, list data %d, template replies %d; want 65536, 16 MiB, 65536",
-				name, c.maxListReplies, c.maxListData, c.maxTemplateReplies)
+		for _, n := range []int{tc.least - 1, 0, -1, math.MinInt} {
+			c, err := New(nopDoer{}, tc.opt(n))
+			if c != nil || !errors.Is(err, ethernetip.ErrInvalidOption) || !strings.Contains(err.Error(), strconv.Itoa(n)) {
+				t.Errorf("%s(%d): %v, %v; want ErrInvalidOption naming it", tc.name, n, c, err)
+			}
+		}
+		if c, err := New(nopDoer{}, tc.opt(tc.least)); err != nil || tc.got(c) != tc.least {
+			t.Errorf("%s(%d): %v", tc.name, tc.least, err)
 		}
 	}
 }
@@ -518,7 +537,7 @@ func TestListTagsRepliesOption(t *testing.T) {
 		{"max int", math.MaxInt, 5, true},
 	} {
 		d := &tagListDoer{last: tc.last, nameLen: 1}
-		tags, err := NewClient(d, WithMaxTagListReplies(tc.n)).ListTags(ctx, "")
+		tags, err := testenv.Must(New(d, WithMaxTagListReplies(tc.n))).ListTags(ctx, "")
 		if tc.ok {
 			if err != nil || len(tags) != tc.last {
 				t.Errorf("%s: %d tags, %v", tc.name, len(tags), err)
@@ -555,7 +574,7 @@ func TestListTagsDataOption(t *testing.T) {
 		{"raised to 32 MiB", 32 << 20, 0xFFFF, 300, true, 300},
 	} {
 		d := &tagListDoer{last: tc.last, nameLen: tc.nameLen}
-		tags, err := NewClient(d, WithMaxTagListData(tc.n)).ListTags(ctx, "")
+		tags, err := testenv.Must(New(d, WithMaxTagListData(tc.n))).ListTags(ctx, "")
 		if tc.ok {
 			if err != nil || len(tags) != tc.last {
 				t.Errorf("%s: %d tags, %v", tc.name, len(tags), err)
@@ -582,7 +601,7 @@ func TestTemplateRepliesOption(t *testing.T) {
 	}{{1, false}, {2, false}, {3, true}, {4, true}, {math.MaxInt, true}} {
 		// The definition comes in three replies.
 		d := &fakeDoer{t: t, resps: []cip.Response{templateAttrs(&outer), partial(padded[:20]...), partial(padded[20:40]...), ok(padded[40:]...)}}
-		got, err := NewClient(d, WithMaxTemplateReplies(tc.n)).Template(ctx, outer.ID)
+		got, err := testenv.Must(New(d, WithMaxTemplateReplies(tc.n))).Template(ctx, outer.ID)
 		if tc.ok {
 			if err != nil || got.Name != "Outer" {
 				t.Errorf("%d: %+v, %v", tc.n, got, err)
@@ -606,7 +625,7 @@ func TestTemplateRepliesOption(t *testing.T) {
 		}
 		return partial(0)
 	}}
-	_, err := NewClient(h, WithMaxTemplateReplies(maxReadFragments+1)).Template(ctx, 0x20)
+	_, err := testenv.Must(New(h, WithMaxTemplateReplies(maxReadFragments+1))).Template(ctx, 0x20)
 	if !errors.Is(err, ethernetip.ErrProtocol) || h.n != 1+maxReadFragments+1 {
 		t.Fatalf("raised by one: %v after %d requests, want %d", err, h.n, 1+maxReadFragments+1)
 	}

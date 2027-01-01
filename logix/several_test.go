@@ -16,6 +16,7 @@ import (
 	ethernetip "github.com/otfabric/go-ethernetip"
 	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/client"
+	"github.com/otfabric/go-ethernetip/internal/testenv"
 	"github.com/otfabric/go-ethernetip/server"
 )
 
@@ -46,7 +47,7 @@ func TestReadTags(t *testing.T) {
 	}
 	// The two that did not fit are read alone, and one then fails.
 	m.resps = []cip.Response{ok(0xC3, 0, 7, 0), {Status: cip.StatusPathDestinationUnknown}}
-	rs, err := NewClient(m).ReadTags(ctx, []TagRead{{"A", 2}, {"Nope", 1}, {"Short", 2}, {"Large", 1}, {"Larger", 1}, {"1bad", 1}, {"Zero", 0}})
+	rs, err := testenv.Must(New(m)).ReadTags(ctx, []TagRead{{"A", 2}, {"Nope", 1}, {"Short", 2}, {"Large", 1}, {"Larger", 1}, {"1bad", 1}, {"Zero", 0}})
 	if err != nil || len(rs) != 7 || len(m.batches) != 1 || len(m.batches[0]) != 5 || len(m.reqs) != 2 {
 		t.Fatalf("%+v %v, %d batches", rs, err, len(m.batches))
 	}
@@ -68,13 +69,13 @@ func TestReadTags(t *testing.T) {
 	// The packet as a whole did not fit: every tag is read alone.
 	m = &multiDoer{fakeDoer: fakeDoer{t: t, resps: []cip.Response{ok(0xC3, 0, 7, 0), ok(0xC3, 0, 8, 0)}}}
 	m.mspErr = &ethernetip.CIPError{Status: cip.StatusReplyDataTooLarge}
-	rs, err = NewClient(m).ReadTags(ctx, []TagRead{{"A", 1}, {"B", 1}})
+	rs, err = testenv.Must(New(m)).ReadTags(ctx, []TagRead{{"A", 1}, {"B", 1}})
 	if err != nil || rs[0].Err != nil || rs[1].Err != nil || len(m.reqs) != 2 {
 		t.Fatalf("%+v %v", rs, err)
 	}
 	// An exchange that fails ends the reading.
 	m = &multiDoer{fakeDoer: fakeDoer{t: t}, mspErr: ethernetip.ErrTimeout}
-	if _, err := NewClient(m).ReadTags(ctx, []TagRead{{"A", 1}}); !errors.Is(err, ethernetip.ErrTimeout) {
+	if _, err := testenv.Must(New(m)).ReadTags(ctx, []TagRead{{"A", 1}}); !errors.Is(err, ethernetip.ErrTimeout) {
 		t.Fatal(err)
 	}
 }
@@ -133,7 +134,7 @@ func TestWriteTags(t *testing.T) {
 	}
 	// A refusal does not hold back the others; what cannot be sent is not.
 	m := &multiDoer{fakeDoer: fakeDoer{t: t}, answer: answer}
-	rs, err := NewClient(m).WriteTags(ctx, []TagWrite{{"A", dint(t, 1)}, {"Refused", dint(t, 1)}, {"1bad", dint(t, 1)}, {"Empty", Value{}}, {"B", dint(t, 1)}})
+	rs, err := testenv.Must(New(m)).WriteTags(ctx, []TagWrite{{"A", dint(t, 1)}, {"Refused", dint(t, 1)}, {"1bad", dint(t, 1)}, {"Empty", Value{}}, {"B", dint(t, 1)}})
 	if err != nil || outcomes(rs) != "written,refused,not sent,not sent,written" || len(m.batches) != 1 {
 		t.Fatalf("%s %v", outcomes(rs), err)
 	}
@@ -149,7 +150,7 @@ func TestWriteTags(t *testing.T) {
 	for i := range 12 {
 		many = append(many, TagWrite{fmt.Sprintf("Tag%02d", i), dint(t, 1)})
 	}
-	rs, err = NewClient(m, WithMaxData(128)).WriteTags(ctx, many)
+	rs, err = testenv.Must(New(m, WithMaxData(128))).WriteTags(ctx, many)
 	sent := len(m.batches[0])
 	want := strings.Repeat("unknown,", sent) + strings.TrimSuffix(strings.Repeat("not sent,", 12-sent), ",")
 	if !errors.Is(err, ethernetip.ErrTimeout) || len(m.batches) != 1 || sent == 12 || outcomes(rs) != want {
@@ -161,13 +162,13 @@ func TestWriteTags(t *testing.T) {
 	// A large value goes in its turn, in fragments; when the second one is
 	// refused a part was taken, and the writing ends.
 	m = &multiDoer{fakeDoer: fakeDoer{t: t, resps: []cip.Response{ok(), {Status: cip.StatusTooMuchData}}}, answer: answer}
-	rs, err = NewClient(m, WithMaxData(64)).WriteTags(ctx, []TagWrite{{"A", dint(t, 1)}, {"Big", big}, {"B", dint(t, 1)}})
+	rs, err = testenv.Must(New(m, WithMaxData(64))).WriteTags(ctx, []TagWrite{{"A", dint(t, 1)}, {"Big", big}, {"B", dint(t, 1)}})
 	if !errors.Is(err, ErrOutcomeUnknown) || outcomes(rs) != "written,unknown,not sent" || len(m.reqs) != 2 {
 		t.Fatalf("%s %v", outcomes(rs), err)
 	}
 	// Refused at the first fragment: nothing was taken, and the next goes on.
 	m = &multiDoer{fakeDoer: fakeDoer{t: t, resps: []cip.Response{{Status: cip.StatusTooMuchData}}}, answer: answer}
-	rs, err = NewClient(m, WithMaxData(64)).WriteTags(ctx, []TagWrite{{"Big", big}, {"B", dint(t, 1)}})
+	rs, err = testenv.Must(New(m, WithMaxData(64))).WriteTags(ctx, []TagWrite{{"Big", big}, {"B", dint(t, 1)}})
 	if err != nil || outcomes(rs) != "refused,written" {
 		t.Fatalf("%s %v", outcomes(rs), err)
 	}
@@ -191,7 +192,7 @@ func TestWriteTagsLostAnswer(t *testing.T) {
 	ts, srv, _, cl := liveTagServer(t)
 	must(t, ts.AddTag("Other", cip.TypeDINT))
 	n := loseAnswers(ts, srv)
-	rs, err := NewClient(cl).WriteTags(ctx, []TagWrite{{"Count", dint(t, 7)}})
+	rs, err := testenv.Must(New(cl)).WriteTags(ctx, []TagWrite{{"Count", dint(t, 7)}})
 	if err == nil || outcomes(rs) != "unknown" || !errors.Is(rs[0].Err, ErrOutcomeUnknown) {
 		t.Fatalf("%s %v", outcomes(rs), err)
 	}
@@ -240,7 +241,7 @@ func TestPoll(t *testing.T) {
 		m.answer = func(r cip.Request) cip.Response {
 			return cip.Response{Service: r.Service, Data: []byte{0xC3, 0, 7, 0}}
 		}
-		c := NewClient(m)
+		c := testenv.Must(New(m))
 		start := time.Now()
 		var at []time.Duration
 		var missed []int
@@ -274,7 +275,7 @@ func TestPoll(t *testing.T) {
 			t.Fatalf("%v after %d", err, n)
 		}
 	})
-	c := NewClient(&fakeDoer{t: t})
+	c := testenv.Must(New(&fakeDoer{t: t}))
 	f := func(Round) error { return nil }
 	for _, err := range []error{c.Poll(ctx, 0, []TagRead{{"A", 1}}, f), c.Poll(ctx, 1, nil, f), c.Poll(ctx, 1, []TagRead{{"A", 1}}, nil)} {
 		if !errors.Is(err, ethernetip.ErrInvalidOption) {

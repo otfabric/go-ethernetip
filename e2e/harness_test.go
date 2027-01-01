@@ -171,7 +171,7 @@ func newScanner(t testing.TB, c *client.Client) *scanner.Scanner {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_ = s.Close(ctx)
+		_ = s.Shutdown(ctx)
 	})
 	return s
 }
@@ -190,7 +190,7 @@ func newMulticastScanner(t testing.TB, c *client.Client) *scanner.Scanner {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_ = s.Close(ctx)
+		_ = s.Shutdown(ctx)
 	})
 	return s
 }
@@ -231,13 +231,13 @@ func loopbackMulticast(t testing.TB) *net.Interface {
 	if err != nil {
 		testenv.Multicast(t, "loopback multicast: %v", err)
 	}
-	defer in.Close()
+	defer func() { _ = in.Close() }()
 	out, err := tx.Open(implicit.Config{ProducedID: 1, ProduceRPI: 10 * time.Millisecond,
 		Destination: netip.AddrPortFrom(group, rx.LocalAddr().Port())})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer out.Close()
+	defer func() { _ = out.Close() }()
 	select {
 	case <-got:
 		return lo

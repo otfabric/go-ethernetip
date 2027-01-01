@@ -162,7 +162,7 @@ func TestRoutedRequests(t *testing.T) {
 	if _, err := cn.Identity(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := cn.Close(ctx); err != nil {
+	if err := cn.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
 }

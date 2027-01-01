@@ -14,6 +14,7 @@ import (
 	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/client"
 	"github.com/otfabric/go-ethernetip/internal/capture"
+	"github.com/otfabric/go-ethernetip/internal/testenv"
 	"github.com/otfabric/go-ethernetip/logix"
 	"github.com/otfabric/go-ethernetip/server"
 )
@@ -141,7 +142,7 @@ func TestCaptureTemplatesOf1756L63(t *testing.T) {
 		rp := &replay{t: t, answers: map[string][]byte{}}
 		rp.add(galReq, galResp)
 		rp.add(cipOf(t, r, c.read))
-		tm, err := logix.NewClient(rp).Template(context.Background(), c.id)
+		tm, err := testenv.Must(logix.New(rp)).Template(context.Background(), c.id)
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
@@ -249,7 +250,7 @@ func TestCaptureWriteBitMatchesHMI(t *testing.T) {
 		rp := &replay{t: t, answers: map[string][]byte{}}
 		rp.add(x.req, x.resp)
 		tag := x.tag + "." + string(rune('0'+x.bit))
-		if err := logix.NewClient(rp).WriteBit(context.Background(), tag, x.size, x.set); err != nil {
+		if err := testenv.Must(logix.New(rp)).WriteBit(context.Background(), tag, x.size, x.set); err != nil {
 			t.Errorf("%s frame %d: WriteBit(%s, %d, %v): %v", x.file, x.frame, tag, x.size, x.set, err)
 		}
 	}
@@ -360,7 +361,7 @@ func TestCaptureClientMicro850Tags(t *testing.T) {
 			n++
 			rp := &replay{t: t, answers: map[string][]byte{string(x.req): x.resp}}
 			tag := x.r.Path[0].(cip.SymbolSegment).Name
-			c := logix.NewClient(rp)
+			c := testenv.Must(logix.New(rp))
 			switch x.r.Service {
 			case cip.ServiceReadTag:
 				v, err := c.Read(context.Background(), tag, 1)
@@ -510,7 +511,7 @@ func TestCaptureChangeMark(t *testing.T) {
 	b, _ := cip.Response{Service: cip.ServiceGetAttributeList, Data: reply}.Encode()
 	rp := &replay{t: t, answers: map[string][]byte{}}
 	rp.add([]byte{0x03, 0x02, 0x20, 0xAC, 0x24, 0x01, 5, 0, 1, 0, 2, 0, 3, 0, 4, 0, 10, 0}, b)
-	m, err := logix.NewClient(rp).ReadChangeMark(context.Background())
+	m, err := testenv.Must(logix.New(rp)).ReadChangeMark(context.Background())
 	want := logix.ChangeMark{Attr1: 7, Attr2: 1, Attr3: 0x19974353, Attr4: 0x1996B8AE, Attr10: 0x34971D4C}
 	if err != nil || m != want {
 		t.Fatalf("%+v %v, want %+v", m, err, want)

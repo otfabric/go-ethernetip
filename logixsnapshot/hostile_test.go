@@ -174,7 +174,7 @@ func TestLongNames(t *testing.T) {
 	must(t, ts.AddTemplate(logix.Template{ID: 0x300, Name: "AB:Mod:0", Handle: 1, Size: 8, Members: []logix.Member{atom(strings.Repeat("N", 41), cip.TypeDINT, 0, 0), atom("B", cip.TypeDINT, 0, 4)}}))
 	must(t, ts.AddStructTag("L", 0x300))
 	for i := range deep {
-		ms := []logix.Member{atom("A", cip.TypeDINT, 0, 0), nested("S", logix.StringTemplate.ID, 0, 4)}
+		ms := []logix.Member{atom("A", cip.TypeDINT, 0, 0), nested("S", logix.StringTemplate().ID, 0, 4)}
 		if i > 0 {
 			ms = []logix.Member{nested(strings.Repeat("M", 40), uint16(0x200+i-1), 0, 0)}
 		}

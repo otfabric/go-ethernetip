@@ -90,7 +90,7 @@ func TestOnInputDoesNotReturnNormally(t *testing.T) {
 	if st := io.State(); st != ethernetip.StateConnected {
 		t.Errorf("state %v, want connected", st)
 	}
-	if err := io.Close(ctx); err != nil {
+	if err := io.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -111,7 +111,7 @@ func TestOnStateDoesNotReturnNormally(t *testing.T) {
 	if st := io.State(); st != ethernetip.StateConnected {
 		t.Errorf("state %v after Open, want connected", st)
 	}
-	if err := io.Close(ctx); err != nil {
+	if err := io.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if st := io.State(); st != ethernetip.StateDisconnected {

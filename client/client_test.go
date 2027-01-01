@@ -107,7 +107,7 @@ func TestLifecycleAgainstServer(t *testing.T) {
 		t.Fatalf("Connect when connected: %v", err)
 	}
 	id, err := c.Identity(ctx)
-	if err != nil || id.VendorID != server.DefaultIdentity.VendorID || id.ProductName != server.DefaultIdentity.ProductName {
+	if err != nil || id.VendorID != server.DefaultIdentity().VendorID || id.ProductName != server.DefaultIdentity().ProductName {
 		t.Fatalf("Identity = %+v, %v", id, err)
 	}
 	all, err := c.GetAttributesAll(ctx, cip.ClassIdentity, 1)
@@ -137,7 +137,7 @@ func TestLifecycleAgainstServer(t *testing.T) {
 		t.Fatalf("GetAttributeList = %+v", vals)
 	}
 	li, err := c.ListIdentity(ctx)
-	if err != nil || li.ProductName != server.DefaultIdentity.ProductName {
+	if err != nil || li.ProductName != server.DefaultIdentity().ProductName {
 		t.Fatalf("ListIdentity = %+v, %v", li, err)
 	}
 	svcs, err := c.ListServices(ctx)
@@ -300,7 +300,7 @@ func TestRoute(t *testing.T) {
 	if _, err := cn.GetAttributeSingle(ctx, cip.ClassIdentity, 1, 1); err != nil {
 		t.Fatal(err)
 	}
-	if err := cn.Close(ctx); err != nil {
+	if err := cn.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
 }

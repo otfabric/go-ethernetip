@@ -200,6 +200,9 @@ type Conn struct {
 	// returns.
 	closing   bool
 	closeDone chan struct{}
+	// done is closed when the connection has ended.
+	done    chan struct{}
+	endOnce sync.Once
 }
 
 // OpenConnection opens a Class 3 connection to the target's Message
@@ -269,6 +272,7 @@ func (c *Client) OpenConnection(ctx context.Context, opts ConnectionOptions) (*C
 		opts:      opts,
 		turn:      make(chan struct{}, 1),
 		closeDone: make(chan struct{}),
+		done:      make(chan struct{}),
 	}
 	s.mu.Lock()
 	if s.err != nil {
@@ -539,35 +543,71 @@ func (cn *Conn) lost(err error) {
 	}
 	ch := cn.pending
 	cn.pending = nil
+	closing := cn.closing
 	cn.mu.Unlock()
 	if ch != nil {
 		ch <- reply{err: err}
 	}
+	if !closing { // Shutdown, in progress, ends it
+		cn.ended()
+	}
 }
 
-// Close closes the connection with Forward_Close. A request in flight
-// fails with ErrClosed. The connection is unusable afterwards even when
-// Forward_Close fails (the target then times it out).
+// Done returns a channel that is closed when the connection has ended: when
+// its session ended, or when the first Close or Shutdown returned. Unlike a
+// [Client], which outlives its sessions, a Conn that ended stays ended. The
+// loss of the session is what tells of a target that is gone; a target that
+// drops only this connection is noticed by the next request.
+func (cn *Conn) Done() <-chan struct{} { return cn.done }
+
+// Err returns why the connection ended, as a request on it would report it:
+// nil until Done is closed, then ethernetip.ErrClosed after Close or Shutdown,
+// or the error of the session that ended.
+func (cn *Conn) Err() error {
+	select {
+	case <-cn.done:
+	default:
+		return nil
+	}
+	cn.mu.Lock()
+	defer cn.mu.Unlock()
+	return cn.err
+}
+
+// Close closes the connection as Shutdown does, within the client's
+// WithCloseTimeout (5 s by default).
+func (cn *Conn) Close() error { return cn.Shutdown(context.Background()) }
+
+// Shutdown closes the connection with Forward_Close, within ctx and the
+// client's WithCloseTimeout (5 s by default), whichever ends first. A request
+// in flight fails with ErrClosed, and so does every later one. The connection
+// is unusable afterwards even when Forward_Close fails (the target then times
+// it out), and Shutdown returns that error. It returns nil, and sends nothing,
+// when the connection had ended with its session. A Conn has no goroutines:
+// there are none to abandon.
 //
-// Close is safe to call more than once and from multiple goroutines. A
-// later call waits for the first to return, until ctx ends, and then
-// returns nil; past ctx it returns an error that matches
-// ethernetip.ErrClosed and ctx's error. Called from application code that
-// the library runs, a later call returns nil at once.
-func (cn *Conn) Close(ctx context.Context) error {
+// Close and Shutdown are safe to call more than once and from multiple
+// goroutines. A later call waits for the first to return, within its own bound,
+// and then returns nil; past it, it returns an error that matches
+// ethernetip.ErrClosed and the error of the bound. Called from application
+// code that the library runs, a later call returns nil at once.
+func (cn *Conn) Shutdown(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, cn.c.opts.closeTimeout)
+	defer cancel()
 	cn.mu.Lock()
 	if cn.closing {
 		cn.mu.Unlock()
 		if err := closewait.Wait(ctx, cn.closeDone, appframe.Inside()); err != nil {
-			return fmt.Errorf("%w: the first Close has not returned: %w", ethernetip.ErrClosed, err)
+			return fmt.Errorf("%w: the first Shutdown has not returned: %w", ethernetip.ErrClosed, err)
 		}
 		return nil
 	}
 	cn.closing = true
 	defer close(cn.closeDone)
-	ended := cn.err != nil
+	defer cn.ended()
+	lost := cn.err != nil
 	var ch chan reply
-	if !ended {
+	if !lost {
 		cn.err = ethernetip.ErrClosed
 		// The request in flight fails now: its reply would no longer
 		// find the connection.
@@ -577,10 +617,10 @@ func (cn *Conn) Close(ctx context.Context) error {
 	if ch != nil {
 		ch <- reply{err: ethernetip.ErrClosed}
 	}
-	if ended {
-		// Closed before, or ended with the session: nothing to send, and
-		// closing again is not an error.
-		return nil //nolint:nilerr // the connection's error is not Close's
+	if lost {
+		// Ended with the session: nothing to send, and closing it is not an
+		// error.
+		return nil //nolint:nilerr // the connection's error is not Shutdown's
 	}
 	cn.s.mu.Lock()
 	delete(cn.s.conns, cn.info.OTConnID)
@@ -591,6 +631,9 @@ func (cn *Conn) Close(ctx context.Context) error {
 		Path:  cn.info.Path,
 	})
 }
+
+// ended closes Done, once.
+func (cn *Conn) ended() { cn.endOnce.Do(func() { close(cn.done) }) }
 
 // GetAttributeSingle reads one attribute over the connection.
 func (cn *Conn) GetAttributeSingle(ctx context.Context, class cip.Class, instance uint32, attribute uint16) ([]byte, error) {

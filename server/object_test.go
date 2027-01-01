@@ -158,7 +158,7 @@ func TestStandardObject(t *testing.T) {
 }
 
 func TestServerObjects(t *testing.T) {
-	id := DefaultIdentity
+	id := DefaultIdentity()
 	id.State = 0
 	var resets []uint8
 	s := startServer(t,
@@ -503,7 +503,7 @@ func TestUnconnectedSend(t *testing.T) {
 	get := cip.Request{Service: cip.ServiceGetAttributeSingle, Path: cip.AttributePath(cip.ClassIdentity, 1, 1)}
 	local := cip.Path{cip.PortSegment{Port: 1, Link: []byte{2}}}
 	r := us(cip.UnconnectedSend{PriorityTick: 10, TimeoutTicks: 10, Request: get, Route: local})
-	if !r.OK() || r.Service != cip.ServiceGetAttributeSingle || u16(r.Data) != DefaultIdentity.VendorID {
+	if !r.OK() || r.Service != cip.ServiceGetAttributeSingle || u16(r.Data) != DefaultIdentity().VendorID {
 		t.Fatalf("local route: %s %v %x", r.Status, r.Service, r.Data)
 	}
 	// Errors of the embedded request come back with its service.

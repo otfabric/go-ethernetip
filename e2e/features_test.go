@@ -97,7 +97,7 @@ func TestTLS(t *testing.T) {
 	if err != nil || string(r.Data[1:]) != testIdentity.ProductName {
 		t.Fatalf("Class 3 over TLS %+v %v", r, err)
 	}
-	if err := conn.Close(ctx); err != nil {
+	if err := conn.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
 
@@ -150,7 +150,7 @@ func TestScannerManyAdapters(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _ = s.Close(ctx) })
+		t.Cleanup(func() { _ = s.Shutdown(ctx) })
 		// 20 ms, not 5: the test is about the shared endpoint, and three
 		// 5 ms connections timed out on a loaded macOS runner.
 		io, err := s.Open(ctx, exclusiveOwner(20*time.Millisecond))
@@ -174,7 +174,7 @@ func TestScannerManyAdapters(t *testing.T) {
 		t.Fatalf("%d connections on the shared endpoint", n)
 	}
 	// Closing one leaves the others running.
-	if err := devs[0].io.Close(ctx); err != nil {
+	if err := devs[0].io.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
 	out := bytes.Repeat([]byte{0x5E}, ioSize)

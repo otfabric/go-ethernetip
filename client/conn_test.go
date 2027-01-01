@@ -37,7 +37,7 @@ func TestConnAgainstServer(t *testing.T) {
 		t.Fatalf("server connections = %d", len(srv.Connections()))
 	}
 	id, err := cn.Identity(ctx)
-	if err != nil || id.VendorID != server.DefaultIdentity.VendorID {
+	if err != nil || id.VendorID != server.DefaultIdentity().VendorID {
 		t.Fatalf("Identity = %+v, %v", id, err)
 	}
 	if all, err := cn.GetAttributesAll(ctx, cip.ClassIdentity, 1); err != nil || len(all) == 0 {
@@ -73,10 +73,10 @@ func TestConnAgainstServer(t *testing.T) {
 	if _, err := cn.Do(ctx, cip.Request{Service: 0x8E, Path: cip.MessageRouterPath()}); !errors.Is(err, ethernetip.ErrInvalidOption) {
 		t.Errorf("reply-bit request = %v", err)
 	}
-	if err := cn.Close(ctx); err != nil {
+	if err := cn.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := cn.Close(ctx); err != nil {
+	if err := cn.Shutdown(ctx); err != nil {
 		t.Fatalf("second Close: %v", err)
 	}
 	if _, err := cn.Identity(ctx); !errors.Is(err, ethernetip.ErrClosed) {
@@ -102,7 +102,7 @@ func TestConnAgainstServer(t *testing.T) {
 	if _, err := large.Identity(ctx); !errors.Is(err, ethernetip.ErrClosed) {
 		t.Errorf("connection after client Close = %v", err)
 	}
-	if err := large.Close(ctx); err != nil {
+	if err := large.Shutdown(ctx); err != nil {
 		t.Errorf("Close of a lost connection = %v", err)
 	}
 }
@@ -221,7 +221,7 @@ func TestConnDroppedReplies(t *testing.T) {
 		d := c.Drops()
 		return uint64(m.snapshot().decodeErrs)+d.ReportsCoalesced == 3
 	})
-	if err := cn.Close(ctx); err != nil {
+	if err := cn.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
 }

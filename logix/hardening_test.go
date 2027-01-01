@@ -15,6 +15,7 @@ import (
 	ethernetip "github.com/otfabric/go-ethernetip"
 	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/client"
+	"github.com/otfabric/go-ethernetip/internal/testenv"
 	"github.com/otfabric/go-ethernetip/server"
 )
 
@@ -96,7 +97,7 @@ func TestBindingEndsWithASessionOfTheSameHandle(t *testing.T) {
 			cl, err := client.Dial(ctx, addr, client.WithAutoReconnect())
 			must(t, err)
 			defer func() { _ = cl.Close() }()
-			bd := bound[int32](t, NewClient(cl), "Speed", opts...)
+			bd := bound[int32](t, testenv.Must(New(cl)), "Speed", opts...)
 			drop()
 			for cl.Session() != 0 {
 				time.Sleep(time.Millisecond)
@@ -135,7 +136,7 @@ func TestWithoutAccessCheckAsksForTheAccess(t *testing.T) {
 	ts, _, cl := boundServer(t)
 	must(t, ts.SetAccess("Count", AccessReadOnly))
 	d := &countWrites{Doer: cl}
-	err := bound[int32](t, NewClient(d), "Count", WithoutAccessCheck()).Write(ctx, 1)
+	err := bound[int32](t, testenv.Must(New(d)), "Count", WithoutAccessCheck()).Write(ctx, 1)
 	if !errors.Is(err, ErrAccess) || d.n != 0 {
 		t.Errorf("Write = %v, %d writes sent", err, d.n)
 	}
@@ -148,7 +149,7 @@ func TestWriteTagsWithoutASession(t *testing.T) {
 			d := &multiDoer{fakeDoer: fakeDoer{t: t, err: cause}, mspErr: cause}
 			v, err := Ints(cip.TypeDINT, make([]int64, n)...)
 			must(t, err)
-			r, err := NewClient(d).WriteTags(ctx, []TagWrite{{"A", v}, {"B", v}})
+			r, err := testenv.Must(New(d)).WriteTags(ctx, []TagWrite{{"A", v}, {"B", v}})
 			if !errors.Is(err, cause) || r[0].Outcome != OutcomeNotSent || r[1].Outcome != OutcomeNotSent {
 				t.Errorf("%d elements: %v, %+v", n, err, r)
 			}
@@ -163,7 +164,7 @@ func TestWriteTagsWithoutASession(t *testing.T) {
 	d.err = &ethernetip.CIPError{Status: cip.StatusPrivilegeViolation}
 	big, err := Ints(cip.TypeDINT, make([]int64, 1000)...)
 	must(t, err)
-	r, err := NewClient(d).WriteTags(ctx, []TagWrite{{"A", big}, {"B", dint(t, 1)}})
+	r, err := testenv.Must(New(d)).WriteTags(ctx, []TagWrite{{"A", big}, {"B", dint(t, 1)}})
 	if err != nil || r[0].Outcome != OutcomeRefused || r[1].Outcome != OutcomeWritten {
 		t.Errorf("refused: %v, %+v", err, r)
 	}
@@ -176,7 +177,7 @@ func TestTemplateCutShort(t *testing.T) {
 	def := tm.definition()
 	for cut := 1; cut < 6; cut++ {
 		d := &fakeDoer{t: t, resps: []cip.Response{templateAttrs(&tm), ok(def[:len(def)-cut]...)}}
-		if got, err := NewClient(d).Template(ctx, tm.ID); !errors.Is(err, ethernetip.ErrProtocol) {
+		if got, err := testenv.Must(New(d)).Template(ctx, tm.ID); !errors.Is(err, ethernetip.ErrProtocol) {
 			t.Errorf("%d octets short: %+v, %v", cut, got, err)
 		}
 	}
@@ -219,10 +220,10 @@ func (s *shortMSP) MultipleService(context.Context, []cip.Request) ([]cip.Respon
 
 // A doer of the application's that answers too few requests is an error.
 func TestTooFewAnswers(t *testing.T) {
-	if _, err := NewClient(&shortMSP{}).ReadTags(ctx, []TagRead{{"A", 1}}); !errors.Is(err, ethernetip.ErrProtocol) {
+	if _, err := testenv.Must(New(&shortMSP{})).ReadTags(ctx, []TagRead{{"A", 1}}); !errors.Is(err, ethernetip.ErrProtocol) {
 		t.Errorf("ReadTags: %v", err)
 	}
-	r, err := NewClient(&shortMSP{}).WriteTags(ctx, []TagWrite{{"A", dint(t, 1)}})
+	r, err := testenv.Must(New(&shortMSP{})).WriteTags(ctx, []TagWrite{{"A", dint(t, 1)}})
 	if !errors.Is(err, ethernetip.ErrProtocol) || r[0].Outcome != OutcomeUnknown {
 		t.Errorf("WriteTags: %v, %+v", err, r)
 	}

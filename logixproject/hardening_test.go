@@ -11,6 +11,7 @@ import (
 
 	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/client"
+	"github.com/otfabric/go-ethernetip/internal/testenv"
 	"github.com/otfabric/go-ethernetip/logix"
 )
 
@@ -31,7 +32,7 @@ func TestCompareLockedController(t *testing.T) {
 	ts, c := serve(t, nil, nil)
 	must(t, ts.AddTag("Speed", cip.TypeDINT))
 	d := lockedDoer{c}
-	r, err := CompareController(context.Background(), logix.NewClient(d, logix.WithExternalAccess()), p)
+	r, err := CompareController(context.Background(), testenv.Must(logix.New(d, logix.WithExternalAccess())), p)
 	must(t, err)
 	whole := r.Declarations[0]
 	if whole.Outcome != Indeterminate || !slices.ContainsFunc(whole.Reasons, func(x Reason) bool { return x.Code == CodeChange }) {

@@ -109,7 +109,7 @@ func TestCloseLeavesADialerToTheClient(t *testing.T) {
 	a.stop(t)
 	<-d.entered
 	start := time.Now()
-	if err := io.Close(context.Background()); err != nil {
+	if err := io.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if el := time.Since(start); el > implicit.DefaultCloseTimeout/2 {
@@ -134,8 +134,8 @@ func TestCloseAbandonsReopen(t *testing.T) {
 		name  string
 		close func(s *Scanner, io *IO) error
 	}{
-		{"Scanner.Close", func(s *Scanner, _ *IO) error { return s.Close(context.Background()) }},
-		{"IO.Close", func(_ *Scanner, io *IO) error { return io.Close(context.Background()) }},
+		{"Scanner.Close", func(s *Scanner, _ *IO) error { return s.Close() }},
+		{"IO.Close", func(_ *Scanner, io *IO) error { return io.Close() }},
 		{"Scanner.Shutdown", func(s *Scanner, _ *IO) error {
 			ctx, cancel := context.WithTimeout(context.Background(), bound)
 			defer cancel()
@@ -235,7 +235,7 @@ func TestCloseAbandonsOwnEndpointCallback(t *testing.T) {
 	}
 	<-entered
 	start := time.Now()
-	if err := s.Close(context.Background()); err != nil {
+	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if el := time.Since(start); el < bound || el > bound+testenv.LeakWait/2 {

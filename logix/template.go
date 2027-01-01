@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/otfabric/go-ethernetip/cip"
@@ -213,16 +214,32 @@ func parseDefinition(b []byte, members int) (string, []Member, error) {
 	return name, ms, nil
 }
 
-// StringTemplate is the template of the predefined STRING type.
-var StringTemplate = Template{
-	ID:     0x0FCE,
-	Name:   "ASCIISTRING82",
-	Handle: StringHandle,
-	Size:   StringSize,
-	Members: []Member{
-		{Name: "LEN", Type: NewAtomicType(cip.TypeDINT, 0, 0), Offset: 0},
-		{Name: "DATA", Type: NewAtomicType(cip.TypeSINT, 1, 0), Info: StringCapacity, Offset: 4},
-	},
+// stringTemplateID is the instance of the predefined STRING type.
+const stringTemplateID = 0x0FCE
+
+// stringTemplate is shared within the package and must not be changed.
+var stringTemplate = StringTemplate()
+
+// StringTemplate returns the template of the predefined STRING type, a new one
+// at each call.
+func StringTemplate() *Template {
+	return &Template{
+		ID:     stringTemplateID,
+		Name:   "ASCIISTRING82",
+		Handle: StringHandle,
+		Size:   StringSize,
+		Members: []Member{
+			{Name: "LEN", Type: NewAtomicType(cip.TypeDINT, 0, 0), Offset: 0},
+			{Name: "DATA", Type: NewAtomicType(cip.TypeSINT, 1, 0), Info: StringCapacity, Offset: 4},
+		},
+	}
+}
+
+// clone returns a copy that shares nothing with t.
+func (t *Template) clone() *Template {
+	c := *t
+	c.Members = slices.Clone(t.Members)
+	return &c
 }
 
 // Field is a decoded structure member.

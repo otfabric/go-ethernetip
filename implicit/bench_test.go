@@ -70,7 +70,7 @@ func consumer(tb testing.TB) (*Endpoint, *Connection, *int) {
 	if err != nil {
 		tb.Fatal(err)
 	}
-	tb.Cleanup(c.Close)
+	tb.Cleanup(func() { _ = c.Close() })
 	return e, c, calls
 }
 

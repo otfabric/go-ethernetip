@@ -105,7 +105,7 @@ func TestConnCloseDuringRead(t *testing.T) {
 		defer cn.mu.Unlock()
 		return cn.pending != nil
 	})
-	if err := cn.Close(ctx); err != nil {
+	if err := cn.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err := returnsWithin(t, 2*time.Second, "Conn.Do", done); !errors.Is(err, ethernetip.ErrClosed) {
@@ -133,7 +133,7 @@ func TestConnCloseDuringWrite(t *testing.T) {
 	go func() { _, err := cn.Identity(ctx); done <- err }()
 	g.waitEntered(t)
 	closed := make(chan error, 1)
-	go func() { closed <- cn.Close(ctx) }()
+	go func() { closed <- cn.Shutdown(ctx) }()
 	// Close has ended the connection and taken it from the session; its
 	// Forward_Close waits for the held write.
 	eventually(t, 2*time.Second, "Close started", func() bool {
@@ -329,7 +329,7 @@ func TestConcurrentClose(t *testing.T) {
 			}
 		}
 	}
-	closeAll(func() error { return cn.Close(ctx) })
+	closeAll(func() error { return cn.Shutdown(ctx) })
 	if n := len(srv.Connections()); n != 0 {
 		t.Errorf("%d connections at the server after Conn.Close", n)
 	}

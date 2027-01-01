@@ -192,7 +192,7 @@ func TestPacketTooLarge(t *testing.T) {
 }
 
 func TestListCommandsTCP(t *testing.T) {
-	id := DefaultIdentity
+	id := DefaultIdentity()
 	id.ProductName = "list test"
 	s := startServer(t, WithIdentity(id))
 	p := dialPeer(t, s)

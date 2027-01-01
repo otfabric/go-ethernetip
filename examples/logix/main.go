@@ -53,7 +53,10 @@ func main() {
 		log.Fatal(err)
 	}
 	defer func() { _ = c.Close() }()
-	lc := logix.NewClient(c)
+	lc, err := logix.New(c)
+	if err != nil {
+		log.Fatal(err)
+	}
 
 	tags, err := lc.ListTags(ctx, "")
 	if err != nil {

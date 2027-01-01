@@ -14,6 +14,7 @@ import (
 	ethernetip "github.com/otfabric/go-ethernetip"
 	"github.com/otfabric/go-ethernetip/cip"
 	eipclient "github.com/otfabric/go-ethernetip/client"
+	"github.com/otfabric/go-ethernetip/internal/testenv"
 	"github.com/otfabric/go-ethernetip/logix"
 )
 
@@ -61,7 +62,7 @@ func TestTypedAccessToServers(t *testing.T) {
 			requireAdapter(t, name)
 			t.Parallel()
 			ctx, d := dialServer(t, name, "logix")
-			c := logix.NewClient(d)
+			c := testenv.Must(logix.New(d))
 			t.Run("Bind", func(t *testing.T) {
 				note, noMark := "WithoutChangeCheck: the server has no object of class 0xAC", logix.ErrNoChangeMark
 				if name == "cpppo" {
@@ -124,7 +125,7 @@ func TestTypedAccessToServers(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				c := logix.NewClient(cn)
+				c := testenv.Must(logix.New(cn))
 				t.Run("Several", func(t *testing.T) {
 					record(t, several, "go->ref", name, "over Class 3; without an unknown tag, on which gologix closes the connection")
 					ws, err := c.WriteTags(ctx, []logix.TagWrite{{Tag: "Counter", Value: v}})
@@ -173,7 +174,7 @@ func TestWholeStructuresCBSigma(t *testing.T) {
 	requireAdapter(t, "cbsigma")
 	const dir, name = "go->ref", "cbsigma"
 	ctx, d := dialServer(t, name, "logix-engineering")
-	c := logix.NewClient(d, logix.WithExternalAccess())
+	c := testenv.Must(logix.New(d, logix.WithExternalAccess()))
 	unchecked := logix.WithoutChangeCheck() // enip has no class 0xAC
 	press := axis{Position: 12.5, Cycles: -3, Samples: [3]int16{100, -200, 300}, Mode: -1, Station: 7,
 		Travel: limits{Enabled: true, High: 100.5, Low: -100.5},

@@ -1,5 +1,82 @@
 # go-ethernetip Releases
 
+## v0.27.0
+
+**Status:** draft
+**Previous release:** v0.26.0
+
+## Summary
+
+The deliberate breaks before the API is frozen, as
+[ADR 0004](docs/adr/0004-api-and-cli-freeze.md) decides them, in one release:
+one form of `Close`, options that can fail, defaults that no program can
+change, and generated code that chooses no transport class in silence.
+[docs/upgrading.md](docs/upgrading.md#v0270) has what to write instead. Nothing
+here was used with a physical controller.
+
+## Changes
+
+### Breaking
+
+- **scanner**, **client**: `Scanner.Close`, `IO.Close` and `Conn.Close` take no
+  context. Write `Close()`, or `Shutdown(ctx)` for a bound of your own. Who
+  notices: every program that closes one of them, at compile time.
+- **implicit**: `Connection.Close` returns an error. Who notices: code that
+  passes it as a `func()`.
+- **implicit**: `EndpointOption` can fail, and `NewEndpoint` is gone. Write
+  `ListenConn(conn, opts...)`, which returns an error. `WithCloseTimeout`
+  refuses a duration that is not positive (`ErrInvalidOption`); it ignored it.
+- **logix**: `ClientOption` can fail, and `NewClient` is gone. Write
+  `New(doer, opts...)`, which returns an error. `WithMaxData` below 64,
+  and `WithMaxTagListReplies`, `WithMaxTagListData` and
+  `WithMaxTemplateReplies` below 1, are `ErrInvalidOption`; they were ignored.
+- **logix**: `StringTemplate` is a function that returns a new `*Template`.
+  Write `logix.StringTemplate()`.
+- **server**: `DefaultIdentity` is a function. Write
+  `server.DefaultIdentity()`; a program that assigned to it passes
+  `WithIdentity`.
+- **eds**: `Connection.Classes` takes the place of `Connection.Class`: all
+  classes that the file flags, in order, and an empty list for none (-1
+  before).
+- **eds**: for a connection that allows the transport classes 0 and 1,
+  `GenerateGo` writes two functions, with the suffixes `Class0` and `Class1`,
+  and none without. It wrote one, for class 0, and did not say so. Who notices:
+  a program that generates its package again. `Class0` is what it had.
+
+### Added
+
+- **client**: `Conn.Done` and `Conn.Err`, when and why a Class 3 connection
+  ended. `Conn.Shutdown`.
+- **scanner**: `IO.Shutdown`, which tells of code of the application that was
+  left running.
+
+### Changed
+
+What a program may notice, and the compiler does not tell:
+
+- **scanner**: `IO.SetOutput` fails with `ErrClosed` once the connection has
+  ended for good. It took the data, and sent it nowhere. While `Reconnect` opens
+  the connection again it takes the data as before.
+- **scanner**: `Scanner.Close` and `Scanner.Shutdown` return the error of a
+  Forward_Close that had no success, as `IO.Close` did.
+- **client**: closing a `Conn` is also bounded by the client's
+  `WithCloseTimeout` (5 s by default), when the context allows more.
+- **client**, **server**, **implicit**: a `Close` that waits for an earlier one
+  past its own bound says so, with an error that matches `ErrClosed` and
+  `context.DeadlineExceeded`. It returned nil.
+- **logix**: `Client.Template` returns a copy. A caller that changed the
+  template changed it for every later decoding of the client.
+
+### Documentation and tests
+
+- [API.md](API.md#lifecycle) has the rules of `Close` and `Shutdown`, one set for
+  the seven types, and the same tests check them for each: repeated, at the
+  same time, from a callback, and past the bound.
+- [API.md](API.md#conventions) states that an interface which applications
+  implement gets no further method.
+
+---
+
 ## v0.26.0
 
 **Date:** 2027-01-01

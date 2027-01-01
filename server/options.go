@@ -58,21 +58,23 @@ type options struct {
 	closeTimeout      time.Duration
 }
 
-// DefaultIdentity is the identity of a server built without WithIdentity:
+// DefaultIdentity returns the identity of a server built without WithIdentity:
 // an unregistered vendor (0xFFFF), a communications adapter.
-var DefaultIdentity = cip.Identity{
-	VendorID:     0xFFFF,
-	DeviceType:   cip.DeviceTypeCommunicationsAdapter,
-	ProductCode:  1,
-	Revision:     cip.Revision{Major: 1, Minor: 1},
-	SerialNumber: 1,
-	ProductName:  "OT Fabric EtherNet/IP adapter",
-	State:        3,
+func DefaultIdentity() cip.Identity {
+	return cip.Identity{
+		VendorID:     0xFFFF,
+		DeviceType:   cip.DeviceTypeCommunicationsAdapter,
+		ProductCode:  1,
+		Revision:     cip.Revision{Major: 1, Minor: 1},
+		SerialNumber: 1,
+		ProductName:  "OT Fabric EtherNet/IP adapter",
+		State:        3,
+	}
 }
 
 func defaultOptions() options {
 	return options{
-		identity:       DefaultIdentity,
+		identity:       DefaultIdentity(),
 		maxSessions:    64,
 		maxConnections: 128,
 		maxPacket:      4096,

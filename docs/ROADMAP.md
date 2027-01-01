@@ -420,21 +420,21 @@ assembly; status 0x64 with the handle 0; a change-of-state connection without
 an inhibit time; a T->O connection ID of 0; whether a Logix controller gives
 a session handle again.
 
-To decide before the API is frozen; [ADR 0004](adr/0004-api-and-cli-freeze.md)
-has the decision on each, and on those of the command. Each is a break, or becomes one
-afterwards; none is a defect that a caller cannot work around.
+What had to be decided before the API is frozen, with the decision of
+[ADR 0004](adr/0004-api-and-cli-freeze.md), which also has those of the command.
+The changes are in v0.27.0 ([upgrading.md](upgrading.md#v0270)).
 
-| | Today | If it is changed |
+| | Until v0.26.0 | Decision |
 |---|---|---|
-| Output on connection loss | `Assembly.OnWrite` is not called; `Run` and `OnConnectionClosed` tell | A call with run false, or a second callback. An addition is possible later |
-| `implicit.EndpointOption` | A function of the endpoint, which cannot fail | The form of the other options |
-| `Close` | With a context and an error on `Scanner` and `IO`, without a context on others, without either on `implicit.Connection` | One form |
-| Metrics interfaces | A method more is a break. Optional interfaces, as `IODropConnMetrics`, avoid it | A struct of functions |
-| `logix.StringTemplate`, `server.DefaultIdentity` | Variables that a program can change | Functions |
-| `logix.Client.Template` | Returns the template that the client keeps | A copy |
-| Outcomes and access | Three outcome types and two of the external access, one for each package | One of each |
-| `client.Conn` | Has no `Done` and `Err`, as `Client` and `IO` have | Additions, possible later |
-| `eds.Connection.Class` | The lowest of several classes, without a sign of the others; -1 for none | A list |
+| Output on connection loss | `Assembly.OnWrite` is not called; `Run` and `OnConnectionClosed` tell | Stays. An addition is possible later |
+| `implicit.EndpointOption`, `logix.ClientOption` | Cannot fail; a wrong value is ignored | Changed: options that can fail, and one constructor for each |
+| `Close` | With a context and an error on `Scanner`, `IO` and `Conn`, without a context on others, without either on `implicit.Connection` | Changed: `Close()` and `Shutdown(ctx)`, both with an error, everywhere |
+| Metrics interfaces | A method more is a break | Stay. No interface gets another method; what is new is an optional interface |
+| `logix.StringTemplate`, `server.DefaultIdentity` | Variables that a program can change | Changed: functions |
+| `logix.Client.Template` | Returns the template that the client keeps | Changed: a copy |
+| Outcomes and access | Three outcome types and two of the external access, one for each package | Stay: they say different things |
+| `client.Conn` | Has no `Done` and `Err`, as `Client` and `IO` have | Added |
+| `eds.Connection.Class` | The lowest of several classes, without a sign of the others; -1 for none | Changed: `Classes`, a list; generated code leaves the choice to its caller |
 
 
 ### What depends on what

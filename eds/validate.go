@@ -431,7 +431,7 @@ func (v *validator) connections() {
 		if c.Path == nil && !strings.Contains(c.PathText, "[") {
 			v.add(Error, e.Line, s.Name, "Connection%d: path %q", c.Number, c.PathText)
 		}
-		if c.Class() < 0 {
+		if len(c.Classes()) == 0 {
 			v.add(Warning, e.Line, s.Name, "Connection%d: no transport class", c.Number)
 		}
 	}

@@ -11,6 +11,7 @@ import (
 	ethernetip "github.com/otfabric/go-ethernetip"
 	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/client"
+	"github.com/otfabric/go-ethernetip/internal/testenv"
 )
 
 // The tests of this file play a hostile controller against the Logix
@@ -44,7 +45,7 @@ func TestHostileReadTinyFragments(t *testing.T) {
 	h := &hostileDoer{limit: 1000, answer: func(int, cip.Request) cip.Response {
 		return partial(0xC4, 0, 0x55)
 	}}
-	_, err := NewClient(h).Read(ctx, "A", 1)
+	_, err := testenv.Must(New(h)).Read(ctx, "A", 1)
 	if errors.Is(err, errHostileStop) || h.n > 10 {
 		t.Fatalf("%d requests for one DINT: %v", h.n, err)
 	}
@@ -60,7 +61,7 @@ func TestHostileReadStructTinyFragments(t *testing.T) {
 	h := &hostileDoer{limit: 100000, answer: func(int, cip.Request) cip.Response {
 		return partial(0xA0, 0x02, 0x34, 0x12, 0x55)
 	}}
-	_, err := NewClient(h).Read(ctx, "S", 1)
+	_, err := testenv.Must(New(h)).Read(ctx, "S", 1)
 	if errors.Is(err, errHostileStop) {
 		t.Fatalf("structure read still asking after %d one-octet fragments", h.n)
 	}
@@ -84,7 +85,7 @@ func TestHostileReadFragmentTypeChange(t *testing.T) {
 			}
 			return cip.Response{Data: second}
 		}}
-		_, err := NewClient(h).Read(ctx, "A", 2)
+		_, err := testenv.Must(New(h)).Read(ctx, "A", 2)
 		if !errors.Is(err, ethernetip.ErrProtocol) {
 			t.Fatalf("fragment % X after DINT: %v", second, err)
 		}
@@ -103,7 +104,7 @@ func TestHostileReadServiceMismatch(t *testing.T) {
 	}
 	for _, a := range answers {
 		h := &hostileDoer{limit: 10, answer: func(int, cip.Request) cip.Response { return a }}
-		if _, err := NewClient(h).Read(ctx, "A", 1); err == nil || errors.Is(err, errHostileStop) {
+		if _, err := testenv.Must(New(h)).Read(ctx, "A", 1); err == nil || errors.Is(err, errHostileStop) {
 			t.Fatalf("reply %+v: %v after %d requests", a, err, h.n)
 		}
 	}
@@ -164,7 +165,7 @@ func TestHostileTemplateAttributes(t *testing.T) {
 			// Read_Template: whatever was asked, one octet more to come.
 			return partial(0)
 		}}
-		_, err := NewClient(h).Template(ctx, 0x20)
+		_, err := testenv.Must(New(h)).Template(ctx, 0x20)
 		if err == nil || errors.Is(err, errHostileStop) {
 			t.Fatalf("%s: %v after %d requests", c.name, err, h.n)
 		}
@@ -176,13 +177,13 @@ func TestHostileTemplateAttributes(t *testing.T) {
 func TestHostileListTagsStuck(t *testing.T) {
 	entry := cat(le32(7), le16(1), []byte("A"), le16(0x00C4), le32(0), le32(0), le32(0))
 	h := &hostileDoer{limit: 1000, answer: func(int, cip.Request) cip.Response { return partial(entry...) }}
-	_, err := NewClient(h).ListTags(ctx, "")
+	_, err := testenv.Must(New(h)).ListTags(ctx, "")
 	if !errors.Is(err, ethernetip.ErrProtocol) || h.n > 3 {
 		t.Fatalf("stuck tag list: %v after %d requests", err, h.n)
 	}
 	// A truncated entry in a partial transfer.
 	h = &hostileDoer{limit: 1000, answer: func(int, cip.Request) cip.Response { return partial(entry[:9]...) }}
-	if _, err := NewClient(h).ListTags(ctx, ""); !errors.Is(err, ethernetip.ErrProtocol) {
+	if _, err := testenv.Must(New(h)).ListTags(ctx, ""); !errors.Is(err, ethernetip.ErrProtocol) {
 		t.Fatalf("truncated tag list: %v", err)
 	}
 }

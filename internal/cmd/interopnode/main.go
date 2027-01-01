@@ -452,7 +452,7 @@ func clientOp(op string, args []string, stdout, stderr io.Writer) int {
 		if err != nil {
 			return fail(err)
 		}
-		defer func() { _ = cn.Close(ctx) }()
+		defer func() { _ = cn.Shutdown(ctx) }()
 		d = cn
 	}
 	status := func(resp cip.Response, err error) (bool, int) {
@@ -544,7 +544,11 @@ func clientOp(op string, args []string, stdout, stderr io.Writer) int {
 			Large: *large, Multicast: *multicast, ConfigData: cd,
 		}, *outData, uint32(listenOnly), time.Duration(*dur)*time.Millisecond)
 	case "read-tag":
-		v, err := logix.NewClient(d, logix.WithMaxData(maxData(*connected, *large))).Read(ctx, *tag, *count)
+		lc, err := logix.New(d, logix.WithMaxData(maxData(*connected, *large)))
+		if err != nil {
+			return fail(err)
+		}
+		v, err := lc.Read(ctx, *tag, *count)
 		var ce *ethernetip.CIPError
 		if err != nil && !errors.As(err, &ce) {
 			return fail(err)
@@ -565,7 +569,11 @@ func clientOp(op string, args []string, stdout, stderr io.Writer) int {
 			_, _ = fmt.Fprintln(stderr, err)
 			return 2
 		}
-		err = logix.NewClient(d, logix.WithMaxData(maxData(*connected, *large))).Write(ctx, *tag, v)
+		lc, err := logix.New(d, logix.WithMaxData(maxData(*connected, *large)))
+		if err != nil {
+			return fail(err)
+		}
+		err = lc.Write(ctx, *tag, v)
 		var ce *ethernetip.CIPError
 		if err != nil && !errors.As(err, &ce) {
 			return fail(err)
@@ -581,7 +589,11 @@ func clientOp(op string, args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		set := *values == "1" || strings.EqualFold(*values, "true")
-		err := logix.NewClient(d).WriteBit(ctx, *tag, t.Size(), set)
+		lc, err := logix.New(d)
+		if err != nil {
+			return fail(err)
+		}
+		err = lc.WriteBit(ctx, *tag, t.Size(), set)
 		var ce *ethernetip.CIPError
 		if err != nil && !errors.As(err, &ce) {
 			return fail(err)
@@ -591,7 +603,10 @@ func clientOp(op string, args []string, stdout, stderr io.Writer) int {
 			res["status"] = int(ce.Status)
 		}
 	case "tag-list":
-		lc := logix.NewClient(d)
+		lc, err := logix.New(d)
+		if err != nil {
+			return fail(err)
+		}
 		tags, err := lc.ListTags(ctx, "")
 		if err != nil {
 			return fail(err)
@@ -648,7 +663,7 @@ func ioOp(ctx context.Context, c *client.Client, res result, write func(int) int
 	if err != nil {
 		return fail(err)
 	}
-	defer func() { _ = s.Close(ctx) }()
+	defer func() { _ = s.Shutdown(ctx) }()
 	var first []byte
 	received := 0
 	cfg.OnInput = func(data []byte, _ bool, _ uint64) {
@@ -723,7 +738,7 @@ func ioOp(ctx context.Context, c *client.Client, res result, write func(int) int
 	res["firstInput"], res["lastInput"] = hex.EncodeToString(first), hex.EncodeToString(last)
 	res["timedOut"] = io.State() == ethernetip.StateTimedOut
 	fc := map[string]any{"status": 0}
-	if err := io.Close(ctx); err != nil {
+	if err := io.Shutdown(ctx); err != nil {
 		if ce, ok := errors.AsType[*ethernetip.CIPError](err); ok {
 			ext := []int{}
 			for _, x := range ce.Extended {
@@ -745,7 +760,7 @@ func ioOp(ctx context.Context, c *client.Client, res result, write func(int) int
 		lr["received"], lr["lastInput"] = lreceived.Load(), hex.EncodeToString(last)
 		lr["timedOut"] = lio.State() == ethernetip.StateTimedOut
 		lfc := map[string]any{"status": 0}
-		if err := lio.Close(ctx); err != nil {
+		if err := lio.Shutdown(ctx); err != nil {
 			if ce, ok := errors.AsType[*ethernetip.CIPError](err); ok {
 				ext := []int{}
 				for _, x := range ce.Extended {

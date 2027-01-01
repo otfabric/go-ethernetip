@@ -55,7 +55,7 @@ func FuzzParse(f *testing.F) {
 		_, _ = file.Assemblies()
 		if cs, err := file.Connections(); err == nil {
 			for _, c := range cs {
-				c.Class()
+				c.Classes()
 			}
 		}
 		_, _ = GenerateGo(file, GenerateOptions{})

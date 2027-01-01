@@ -102,7 +102,7 @@ func TestCloseSendsEveryForwardClose(t *testing.T) {
 			t.Fatal(err)
 		}
 		<-in
-		_ = s.Close(context.Background())
+		_ = s.Close()
 		if left := a.srv.Connections(); len(left) > 0 {
 			t.Errorf("the target still holds %d connection(s)", len(left))
 		}
@@ -145,7 +145,7 @@ func TestCloseDuringAReopeningToASilentTarget(t *testing.T) {
 	_ = a.srv.Close()
 	<-dialing
 	start := time.Now()
-	_ = io.Close(context.Background())
+	_ = io.Close()
 	if d := time.Since(start); d > 2500*time.Millisecond {
 		t.Errorf("Close took %v", d)
 	}
@@ -188,7 +188,7 @@ func TestAbandonedAccountsAreLetGo(t *testing.T) {
 		cfg.OnInput = func([]byte, bool, uint64) {
 			<-ready
 			if once.CompareAndSwap(false, true) {
-				_ = io.Close(context.Background())
+				_ = io.Close()
 				close(done)
 			}
 		}

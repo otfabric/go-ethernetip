@@ -24,17 +24,16 @@ import (
 // and sends the datagrams of its connections. Several connections share
 // one endpoint. An Endpoint is safe for concurrent use.
 type Endpoint struct {
-	conn    Conn
-	log     *logx.Logger
-	metrics ethernetip.IOMetrics
+	conn Conn
+	// closeTimeout, among them, bounds Close and Shutdown.
+	endpointOptions
 
-	mu      sync.Mutex
-	conns   map[uint32][]*Connection // consumers by consumed connection ID
-	all     map[*Connection]struct{} // every open connection, producers too
-	groups  map[membership]*member   // multicast memberships, counted
-	local   netip.Addr               // the default multicast interface address
-	mcastIf *net.Interface
-	closed  bool
+	mu     sync.Mutex
+	conns  map[uint32][]*Connection // consumers by consumed connection ID
+	all    map[*Connection]struct{} // every open connection, producers too
+	groups map[membership]*member   // multicast memberships, counted
+	local  netip.Addr               // the default multicast interface address
+	closed bool
 	// closeDone is closed when the first Shutdown returns.
 	closeDone chan struct{}
 	closing   chan struct{} // closed by Shutdown
@@ -44,7 +43,7 @@ type Endpoint struct {
 	// pending is the number of joins of the lane that have not returned.
 	pending int
 
-	// addr is the address of the socket, read once in NewEndpoint.
+	// addr is the address of the socket, read once in newEndpoint.
 	addr netip.AddrPort
 	// lane runs JoinGroup, LeaveGroup and Close of a Conn of the
 	// application's; nil for a *net.UDPConn, whose socket options and
@@ -74,11 +73,9 @@ type Endpoint struct {
 	// application's logger never delays their deliveries.
 	logLane *logx.Lane
 	laneLog *logx.Logger
-	// closeTimeout bounds Close and Shutdown (WithCloseTimeout);
 	// connAbandoned counts the connections' goroutines abandoned by Close
 	// or Shutdown, and abandonedConns are those connections, for
 	// AbandonedRunning (under mu).
-	closeTimeout   time.Duration
 	connAbandoned  atomic.Uint64
 	abandonedConns map[*Connection]struct{}
 
@@ -164,12 +161,30 @@ func (e *Endpoint) Stats() EndpointStats {
 	return st
 }
 
-// EndpointOption configures an [Endpoint].
-type EndpointOption func(*Endpoint)
+// EndpointOption configures an [Endpoint]. [Listen] and [ListenConn] return
+// the error of an option with a value that it cannot have.
+type EndpointOption func(*endpointOptions) error
+
+type endpointOptions struct {
+	log          *logx.Logger
+	metrics      ethernetip.IOMetrics
+	mcastIf      *net.Interface // WithMulticastInterface
+	closeTimeout time.Duration  // WithCloseTimeout
+}
+
+func applyOptions(opts []EndpointOption) (endpointOptions, error) {
+	o := endpointOptions{closeTimeout: DefaultCloseTimeout}
+	for _, opt := range opts {
+		if err := opt(&o); err != nil {
+			return o, err
+		}
+	}
+	return o, nil
+}
 
 // WithLogger sets the endpoint's logger.
 func WithLogger(l ethernetip.Logger) EndpointOption {
-	return func(e *Endpoint) { e.log = logx.New(l, "io") }
+	return func(o *endpointOptions) error { o.log = logx.New(l, "io"); return nil }
 }
 
 // WithMetrics sets the endpoint's metrics; only a value that implements
@@ -178,7 +193,7 @@ func WithLogger(l ethernetip.Logger) EndpointOption {
 // wait for within their bound and count past it (Abandoned); no call
 // starts once they returned.
 func WithMetrics(m ethernetip.Metrics) EndpointOption {
-	return func(e *Endpoint) { e.metrics, _ = m.(ethernetip.IOMetrics) }
+	return func(o *endpointOptions) error { o.metrics, _ = m.(ethernetip.IOMetrics); return nil }
 }
 
 // WithMulticastInterface sets the interface the endpoint sends multicast
@@ -189,7 +204,7 @@ func WithMetrics(m ethernetip.Metrics) EndpointOption {
 // an endpoint bound to a unicast address does not receive multicast on
 // most systems: a consuming endpoint binds the wildcard address.
 func WithMulticastInterface(ifi *net.Interface) EndpointOption {
-	return func(e *Endpoint) { e.mcastIf = ifi }
+	return func(o *endpointOptions) error { o.mcastIf = ifi; return nil }
 }
 
 // DefaultCloseTimeout is how long Close and Shutdown, of an endpoint or of
@@ -200,19 +215,26 @@ const DefaultCloseTimeout = 5 * time.Second
 // WithCloseTimeout sets how long Close and Shutdown, of the endpoint or of
 // a connection, wait for application code in progress (OnTimeout, OnData,
 // IOMetrics, the logger) before they abandon it: see Endpoint.Shutdown.
-// It bounds Shutdown whatever its context. A d that is not positive keeps
-// DefaultCloseTimeout.
+// It bounds Shutdown whatever its context. A d that is not positive is an
+// error (ethernetip.ErrInvalidOption), as for the client, the server and the
+// scanner.
 func WithCloseTimeout(d time.Duration) EndpointOption {
-	return func(e *Endpoint) {
-		if d > 0 {
-			e.closeTimeout = d
+	return func(o *endpointOptions) error {
+		if d <= 0 {
+			return fmt.Errorf("%w: close timeout %v", ethernetip.ErrInvalidOption, d)
 		}
+		o.closeTimeout = d
+		return nil
 	}
 }
 
 // Listen opens an endpoint on a UDP address, "host:2222" or ":0" for any
 // port.
 func Listen(addr string, opts ...EndpointOption) (*Endpoint, error) {
+	o, err := applyOptions(opts)
+	if err != nil {
+		return nil, err
+	}
 	ua, err := net.ResolveUDPAddr("udp4", addr)
 	if err != nil {
 		return nil, fmt.Errorf("%w: I/O address %q: %w", ethernetip.ErrInvalidOption, addr, err)
@@ -221,7 +243,7 @@ func Listen(addr string, opts ...EndpointOption) (*Endpoint, error) {
 	if err != nil {
 		return nil, fmt.Errorf("implicit: %w", err) // listen udp4 <addr>: ...
 	}
-	return NewEndpoint(c, opts...), nil
+	return newEndpoint(c, o), nil
 }
 
 // Conn is the socket of an endpoint. A *net.UDPConn is one; an application
@@ -240,7 +262,7 @@ func Listen(addr string, opts ...EndpointOption) (*Endpoint, error) {
 // stopped waiting for an earlier JoinGroup or LeaveGroup, it leaves the
 // groups still joined and closes the Conn once that call returned
 // (AbandonedRunning counts it until then). After Close a read returns an error, which ends the
-// receiving goroutine. LocalAddr is called once, by NewEndpoint, and
+// receiving goroutine. LocalAddr is called once, by ListenConn, and
 // returns the address the endpoint's peers send to, a *net.UDPAddr: a
 // server announces its port in a Sockaddr Info item when it is not 2222.
 // The methods may call the endpoint's Consumes, LocalAddr, Stats and
@@ -258,7 +280,7 @@ type Conn interface {
 // these methods, and opens no multicast connection when its Conn is not a
 // MulticastConn (ErrUnsupported). The address ifaddr is an interface's IPv4
 // address, or 0.0.0.0 for the system's choice. SetMulticastInterface is
-// called by NewEndpoint. The endpoint counts its joins: it joins a group on
+// called by ListenConn. The endpoint counts its joins: it joins a group on
 // an interface once and leaves it when its last connection on it closes,
 // and Close of the endpoint leaves the groups it still holds before it
 // closes the Conn. Open of a multicast consumer waits for JoinGroup until
@@ -273,28 +295,28 @@ type MulticastConn interface {
 	SetMulticastInterface(ifaddr netip.Addr) error
 }
 
-// ListenConn returns an endpoint serving c, as NewEndpoint, and fails with
-// ethernetip.ErrInvalidOption when c is nil (also a nil *net.UDPConn): the
-// counterpart of Listen for a socket the application opened.
+// ListenConn returns an endpoint serving an open UDP socket, a *net.UDPConn or
+// a Conn of the application's: the counterpart of Listen for a socket the
+// application opened. It fails with ethernetip.ErrInvalidOption when c is nil
+// (also a nil *net.UDPConn) or an option has a value that it cannot have; c is
+// then still the caller's. Otherwise the endpoint owns c and closes it on Close.
+// ListenConn calls the Conn's LocalAddr, and the SetMulticastInterface of a
+// MulticastConn, on its caller.
 func ListenConn(c Conn, opts ...EndpointOption) (*Endpoint, error) {
 	if uc, ok := c.(*net.UDPConn); c == nil || ok && uc == nil {
 		return nil, fmt.Errorf("%w: implicit: nil Conn", ethernetip.ErrInvalidOption)
 	}
-	return NewEndpoint(c, opts...), nil
+	o, err := applyOptions(opts)
+	if err != nil {
+		return nil, err
+	}
+	return newEndpoint(c, o), nil
 }
 
-// NewEndpoint returns an endpoint serving an open UDP socket, a
-// *net.UDPConn or a Conn of the application's. It does not check c, which
-// must not be nil; [ListenConn] checks it. The endpoint owns it and
-// closes it on Close. NewEndpoint calls the Conn's LocalAddr, and the
-// SetMulticastInterface of a MulticastConn, on its caller.
-func NewEndpoint(c Conn, opts ...EndpointOption) *Endpoint {
-	e := &Endpoint{conn: c, conns: map[uint32][]*Connection{}, all: map[*Connection]struct{}{}, groups: map[membership]*member{},
-		closing: make(chan struct{}), held: map[membership]struct{}{}, closeTimeout: DefaultCloseTimeout, abandonedConns: map[*Connection]struct{}{},
+func newEndpoint(c Conn, o endpointOptions) *Endpoint {
+	e := &Endpoint{endpointOptions: o, conn: c, conns: map[uint32][]*Connection{}, all: map[*Connection]struct{}{}, groups: map[membership]*member{},
+		closing: make(chan struct{}), held: map[membership]struct{}{}, abandonedConns: map[*Connection]struct{}{},
 		closeDone: make(chan struct{})}
-	for _, o := range opts {
-		o(e)
-	}
 	e.logLane = logx.NewLane(&e.lanes)
 	e.laneLog = e.log.OnLane(e.logLane)
 	if e.metrics != nil {
@@ -326,7 +348,7 @@ func NewEndpoint(c Conn, opts ...EndpointOption) *Endpoint {
 }
 
 // LocalAddr returns the address the endpoint is bound to, as its Conn
-// reported it when NewEndpoint was called.
+// reported it when the endpoint was made.
 func (e *Endpoint) LocalAddr() netip.AddrPort { return e.addr }
 
 // connAddr returns the address of c: that of a *net.UDPAddr, or one read
@@ -440,7 +462,8 @@ func (e *Endpoint) shutdown(ctx context.Context) (n uint64, cause, err error) {
 		first[i] = c.stop()
 	}
 	for i, c := range conns {
-		n += c.finish(ctx, first[i])
+		m, _ := c.finish(ctx, first[i]) // a close of it in progress reports for itself
+		n += m
 	}
 	if e.lane == nil {
 		// Closing a socket of its own drops its memberships.

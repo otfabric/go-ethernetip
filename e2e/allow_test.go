@@ -74,7 +74,7 @@ func TestClientAllowListsEndToEnd(t *testing.T) {
 	if _, err := c.ListIdentity(ctx); !errors.Is(err, ethernetip.ErrRefused) {
 		t.Errorf("ListIdentity: %v", err)
 	}
-	if err := io.Close(ctx); err != nil {
+	if err := io.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
 	session := c.Session()

@@ -67,7 +67,7 @@ GenerateGo generates Go source for the device an EDS describes:
   - its identity as constants and its electronic key;
   - a constant and a descriptor per parameter, with a range check, and a type with named constants per enumerated parameter;
   - per assembly its instance and size and, when its members are whole octets of parameters with numeric types, a struct with Encode and Decode methods;
-  - per I/O connection whose path names assembly points, a function that returns its scanner.IOConfig.
+  - per I/O connection whose path names assembly points, a function that returns its scanner.IOConfig. When the file allows transport class 0 and class 1 there are two, with the suffixes Class0 and Class1: the file gives no preference, so the caller chooses.
 
 The output is gofmt-formatted and deterministic: the same file gives the same source. Validate the file first: GenerateGo fails on the errors that prevent generation and skips what it cannot express, saying so in a comment.
 
@@ -146,13 +146,13 @@ type Connection struct {
 
 Connection is a ConnectionN entry of the \[Connection Manager] section.
 
-#### func (Connection) Class
+#### func (Connection) Classes
 
 ```go
-func (c Connection) Class() int
+func (c Connection) Classes() []uint8
 ```
 
-Class returns the transport class of the trigger and transport mask: bits 0..15 flag classes 0 to 15 (CIP Volume 1, 7-3.6.13 as EDS files use it); the lowest flagged class is returned.
+Classes returns the transport classes that the trigger and transport mask flags, in order: bits 0..15 are the classes 0 to 15 (CIP Volume 1, 7-3.6.13 as EDS files use it). It is empty when none is flagged. A file that flags several leaves the choice to the originator.
 
 ### type Device
 

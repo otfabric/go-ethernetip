@@ -456,7 +456,7 @@ func TestTLS(t *testing.T) {
 	t.Cleanup(func() { _ = c.Close() })
 	p := &peer{t: t, c: c}
 	p.register()
-	if r := p.get(cip.ClassIdentity, 1, 7); !r.OK() || !strings.Contains(string(r.Data), DefaultIdentity.ProductName) {
+	if r := p.get(cip.ClassIdentity, 1, 7); !r.OK() || !strings.Contains(string(r.Data), DefaultIdentity().ProductName) {
 		t.Errorf("product name over TLS: %s %q", r.Status, r.Data)
 	}
 	// A peer that does not speak TLS fails the handshake and is dropped.

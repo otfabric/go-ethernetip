@@ -438,7 +438,7 @@ func (c *collector) typeOf(ctx context.Context, t logix.SymbolType, array bool) 
 		}
 		return node{name: name, atom: a}, nil, nil
 	}
-	if t.Template() == logix.StringTemplate.ID {
+	if t.Template() == logix.StringTemplate().ID {
 		return node{name: typeString}, nil, nil
 	}
 	st, err := c.structure(ctx, t.Template())

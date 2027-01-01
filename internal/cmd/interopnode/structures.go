@@ -66,7 +66,7 @@ func (byName templates) memberType(m FixtureMember) (logix.SymbolType, uint16, e
 	}
 	switch tn := strings.ToUpper(m.Type); {
 	case tn == "STRING":
-		return logix.NewStructType(logix.StringTemplate.ID, dims), info, nil
+		return logix.NewStructType(logix.StringTemplate().ID, dims), info, nil
 	case byName[tn] != nil:
 		return logix.NewStructType(byName[tn].ID, dims), info, nil
 	}
@@ -190,7 +190,7 @@ func addStructTag(ts *logix.TagServer, byName templates, t FixtureTag) error {
 		n = 1
 	}
 	if strings.EqualFold(t.Type, "STRING") {
-		if err := ts.AddStructTag(t.Name, logix.StringTemplate.ID, dims...); err != nil {
+		if err := ts.AddStructTag(t.Name, logix.StringTemplate().ID, dims...); err != nil {
 			return err
 		}
 		if len(t.Strings) != n {

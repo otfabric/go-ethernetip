@@ -63,7 +63,7 @@ func reopenHarness(t *testing.T, r Reconnect, later func(n int32) (ext uint16, r
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = io.Close(ctxT(t)) })
+	t.Cleanup(func() { _ = io.Shutdown(ctxT(t)) })
 	return io, &opens
 }
 

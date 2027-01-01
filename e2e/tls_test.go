@@ -223,7 +223,7 @@ func TestTLSDeploymentModes(t *testing.T) {
 			in, _, _ := io.Input()
 			return bytes.Equal(in, out)
 		})
-		if err := io.Close(ctx); err != nil {
+		if err := io.Shutdown(ctx); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -245,7 +245,7 @@ func TestTLSDeploymentModes(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Class 3 over TLS refused: %v", err)
 		}
-		_ = conn.Close(ctx)
+		_ = conn.Shutdown(ctx)
 		if n := len(a.srv.Connections()); n != 0 {
 			t.Fatalf("%d connections left on the server", n)
 		}
@@ -259,7 +259,7 @@ func TestTLSDeploymentModes(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Class 3 through the allow-list: %v", err)
 		}
-		_ = conn.Close(ctx)
+		_ = conn.Shutdown(ctx)
 	})
 
 	t.Run("mixed operation is two servers", func(t *testing.T) {
@@ -331,7 +331,7 @@ func TestTLSDeploymentModes(t *testing.T) {
 		if plain.IOAddr() != secure.IOAddr() {
 			t.Fatalf("I/O endpoints %v and %v", plain.IOAddr(), secure.IOAddr())
 		}
-		_ = pio.Close(ctx)
-		_ = sio.Close(ctx)
+		_ = pio.Shutdown(ctx)
+		_ = sio.Shutdown(ctx)
 	})
 }

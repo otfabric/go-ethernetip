@@ -199,7 +199,7 @@ func TestStressConnections(t *testing.T) {
 		wg.Add(1)
 		go func(io *scanner.IO) {
 			defer wg.Done()
-			if err := io.Close(ctx); err != nil {
+			if err := io.Shutdown(ctx); err != nil {
 				t.Error(err)
 			}
 		}(io)
@@ -208,7 +208,7 @@ func TestStressConnections(t *testing.T) {
 		wg.Add(1)
 		go func(cn *client.Conn) {
 			defer wg.Done()
-			if err := cn.Close(ctx); err != nil {
+			if err := cn.Shutdown(ctx); err != nil {
 				t.Error(err)
 			}
 		}(cn)

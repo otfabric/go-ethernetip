@@ -68,7 +68,7 @@ func (c *ioConn) shutdown(error) {
 	// OnTimeout (cm.removeLater, which may be this call) returned. Closing
 	// it from there would count that goroutine as abandoned.
 	if consumer != nil && !consumer.TimedOut() {
-		consumer.Close()
+		_ = consumer.Close()
 	}
 	c.releaseOutput()
 	if c.in != nil {
@@ -299,7 +299,7 @@ func (cm *connectionManager) openIO(ctx context.Context, ex *exchange, r *Reques
 	}
 	if err != nil {
 		if consumer != nil {
-			consumer.Close()
+			_ = consumer.Close()
 		}
 		cm.remove(c, err)
 		if errors.Is(err, errProductionEnded) {
@@ -319,7 +319,7 @@ func (cm *connectionManager) openIO(ctx context.Context, ex *exchange, r *Reques
 	}
 	c.mu.Unlock()
 	if closed {
-		consumer.Close()
+		_ = consumer.Close()
 		return reply, nil, connFailure(cip.ConnStatusMiscellaneous)
 	}
 	cm.opened(r.Peer, c.info)
@@ -400,7 +400,7 @@ func (cm *connectionManager) startProduction(prod *production, in *Assembly, f i
 	live := cm.productions[prod.point] == prod && len(prod.owners) > 0
 	if prod.conn != nil || !live {
 		cm.mu.Unlock()
-		pc.Close()
+		_ = pc.Close()
 		if !live {
 			return errProductionEnded
 		}
@@ -439,7 +439,7 @@ func (cm *connectionManager) leaveProduction(c *ioConn) {
 	cm.mu.Unlock()
 	if stop != nil {
 		c.in.removeProducer(stop)
-		stop.Close()
+		_ = stop.Close()
 	}
 	// The orphans are reported by the report lane: their owner may end on
 	// a goroutine of the server's (its watchdog) and this goroutine runs no

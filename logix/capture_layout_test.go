@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/otfabric/go-ethernetip/cip"
+	"github.com/otfabric/go-ethernetip/internal/testenv"
 	"github.com/otfabric/go-ethernetip/l5x"
 	"github.com/otfabric/go-ethernetip/logix"
 	"github.com/otfabric/go-ethernetip/logixsim"
@@ -44,7 +45,7 @@ func TestCaptureLayoutRules(t *testing.T) {
 		var xml strings.Builder
 		name := func(id uint16) string { return fmt.Sprintf("T%d", id) }
 		recorded := map[uint16]*logix.Template{}
-		cl := logix.NewClient(c)
+		cl := testenv.Must(logix.New(c))
 		for id := range c.templates {
 			tm, err := cl.Template(context.Background(), uint16(id))
 			if err != nil {

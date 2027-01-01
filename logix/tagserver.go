@@ -65,10 +65,10 @@ func newDatabase() database {
 		byInst:    map[uint32]*tagEntry{},
 		programs:  map[string]uint32{},
 		progNames: map[uint32]string{},
-		templates: map[uint16]*Template{StringTemplate.ID: new(StringTemplate)},
-		order:     []uint16{StringTemplate.ID},
+		templates: map[uint16]*Template{stringTemplateID: StringTemplate()},
+		order:     []uint16{stringTemplateID},
 		members:   map[uint16][]ExternalAccess{},
-		whole:     map[uint16]ExternalAccess{StringTemplate.ID: AccessReadWrite},
+		whole:     map[uint16]ExternalAccess{stringTemplateID: AccessReadWrite},
 		nextInst:  1,
 		mark:      ChangeMark{Attr1: 1, Attr2: 1, Attr3: fnvOffset, Attr4: fnvOffset, Attr10: 1},
 	}
@@ -467,7 +467,7 @@ func (ts *TagServer) AddTag(name string, t cip.DataType, dims ...int) error {
 }
 
 // AddStructTag adds a structure tag or array of template id; the STRING
-// template (StringTemplate.ID) is predefined.
+// template (StringTemplate) is predefined.
 func (ts *TagServer) AddStructTag(name string, id uint16, dims ...int) error {
 	return ts.add(name, NewStructType(id, len(dims)), dims)
 }

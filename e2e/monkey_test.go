@@ -17,6 +17,7 @@ import (
 	ethernetip "github.com/otfabric/go-ethernetip"
 	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/client"
+	"github.com/otfabric/go-ethernetip/internal/testenv"
 	"github.com/otfabric/go-ethernetip/logix"
 	"github.com/otfabric/go-ethernetip/scanner"
 )
@@ -124,7 +125,7 @@ func TestChaosMonkey(t *testing.T) {
 	if id, err := c.Identity(ctx); err != nil || id.ProductName != name {
 		t.Fatalf("identity after the monkey: %+v %v", id, err)
 	}
-	lc := logix.NewClient(c)
+	lc := testenv.Must(logix.New(c))
 	for _, tg := range tags {
 		v, err := lc.Read(ctx, tg.name, 1)
 		if err != nil {
@@ -156,7 +157,7 @@ func monkeyWorker(rng *rand.Rand, p *chaosProxy, tag *monkeyTag, name string, en
 	closeScanner := func() {
 		if s != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-			_ = s.Close(ctx)
+			_ = s.Shutdown(ctx)
 			cancel()
 			s = nil
 		}
@@ -212,13 +213,13 @@ func monkeyWorker(rng *rand.Rand, p *chaosProxy, tag *monkeyTag, name string, en
 				if r, err = cn.Do(ctx, cip.Request{Service: cip.ServiceGetAttributeSingle, Path: cip.AttributePath(cip.ClassIdentity, 1, 7)}); err == nil && string(r.Data[1:]) != name {
 					err = fmt.Errorf("Class 3 product name %q", r.Data)
 				}
-				_ = cn.Close(ctx)
+				_ = cn.Shutdown(ctx)
 			}
 		case 3, 4:
 			what = "Logix write and read"
 			v := rng.Int63n(1<<31) - 1<<30
 			val, _ := logix.Ints(cip.TypeDINT, v)
-			lc := logix.NewClient(c)
+			lc := testenv.Must(logix.New(c))
 			if err = lc.Write(ctx, tag.name, val); err != nil {
 				tag.unconfirmed = append(tag.unconfirmed, v)
 			} else {
@@ -235,7 +236,7 @@ func monkeyWorker(rng *rand.Rand, p *chaosProxy, tag *monkeyTag, name string, en
 		case 5:
 			what = "Logix bit write"
 			bit := rng.Intn(32)
-			lc := logix.NewClient(c)
+			lc := testenv.Must(logix.New(c))
 			if err = lc.WriteBit(ctx, fmt.Sprintf("%s.%d", tag.name, bit), 4, true); err != nil {
 				tag.lateBits |= 1 << bit
 			} else {
@@ -272,7 +273,7 @@ func monkeyWorker(rng *rand.Rand, p *chaosProxy, tag *monkeyTag, name string, en
 					_ = io.SetOutput(out)
 				}
 				time.Sleep(time.Duration(20+rng.Intn(60)) * time.Millisecond)
-				err = io.Close(ctx)
+				err = io.Shutdown(ctx)
 			}
 		case 7:
 			what = "client churn"

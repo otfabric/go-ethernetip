@@ -4,6 +4,73 @@ What to check in an application when it moves to a release with changes
 under "### Breaking" in RELEASE.md. Releases that are not listed need no
 change.
 
+## v0.27.0
+
+The last deliberate breaks before the API is frozen
+([ADR 0004](adr/0004-api-and-cli-freeze.md)). The compiler finds each of
+them but the last two.
+
+### `Close` takes no context; `Shutdown` does
+
+`scanner.Scanner`, `scanner.IO` and `client.Conn` now have `Close() error` and
+`Shutdown(ctx) error`, as the client, the server and the endpoint had:
+
+```go
+// before: _ = ioConn.Close(ctx)
+_ = ioConn.Close()       // within WithCloseTimeout, 5 s by default
+_ = ioConn.Shutdown(ctx) // within ctx too, and tells of code left running
+```
+
+`ioConn.Shutdown(ctx)` differs from the old `ioConn.Close(ctx)` in one point: when a
+callback of yours did not return in time, it returns an error that matches
+`ErrClosed`. `ioConn.Close()` does not. `client.Conn` is now also bounded by the
+client's close timeout, when that is shorter than `ctx`.
+
+`implicit.Connection.Close` returns an error. Code that passes it as a
+`func()` wraps it: `defer` needs no change.
+
+### Options that can fail, and one constructor
+
+```go
+ep, err := implicit.ListenConn(conn, opts...) // was implicit.NewEndpoint
+lc, err := logix.New(c, opts...)              // was logix.NewClient
+```
+
+`implicit.WithCloseTimeout` with a duration that is not positive, and
+`logix.WithMaxData` below 64 or another limit of `logix` below 1, are
+`ErrInvalidOption`. They were ignored. An option of your own making, a
+`func(*implicit.Endpoint)` or `func(*logix.Client)`, was never of use and no
+longer compiles.
+
+### Defaults are functions
+
+```go
+t := logix.StringTemplate()    // *logix.Template; was the variable logix.StringTemplate
+id := server.DefaultIdentity() // was the variable server.DefaultIdentity
+```
+
+A program that changed the default identity for its servers passes its own with
+`server.WithIdentity`.
+
+### The transport classes of an EDS connection are a list
+
+`eds.Connection.Classes()` takes the place of `Class()`, which returned the
+lowest and did not say that there were others; an empty list takes the place of
+-1.
+
+Generated code has two functions, `Connection...Class0` and
+`Connection...Class1`, for a connection that allows both classes. It had one,
+for class 0. Generate again and name the class that the application wants: it
+is class 0 that keeps the behaviour.
+
+### `SetOutput` after the end, and the errors of `Scanner.Close`
+
+The compiler does not find these two. `scanner.IO.SetOutput` returns
+`ErrClosed` once the connection has ended for good, where it took the data and
+sent it nowhere. While `Reconnect` opens the connection again, it takes the data
+as before. `Scanner.Close` and `Shutdown` return the error of a Forward_Close
+that the target refused or did not answer, where only the log had it.
+
 ## v0.21.0
 
 ### One source has a share of the server's sessions and connections
@@ -38,14 +105,12 @@ share allows sets the shares the same way.
 
 ## v0.18.0
 
-### `implicit.NewEndpoint` takes an `implicit.Conn`
+### `NewEndpoint` of `implicit` takes an `implicit.Conn`
 
 A `*net.UDPConn` is a `Conn`: calls compile and behave as before. Code that
-holds `NewEndpoint` as a value of the old function type changes the type:
-
-```go
-var newEP func(implicit.Conn, ...implicit.EndpointOption) *implicit.Endpoint = implicit.NewEndpoint
-```
+holds `NewEndpoint` as a value of the old function type changes the type of its
+first parameter from `*net.UDPConn` to `implicit.Conn`. (Since
+[v0.27.0](#v0270) the function is `ListenConn`.)
 
 ## v0.17.0
 
@@ -245,7 +310,7 @@ cfg.OnState = func(s ethernetip.State, err error) {
 	}
 }
 // ...
-_ = ioConn.Close(ctx) // the *scanner.IO
+_ = ioConn.Close() // the *scanner.IO
 <-disconnected
 ```
 

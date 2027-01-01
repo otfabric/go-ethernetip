@@ -747,11 +747,11 @@ func (c *Client) onReceived(remote net.Addr, pkt encap.Packet) {
 }
 
 // Close closes the client: Shutdown(context.Background()), bounded by
-// WithCloseTimeout (5 s by default). It returns nil; Abandoned counts the
-// goroutines it stopped waiting for.
+// WithCloseTimeout (5 s by default), except that goroutines abandoned inside
+// application code are no error of Close: Abandoned counts them.
 func (c *Client) Close() error {
-	_ = c.Shutdown(context.Background())
-	return nil
+	_, _, err := c.shutdown(context.Background())
+	return err
 }
 
 // Shutdown unregisters the session and closes the connection; pending
@@ -798,6 +798,20 @@ func (c *Client) Close() error {
 // code that the library runs, a later call returns nil at once: the first
 // may be waiting for its goroutine.
 func (c *Client) Shutdown(ctx context.Context) error {
+	n, cause, err := c.shutdown(ctx)
+	if n == 0 {
+		return err
+	}
+	if cause != nil {
+		return fmt.Errorf("%w: %w: %d goroutines abandoned in application code", ethernetip.ErrClosed, cause, n)
+	}
+	return fmt.Errorf("%w: %d goroutines abandoned in application code", ethernetip.ErrClosed, n)
+}
+
+// shutdown is Shutdown: it returns the number of goroutines abandoned, the
+// error of the bound that ended (nil when none did), and for a later call the
+// error of its own wait.
+func (c *Client) shutdown(ctx context.Context) (n int, cause, err error) {
 	ctx, cancel := context.WithTimeout(ctx, c.opts.closeTimeout)
 	defer cancel()
 	inside := appframe.Inside()
@@ -805,9 +819,9 @@ func (c *Client) Shutdown(ctx context.Context) error {
 	if c.closed {
 		c.mu.Unlock()
 		if err := closewait.Wait(ctx, c.closeDone, inside); err != nil {
-			return fmt.Errorf("%w: the first Shutdown has not returned: %w", ethernetip.ErrClosed, err)
+			return 0, nil, fmt.Errorf("%w: the first Shutdown has not returned: %w", ethernetip.ErrClosed, err)
 		}
-		return nil
+		return 0, nil, nil
 	}
 	c.closed = true
 	defer close(c.closeDone)
@@ -873,14 +887,8 @@ func (c *Client) Shutdown(ctx context.Context) error {
 		c.packets.drain(ctx)
 	}
 	c.packets.close()
-	n := c.wg.Wait(ctx)
-	if n == 0 {
-		return nil
-	}
-	if err := context.Cause(ctx); err != nil {
-		return fmt.Errorf("%w: %w: %d goroutines abandoned in application code", ethernetip.ErrClosed, err, n)
-	}
-	return fmt.Errorf("%w: %d goroutines abandoned in application code", ethernetip.ErrClosed, n)
+	n = c.wg.Wait(ctx)
+	return n, context.Cause(ctx), nil
 }
 
 // Abandoned returns the number of the client's goroutines abandoned inside

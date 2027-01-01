@@ -10,6 +10,7 @@ import (
 
 	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/client"
+	"github.com/otfabric/go-ethernetip/internal/testenv"
 	"github.com/otfabric/go-ethernetip/l5x"
 	"github.com/otfabric/go-ethernetip/logix"
 	"github.com/otfabric/go-ethernetip/logixsim"
@@ -101,7 +102,7 @@ func ExampleController_Inject() {
 	}
 	defer func() { _ = cl.Close() }()
 	x, _ := logix.Ints(cip.TypeDINT, 600)
-	err = logix.NewClient(cl).Write(ctx, "LineSpeed", x)
+	err = testenv.Must(logix.New(cl)).Write(ctx, "LineSpeed", x)
 	v, _ := c.Tags().Get("LineSpeed")
 	n, _ := v.Int(0)
 	fmt.Println("the client says:", logix.OutcomeOf(err))

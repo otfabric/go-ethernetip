@@ -15,6 +15,7 @@ import (
 	ethernetip "github.com/otfabric/go-ethernetip"
 	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/client"
+	"github.com/otfabric/go-ethernetip/internal/testenv"
 	"github.com/otfabric/go-ethernetip/l5x"
 	"github.com/otfabric/go-ethernetip/logix"
 	"github.com/otfabric/go-ethernetip/server"
@@ -42,7 +43,7 @@ func connect(t testing.TB, addr string, d time.Duration) *logix.Client {
 	cl, err := client.Dial(ctx, addr, client.WithTimeout(d))
 	must(t, err)
 	t.Cleanup(func() { _ = cl.Close() })
-	return logix.NewClient(cl)
+	return testenv.Must(logix.New(cl))
 }
 
 func inject(t testing.TB, c *Controller, f Fault) *Injected {
@@ -131,7 +132,7 @@ func TestDelayBeyondTheClient(t *testing.T) {
 			cl, err := client.Dial(ctx, addr, client.WithTimeout(100*time.Millisecond))
 			must(t, err)
 			defer func() { _ = cl.Close() }()
-			if err := writeDINT(ctx, logix.NewClient(cl), "LineSpeed", 4321); logix.OutcomeOf(err) != logix.OutcomeUnknown {
+			if err := writeDINT(ctx, testenv.Must(logix.New(cl)), "LineSpeed", 4321); logix.OutcomeOf(err) != logix.OutcomeUnknown {
 				t.Errorf("the client says %v", err)
 			}
 			if x.closeServer {
@@ -157,7 +158,7 @@ func TestDelayBeyondTheClient(t *testing.T) {
 func TestFaultSelects(t *testing.T) {
 	c := simulate(t, file(t, demoFile))
 	ctx, cl := dial(t, c)
-	lc := logix.NewClient(cl)
+	lc := testenv.Must(logix.New(cl))
 	refuse := func(f Fault) *Injected {
 		f.Kind, f.Status = FaultRefuse, cip.StatusResourceUnavailable
 		return inject(t, c, f)
@@ -230,7 +231,7 @@ func secondProject(t testing.TB) *l5x.Project {
 func TestLoad(t *testing.T) {
 	c := simulate(t, file(t, demoFile))
 	ctx, cl := dial(t, c)
-	lc := logix.NewClient(cl)
+	lc := testenv.Must(logix.New(cl))
 	b, err := logix.Bind[int32](ctx, lc, "LineSpeed")
 	must(t, err)
 	p, err := c.Play(ramp(0))
@@ -360,7 +361,7 @@ func TestFaultsConcurrent(t *testing.T) {
 func TestRefusalIsDefinite(t *testing.T) {
 	c := simulate(t, file(t, demoFile))
 	ctx, cl := dial(t, c)
-	lc := logix.NewClient(cl)
+	lc := testenv.Must(logix.New(cl))
 	before, taken := valueOf(t, c, "LineSpeed"), 0
 	for n := range 256 {
 		st := cip.GeneralStatus(n)
@@ -499,7 +500,7 @@ func TestClass3ExpiresInAFault(t *testing.T) {
 			must(t, err)
 			i := inject(t, c, Fault{Kind: kind, Delay: 800 * time.Millisecond, Times: 1})
 
-			err = writeDINT(ctx, logix.NewClient(cn), "LineSpeed", 4321)
+			err = writeDINT(ctx, testenv.Must(logix.New(cn)), "LineSpeed", 4321)
 			if logix.OutcomeOf(err) != logix.OutcomeUnknown {
 				t.Errorf("the client says %v", err)
 			}
@@ -511,14 +512,14 @@ func TestClass3ExpiresInAFault(t *testing.T) {
 			if got := valueOf(t, c, "LineSpeed"); got != 4321 || writes.Load() != 1 || i.Hits() != 1 {
 				t.Errorf("the tag is %d after %d writes, %d hits", got, writes.Load(), i.Hits())
 			}
-			if err := writeDINT(ctx, logix.NewClient(cn), "LineSpeed", 1); err == nil || writes.Load() != 1 {
+			if err := writeDINT(ctx, testenv.Must(logix.New(cn)), "LineSpeed", 1); err == nil || writes.Load() != 1 {
 				t.Errorf("on the connection that ended: %v, %d writes", err, writes.Load())
 			}
 			// Its TCP connection and session are still there.
 			if srv.Sessions() != 1 {
 				t.Errorf("%d sessions", srv.Sessions())
 			}
-			if got, err := readDINT(ctx, logix.NewClient(cl), "LineSpeed"); err != nil || got != 4321 {
+			if got, err := readDINT(ctx, testenv.Must(logix.New(cl)), "LineSpeed"); err != nil || got != 4321 {
 				t.Errorf("unconnected, on the same session: %d %v", got, err)
 			}
 		})

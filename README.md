@@ -232,7 +232,7 @@ resps, err := c.MultipleService(ctx, []cip.Request{
 // Connected explicit messaging (Class 3).
 cn, err := c.OpenConnection(ctx, client.ConnectionOptions{})
 name, err := cn.GetAttributeSingle(ctx, cip.ClassIdentity, 1, 7)
-_ = cn.Close(ctx)
+_ = cn.Close() // Forward_Close; cn.Shutdown(ctx) with a bound of your own
 ```
 
 A controller behind a communication module is reached with a route:
@@ -256,7 +256,7 @@ io, err := s.Open(ctx, scanner.IOConfig{
 _ = io.SetOutput(out)       // sent from the next interval on
 in, run, at := io.Input()   // the last input and when it arrived
 <-io.Done()                 // after a timeout, or once Reconnect gives up
-_ = io.Close(ctx)           // Forward_Close
+_ = io.Close()              // Forward_Close
 ```
 
 ## Adapter quickstart
@@ -289,7 +289,7 @@ if err != nil {
     return err // a nil route would address the module itself
 }
 c, _ := client.Dial(ctx, "192.168.1.10", client.WithRoute(route))
-lc := logix.NewClient(c)
+lc, err := logix.New(c)
 v, err := lc.Read(ctx, "Program:Main.Speeds[3]", 1)
 f, _ := v.Float(0)
 dv, _ := logix.Ints(cip.TypeDINT, 42)
@@ -312,7 +312,8 @@ src, err := eds.GenerateGo(f, eds.GenerateOptions{Package: "drive"})
 
 The generated package has the identity, a descriptor and range check per
 parameter, enumerations, assembly instances with Encode/Decode structs, and
-a `scanner.IOConfig` per I/O connection. See [docs/EDS.md](docs/EDS.md).
+a `scanner.IOConfig` per I/O connection and, where the file allows both, per
+transport class. See [docs/EDS.md](docs/EDS.md).
 
 ## Logix projects (L5X)
 
@@ -327,7 +328,7 @@ It reads what an export of Studio 5000 declares, without a controller.
 What the file does not say stays unknown, and unknown permits nothing.
 
 ```go
-lc := logix.NewClient(c, logix.WithExternalAccess())
+lc, err := logix.New(c, logix.WithExternalAccess())
 report, err := logixproject.CompareController(ctx, lc, p)
 fmt.Println(report.Outcome) // compatible, incompatible or indeterminate
 fmt.Println(logixproject.Fingerprint(p))

@@ -107,7 +107,7 @@ controller tells. It only reads.
 ```go
 r := logixproject.Compare(required, actual)
 
-lc := logix.NewClient(c, logix.WithExternalAccess())
+lc, err := logix.New(c, logix.WithExternalAccess())
 r, err := logixproject.CompareController(ctx, lc, required)
 for _, d := range r.Declarations {
 	for _, x := range d.Reasons {

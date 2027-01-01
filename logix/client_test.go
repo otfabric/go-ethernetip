@@ -8,11 +8,13 @@ import (
 	"encoding/binary"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 
 	ethernetip "github.com/otfabric/go-ethernetip"
 	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/client"
+	"github.com/otfabric/go-ethernetip/internal/testenv"
 )
 
 // fakeDoer records requests and answers each with the next scripted
@@ -72,7 +74,7 @@ var ctx = context.Background()
 
 func TestClientReadSimple(t *testing.T) {
 	d := &fakeDoer{t: t, resps: []cip.Response{ok(0xC4, 0, 0xD6, 0xFF, 0xFF, 0xFF)}}
-	c := NewClient(d)
+	c := testenv.Must(New(d))
 	v, err := c.Read(ctx, "Program:Main.Count", 1)
 	if err != nil {
 		t.Fatal(err)
@@ -93,7 +95,7 @@ func TestClientReadFragmented(t *testing.T) {
 		partial(0xC3, 0, 3, 0),
 		ok(0xC3, 0, 4, 0),
 	}}
-	v, err := NewClient(d).Read(ctx, "Arr[2]", 4)
+	v, err := testenv.Must(New(d)).Read(ctx, "Arr[2]", 4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,14 +117,14 @@ func TestClientReadFragmented(t *testing.T) {
 
 func TestClientReadStruct(t *testing.T) {
 	d := &fakeDoer{t: t, resps: []cip.Response{ok(cat([]byte{0xA0, 0x02, 0xCE, 0x0F}, make([]byte, 88))...)}}
-	v, err := NewClient(d).Read(ctx, "Txt", 1)
+	v, err := testenv.Must(New(d)).Read(ctx, "Txt", 1)
 	if err != nil || !v.IsStruct() || v.Handle != StringHandle || len(v.Data) != 88 {
 		t.Fatalf("%+v %v", v, err)
 	}
 }
 
 func TestClientReadErrors(t *testing.T) {
-	c := NewClient(&fakeDoer{t: t})
+	c := testenv.Must(New(&fakeDoer{t: t}))
 	for _, n := range []string{"Bad Name", "Flags.3"} {
 		if _, err := c.Read(ctx, n, 1); !errors.Is(err, ethernetip.ErrInvalidOption) {
 			t.Fatalf("%s: %v", n, err)
@@ -147,7 +149,7 @@ func TestClientReadErrors(t *testing.T) {
 	}
 	for _, cs := range cases {
 		d := &fakeDoer{t: t, resps: cs.resps}
-		_, err := NewClient(d).Read(ctx, "A", 1)
+		_, err := testenv.Must(New(d)).Read(ctx, "A", 1)
 		if err == nil {
 			t.Fatalf("%s: no error", cs.name)
 		}
@@ -161,7 +163,7 @@ func TestClientReadErrors(t *testing.T) {
 		}
 	}
 	d := &fakeDoer{t: t, err: ethernetip.ErrClosed}
-	if _, err := NewClient(d).Read(ctx, "A", 1); !errors.Is(err, ethernetip.ErrClosed) {
+	if _, err := testenv.Must(New(d)).Read(ctx, "A", 1); !errors.Is(err, ethernetip.ErrClosed) {
 		t.Fatalf("transport: %v", err)
 	}
 }
@@ -177,7 +179,7 @@ func (f *fragmentDoer) Do(_ context.Context, req cip.Request) (cip.Response, err
 
 func TestClientReadUnbounded(t *testing.T) {
 	f := &fragmentDoer{}
-	if _, err := NewClient(f).Read(ctx, "A", 1); !errors.Is(err, ethernetip.ErrProtocol) || f.n > 20 {
+	if _, err := testenv.Must(New(f)).Read(ctx, "A", 1); !errors.Is(err, ethernetip.ErrProtocol) || f.n > 20 {
 		t.Fatalf("%v after %d requests", err, f.n)
 	}
 }
@@ -185,7 +187,7 @@ func TestClientReadUnbounded(t *testing.T) {
 func TestClientWrite(t *testing.T) {
 	d := &fakeDoer{t: t, resps: []cip.Response{ok()}}
 	v, _ := Ints(cip.TypeDINT, 7)
-	if err := NewClient(d).Write(ctx, "Count", v); err != nil {
+	if err := testenv.Must(New(d)).Write(ctx, "Count", v); err != nil {
 		t.Fatal(err)
 	}
 	if r := d.reqs[0]; r.Service != cip.ServiceWriteTag || !bytes.Equal(r.Data, []byte{0xC4, 0, 1, 0, 7, 0, 0, 0}) {
@@ -193,13 +195,13 @@ func TestClientWrite(t *testing.T) {
 	}
 	s, _ := Strings("x")
 	d = &fakeDoer{t: t, resps: []cip.Response{ok()}}
-	if err := NewClient(d).Write(ctx, "Txt", s); err != nil {
+	if err := testenv.Must(New(d)).Write(ctx, "Txt", s); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.HasPrefix(d.reqs[0].Data, []byte{0xA0, 0x02, 0xCE, 0x0F, 1, 0, 1, 0, 0, 0, 'x'}) {
 		t.Fatalf("struct write %x", d.reqs[0].Data[:12])
 	}
-	c := NewClient(&fakeDoer{t: t})
+	c := testenv.Must(New(&fakeDoer{t: t}))
 	if err := c.Write(ctx, "Bad Name", v); !errors.Is(err, ethernetip.ErrInvalidOption) {
 		t.Fatal(err)
 	}
@@ -209,7 +211,7 @@ func TestClientWrite(t *testing.T) {
 		}
 	}
 	d = &fakeDoer{t: t, resps: []cip.Response{{Status: cip.StatusGeneralError, Extended: []uint16{ExtTypeMismatch}}}}
-	if err := NewClient(d).Write(ctx, "A", v); err == nil {
+	if err := testenv.Must(New(d)).Write(ctx, "A", v); err == nil {
 		t.Fatal("status not reported")
 	}
 }
@@ -225,7 +227,7 @@ func TestClientWriteFragmented(t *testing.T) {
 	for range 6 {
 		d.resps = append(d.resps, ok())
 	}
-	if err := NewClient(d, WithMaxData(70), WithMaxData(10)).Write(ctx, "Arr", v); err != nil {
+	if err := testenv.Must(New(d, WithMaxData(70))).Write(ctx, "Arr", v); err != nil {
 		t.Fatal(err)
 	}
 	var got []byte
@@ -251,7 +253,7 @@ func TestClientWriteFragmented(t *testing.T) {
 
 	// An error stops the transfer.
 	d = &fakeDoer{t: t, resps: []cip.Response{ok(), {Status: cip.StatusTooMuchData}}}
-	if err := NewClient(d, WithMaxData(70)).Write(ctx, "Arr", v); err == nil || len(d.reqs) != 2 {
+	if err := testenv.Must(New(d, WithMaxData(70))).Write(ctx, "Arr", v); err == nil || len(d.reqs) != 2 {
 		t.Fatalf("%v after %d", err, len(d.reqs))
 	}
 }
@@ -270,7 +272,7 @@ func TestClientWriteBit(t *testing.T) {
 	}
 	for _, c := range cases {
 		d := &fakeDoer{t: t, resps: []cip.Response{ok()}}
-		if err := NewClient(d).WriteBit(ctx, c.tag, c.size, c.set); err != nil {
+		if err := testenv.Must(New(d)).WriteBit(ctx, c.tag, c.size, c.set); err != nil {
 			t.Fatalf("%s: %v", c.tag, err)
 		}
 		r := d.reqs[0]
@@ -279,7 +281,7 @@ func TestClientWriteBit(t *testing.T) {
 			t.Fatalf("%s: %+v, want %x", c.tag, r, want)
 		}
 	}
-	c := NewClient(&fakeDoer{t: t})
+	c := testenv.Must(New(&fakeDoer{t: t}))
 	for _, bad := range []struct {
 		tag  string
 		size int
@@ -304,7 +306,7 @@ func readAnswer(r cip.Request) cip.Response {
 func TestClientReadMany(t *testing.T) {
 	m := &multiDoer{fakeDoer: fakeDoer{t: t}, answer: readAnswer}
 	tags := []string{"A", "Missing", "Bad Name", "Short", "Long_name_number_one", "Long_name_number_two", "Long_name_number_three"}
-	res, err := NewClient(m, WithMaxData(64)).ReadMany(ctx, tags)
+	res, err := testenv.Must(New(m, WithMaxData(64))).ReadMany(ctx, tags)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -355,7 +357,7 @@ func TestClientReadMany(t *testing.T) {
 	for len(long) < 700 {
 		long += ".Abcdefghij"
 	}
-	res, err = NewClient(m).ReadMany(ctx, []string{long + "[1]"})
+	res, err = testenv.Must(New(m)).ReadMany(ctx, []string{long + "[1]"})
 	if err != nil || res[0].Err == nil {
 		t.Fatalf("long path: %+v %v", res, err)
 	}
@@ -363,21 +365,21 @@ func TestClientReadMany(t *testing.T) {
 
 	// Nothing valid: nothing sent.
 	m.batches = nil
-	if _, err := NewClient(m).ReadMany(ctx, []string{"Bad Name"}); err != nil || m.batches != nil {
+	if _, err := testenv.Must(New(m)).ReadMany(ctx, []string{"Bad Name"}); err != nil || m.batches != nil {
 		t.Fatalf("%v %d", err, len(m.batches))
 	}
 
 	// Exchange errors are returned.
 	m.mspErr = ethernetip.ErrTimeout
-	if _, err := NewClient(m, WithMaxData(64)).ReadMany(ctx, tags); !errors.Is(err, ethernetip.ErrTimeout) {
+	if _, err := testenv.Must(New(m, WithMaxData(64))).ReadMany(ctx, tags); !errors.Is(err, ethernetip.ErrTimeout) {
 		t.Fatalf("msp error: %v", err)
 	}
-	if _, err := NewClient(m).ReadMany(ctx, tags); !errors.Is(err, ethernetip.ErrTimeout) {
+	if _, err := testenv.Must(New(m)).ReadMany(ctx, tags); !errors.Is(err, ethernetip.ErrTimeout) {
 		t.Fatalf("final flush error: %v", err)
 	}
 
 	// A doer without MultipleService.
-	if _, err := NewClient(&fakeDoer{t: t}).ReadMany(ctx, []string{"A"}); !errors.Is(err, ethernetip.ErrUnsupported) {
+	if _, err := testenv.Must(New(&fakeDoer{t: t})).ReadMany(ctx, []string{"A"}); !errors.Is(err, ethernetip.ErrUnsupported) {
 		t.Fatalf("no msp: %v", err)
 	}
 }
@@ -399,7 +401,7 @@ func TestClientListTags(t *testing.T) {
 		partial(cat(symbolEntry(1, "A", NewAtomicType(cip.TypeDINT, 0, 0)), symbolEntry(5, "B", NewAtomicType(cip.TypeREAL, 2, 0), 3, 4))...),
 		ok(symbolEntry(9, "C", NewStructType(0x123, 0))...),
 	}}
-	tags, err := NewClient(d).ListTags(ctx, "")
+	tags, err := testenv.Must(New(d)).ListTags(ctx, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -416,7 +418,7 @@ func TestClientListTags(t *testing.T) {
 
 	for _, prog := range []string{"Main", "program:Main"} {
 		d = &fakeDoer{t: t, resps: []cip.Response{ok(symbolEntry(3, "L", NewAtomicType(cip.TypeSINT, 0, 0))...)}}
-		tags, err = NewClient(d).ListTags(ctx, prog)
+		tags, err = testenv.Must(New(d)).ListTags(ctx, prog)
 		wantProg := "Program:Main"
 		if prog != "Main" {
 			wantProg = prog
@@ -442,7 +444,7 @@ func TestClientListTags(t *testing.T) {
 	}
 	for _, c := range cases {
 		d := &fakeDoer{t: t, resps: c.resps}
-		tags, err := NewClient(d).ListTags(ctx, "")
+		tags, err := testenv.Must(New(d)).ListTags(ctx, "")
 		if err == nil || len(tags) != c.n {
 			t.Fatalf("%s: %+v %v", c.name, tags, err)
 		}
@@ -471,7 +473,7 @@ func TestClientTemplate(t *testing.T) {
 		partial(padded[20:40]...),
 		ok(padded[40:]...),
 	}}
-	c := NewClient(d)
+	c := testenv.Must(New(d))
 	got, err := c.Template(ctx, outer.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -492,19 +494,27 @@ func TestClientTemplate(t *testing.T) {
 			t.Fatalf("read %d: %x, want %x", i, r.Data, want)
 		}
 	}
-	// Cached.
-	if again, err := c.Template(ctx, outer.ID); err != nil || again != got || len(d.reqs) != 4 {
-		t.Fatalf("cache: %v %d requests", err, len(d.reqs))
+	// Cached, and each call returns a copy of its own: a caller that changes
+	// one changes nothing for the next.
+	want := *got
+	want.Members = slices.Clone(got.Members)
+	got.Name, got.Members[0].Name = "changed", "changed"
+	if again, err := c.Template(ctx, outer.ID); err != nil || !reflect.DeepEqual(*again, want) || len(d.reqs) != 4 {
+		t.Fatalf("cache: %+v %v %d requests", again, err, len(d.reqs))
 	}
 	// STRING needs no request.
-	if s, err := c.Template(ctx, StringTemplate.ID); err != nil || s.Name != "ASCIISTRING82" || len(d.reqs) != 4 {
-		t.Fatalf("STRING %+v %v", s, err)
+	for range 2 {
+		s, err := c.Template(ctx, StringTemplate().ID)
+		if err != nil || !reflect.DeepEqual(s, StringTemplate()) || len(d.reqs) != 4 {
+			t.Fatalf("STRING %+v %v", s, err)
+		}
+		s.Name, s.Members[0].Name = "changed", "changed"
 	}
 
 	// An empty reply ends the definition.
 	idef := inner.definition()
 	d = &fakeDoer{t: t, resps: []cip.Response{templateAttrs(&inner), partial(idef...), partial()}}
-	if got, err := NewClient(d).Template(ctx, inner.ID); err != nil || got.Name != "Inner" {
+	if got, err := testenv.Must(New(d)).Template(ctx, inner.ID); err != nil || got.Name != "Inner" {
 		t.Fatalf("inner %+v %v", got, err)
 	}
 }
@@ -532,7 +542,7 @@ func TestClientTemplateErrors(t *testing.T) {
 	}
 	for _, c := range cases {
 		d := &fakeDoer{t: t, resps: c.resps}
-		_, err := NewClient(d).Template(ctx, inner.ID)
+		_, err := testenv.Must(New(d)).Template(ctx, inner.ID)
 		if err == nil {
 			t.Fatalf("%s: no error", c.name)
 		}
@@ -556,7 +566,7 @@ func TestClientDecodeStruct(t *testing.T) {
 		templateAttrs(&outer), ok(pad(&outer)...),
 		templateAttrs(&inner), ok(pad(&inner)...),
 	}}
-	c := NewClient(d)
+	c := testenv.Must(New(d))
 	v := Value{Handle: outer.Handle, Count: 1, Data: outerData()}
 	f, err := c.DecodeStruct(ctx, outer.ID, v)
 	if err != nil {
@@ -576,7 +586,7 @@ func TestClientDecodeStruct(t *testing.T) {
 	}
 	// The template itself fails.
 	d = &fakeDoer{t: t, resps: []cip.Response{{Status: cip.StatusPathDestinationUnknown}}}
-	if _, err := NewClient(d).DecodeStruct(ctx, outer.ID, v); err == nil {
+	if _, err := testenv.Must(New(d)).DecodeStruct(ctx, outer.ID, v); err == nil {
 		t.Fatal("no template error")
 	}
 	// A nested template fails: the fields come back with the error.
@@ -585,7 +595,7 @@ func TestClientDecodeStruct(t *testing.T) {
 		{Status: cip.StatusPathDestinationUnknown},
 		{Status: cip.StatusPathDestinationUnknown},
 	}}
-	f, err = NewClient(d).DecodeStruct(ctx, outer.ID, v)
+	f, err = testenv.Must(New(d)).DecodeStruct(ctx, outer.ID, v)
 	if st, _ := ethernetip.StatusOf(err); st != cip.StatusPathDestinationUnknown || len(f) != 6 || f[1].Struct != nil {
 		t.Fatalf("nested lookup: %+v %v", f, err)
 	}
@@ -594,7 +604,7 @@ func TestClientDecodeStruct(t *testing.T) {
 func TestClientProgramName(t *testing.T) {
 	b, _ := cip.AppendString(nil, "Plant")
 	d := &fakeDoer{t: t, resps: []cip.Response{ok(b...), ok(5, 0, 'a'), {Status: cip.StatusServiceNotSupported}}}
-	c := NewClient(d)
+	c := testenv.Must(New(d))
 	if n, err := c.ProgramName(ctx); err != nil || n != "Plant" {
 		t.Fatalf("%q %v", n, err)
 	}

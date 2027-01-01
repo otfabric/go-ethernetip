@@ -4,6 +4,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -84,4 +85,21 @@ func TestLaterCloseBounded(t *testing.T) {
 		func() { relOnce.Do(func() { close(release) }) }, ethernetip.ErrClosed)
 	expectServed(t, served)
 	p.expectClosed()
+}
+
+// TestLaterCloseHasItsOwnBound: a Close that waits for one that does not
+// return gives up after the close timeout, with an error that says so.
+func TestLaterCloseHasItsOwnBound(t *testing.T) {
+	s, err := New(WithCloseTimeout(20 * time.Millisecond))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.closed = true
+	if err := s.Close(); !errors.Is(err, ethernetip.ErrClosed) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("%v, want ErrClosed and the deadline", err)
+	}
+	s.closed = false
+	if err := s.Close(); err != nil {
+		t.Error(err)
+	}
 }

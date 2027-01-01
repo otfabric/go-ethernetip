@@ -88,21 +88,6 @@ var ErrType = errors.New("logix: wrong type")
 
 ErrType reports a value used with a type it does not have.
 
-```go
-var StringTemplate = Template{
-	ID:     0x0FCE,
-	Name:   "ASCIISTRING82",
-	Handle: StringHandle,
-	Size:   StringSize,
-	Members: []Member{
-		{Name: "LEN", Type: NewAtomicType(cip.TypeDINT, 0, 0), Offset: 0},
-		{Name: "DATA", Type: NewAtomicType(cip.TypeSINT, 1, 0), Info: StringCapacity, Offset: 4},
-	},
-}
-```
-
-StringTemplate is the template of the predefined STRING type.
-
 ## Types
 
 ### type BindOption
@@ -246,8 +231,6 @@ Marks are compared with ==.
 ```go
 type Client struct {
 
-	// The bounds of ListTags and Template; see the ClientOptions.
-
 	// What was read from the controller, dropped as a whole when it changed
 	// (dropLocked): gen counts the drops, mark is the last change mark and
 	// session the session it was read over.
@@ -265,15 +248,7 @@ Client reads and writes the tags of a Logix controller over a client.Doer: a \*c
 func New(d client.Doer, opts ...ClientOption) (*Client, error)
 ```
 
-New returns a client of the controller d speaks to, as NewClient, and fails with ethernetip.ErrInvalidOption when d is nil.
-
-#### func NewClient
-
-```go
-func NewClient(d client.Doer, opts ...ClientOption) *Client
-```
-
-NewClient returns a client of the controller d speaks to. It does not check d: a nil d fails at the first request. [New](#func-new) checks it.
+New returns a client of the controller d speaks to. It fails with ethernetip.ErrInvalidOption when d is nil or an option has a value that it cannot have.
 
 #### func (Client) Browse
 
@@ -383,7 +358,7 @@ Refresh drops the templates and tag lists the client holds, so that they are rea
 func (c *Client) Template(ctx context.Context, id uint16) (*Template, error)
 ```
 
-Template reads a structure template (Template object instance id): its attributes, then its definition with Read\_Template (at most 65536 replies, like a fragmented read; WithMaxTemplateReplies). Templates are kept until CheckChanges sees a change, Refresh is called or the client below opens another session.
+Template reads a structure template (Template object instance id): its attributes, then its definition with Read\_Template (at most 65536 replies, like a fragmented read; WithMaxTemplateReplies). Templates are kept until CheckChanges sees a change, Refresh is called or the client below opens another session. The result is a copy: changing it changes nothing for the client or for another caller.
 
 #### func (Client) Write
 
@@ -414,10 +389,10 @@ It is not a transaction: the controller may take some and refuse others, and its
 ### type ClientOption
 
 ```go
-type ClientOption func(*Client)
+type ClientOption func(*clientOptions) error
 ```
 
-ClientOption configures a [Client](#type-client).
+ClientOption configures a [Client](#type-client). [New](#func-new) returns the error of an option with a value that it cannot have.
 
 #### func WithExternalAccess
 
@@ -433,7 +408,7 @@ WithExternalAccess makes ListTags ask for each tag's external access (attribute 
 func WithMaxData(n int) ClientOption
 ```
 
-WithMaxData sets the largest data a request or reply may carry before the fragmented services are used: about the connection size of a Class 3 connection less 40 octets, and 480 for unconnected messaging (the default). Over a \*client.Conn, whose size a request must fit, the default is its size less 40 octets when that is smaller than 480 (and at least 64).
+WithMaxData sets the largest data a request or reply may carry before the fragmented services are used: about the connection size of a Class 3 connection less 40 octets, and 480 for unconnected messaging (the default). Over a \*client.Conn, whose size a request must fit, the default is its size less 40 octets when that is smaller than 480 (and at least 64). n below 64 is an error.
 
 #### func WithMaxTagListData
 
@@ -441,7 +416,7 @@ WithMaxData sets the largest data a request or reply may carry before the fragme
 func WithMaxTagListData(n int) ClientOption
 ```
 
-WithMaxTagListData sets the most octets of replies ListTags reads before it stops with ethernetip.ErrProtocol: what the list may hold. Default 16 MiB, as for a fragmented read; n below 1 is ignored.
+WithMaxTagListData sets the most octets of replies ListTags reads before it stops with ethernetip.ErrProtocol: what the list may hold. Default 16 MiB, as for a fragmented read; n below 1 is an error.
 
 #### func WithMaxTagListReplies
 
@@ -449,7 +424,7 @@ WithMaxTagListData sets the most octets of replies ListTags reads before it stop
 func WithMaxTagListReplies(n int) ClientOption
 ```
 
-WithMaxTagListReplies sets the most replies ListTags reads before it stops with ethernetip.ErrProtocol: the requests a controller that keeps answering with partial transfers can draw. Default 65536, as for a fragmented read; n below 1 is ignored.
+WithMaxTagListReplies sets the most replies ListTags reads before it stops with ethernetip.ErrProtocol: the requests a controller that keeps answering with partial transfers can draw. Default 65536, as for a fragmented read; n below 1 is an error.
 
 #### func WithMaxTemplateReplies
 
@@ -457,7 +432,7 @@ WithMaxTagListReplies sets the most replies ListTags reads before it stops with 
 func WithMaxTemplateReplies(n int) ClientOption
 ```
 
-WithMaxTemplateReplies sets the most Read\_Template replies Template reads for one definition before it stops with ethernetip.ErrProtocol. Default 65536, as for a fragmented read; n below 1 is ignored.
+WithMaxTemplateReplies sets the most Read\_Template replies Template reads for one definition before it stops with ethernetip.ErrProtocol. Default 65536, as for a fragmented read; n below 1 is an error.
 
 ### type Control
 
@@ -927,7 +902,7 @@ The tag list has an alias as a tag with the type of its target (1756-PM020H, pag
 func (ts *TagServer) AddStructTag(name string, id uint16, dims ...int) error
 ```
 
-AddStructTag adds a structure tag or array of template id; the STRING template (StringTemplate.ID) is predefined.
+AddStructTag adds a structure tag or array of template id; the STRING template (StringTemplate) is predefined.
 
 #### func (TagServer) AddTag
 
@@ -1141,6 +1116,14 @@ type Template struct {
 ```
 
 Template is a structure definition of the Template object.
+
+#### func StringTemplate
+
+```go
+func StringTemplate() *Template
+```
+
+StringTemplate returns the template of the predefined STRING type, a new one at each call.
 
 #### func (Template) Decode
 

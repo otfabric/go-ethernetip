@@ -121,7 +121,7 @@ func TestSetProduced(t *testing.T) {
 	if err := own.SetProduced([]byte{1}, true); !errors.Is(err, ethernetip.ErrInvalidOption) {
 		t.Errorf("SetProduced on a connection of the library's = %v", err)
 	}
-	c.Close()
+	_ = c.Close()
 	if err := c.SetProduced([]byte{1, 2}, true); !errors.Is(err, ethernetip.ErrClosed) {
 		t.Errorf("SetProduced after Close = %v", err)
 	}

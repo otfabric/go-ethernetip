@@ -67,7 +67,7 @@ func TestNegotiateSizeDirections(t *testing.T) {
 			if err != nil {
 				t.Fatalf("OpenConnection = %v", err)
 			}
-			defer func() { _ = cn.Close(ctx) }()
+			defer func() { _ = cn.Shutdown(ctx) }()
 			if o := cn.Options(); o.Size != 300 {
 				t.Errorf("Options().Size = %d, want 300", o.Size)
 			}
@@ -184,7 +184,7 @@ func TestNegotiateSizeLargeThenOffer(t *testing.T) {
 			t.Errorf("attempt %d reuses the triad %s", i+1, got[i].triad)
 		}
 	}
-	if err := cn.Close(ctx); err != nil {
+	if err := cn.Shutdown(ctx); err != nil {
 		t.Errorf("Close = %v", err)
 	}
 }
@@ -282,7 +282,7 @@ func TestConnOptionsCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = cn.Close(ctx) }()
+	defer func() { _ = cn.Shutdown(ctx) }()
 	o := cn.Options()
 	if o.Size != 500 || o.Large || o.NegotiateSize || len(o.Path) == 0 {
 		t.Fatalf("Options = %+v", o)
@@ -315,7 +315,7 @@ func TestConnSizeEnforced(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = cn.Close(ctx) }()
+	defer func() { _ = cn.Shutdown(ctx) }()
 	path := cip.Path{cip.ClassSegment(cip.ClassIdentity), cip.InstanceSegment(1)}
 	empty, err := cip.Request{Service: 0x4B, Path: path}.Encode()
 	if err != nil {

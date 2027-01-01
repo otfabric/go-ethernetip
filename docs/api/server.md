@@ -23,26 +23,20 @@ DefaultCloseTimeout is how long Close and Shutdown wait at most for application 
 ## Variables
 
 ```go
-var DefaultIdentity = cip.Identity{
-	VendorID:     0xFFFF,
-	DeviceType:   cip.DeviceTypeCommunicationsAdapter,
-	ProductCode:  1,
-	Revision:     cip.Revision{Major: 1, Minor: 1},
-	SerialNumber: 1,
-	ProductName:  "OT Fabric EtherNet/IP adapter",
-	State:        3,
-}
-```
-
-DefaultIdentity is the identity of a server built without WithIdentity: an unregistered vendor (0xFFFF), a communications adapter.
-
-```go
 var ErrDecisionEnded = fmt.Errorf("%w: decision returned after the server or the connection closed", ethernetip.ErrRefused)
 ```
 
 ErrDecisionEnded is the reason of an operation whose Authorizer allowed it after the server was closed, or after the connection the operation arrived on ended: the operation does not start.
 
 ## Functions
+
+### func DefaultIdentity
+
+```go
+func DefaultIdentity() cip.Identity
+```
+
+DefaultIdentity returns the identity of a server built without WithIdentity: an unregistered vendor (0xFFFF), a communications adapter.
 
 ### func DropReply
 
@@ -1079,7 +1073,7 @@ Classes returns the class codes of the registered objects, sorted.
 func (s *Server) Close() error
 ```
 
-Close stops the server: it is Shutdown(context.Background()), bounded by WithCloseTimeout (5 s by default). It returns nil; Abandoned counts the goroutines it stopped waiting for.
+Close stops the server: it is Shutdown(context.Background()), bounded by WithCloseTimeout (5 s by default), except that goroutines abandoned inside application code are no error of Close: Abandoned counts them.
 
 #### func (Server) CloseConnection
 

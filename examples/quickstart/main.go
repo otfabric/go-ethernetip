@@ -72,7 +72,7 @@ func main() {
 		log.Fatal(err)
 	}
 	fmt.Printf("product name over Class 3: %q\n", name[1:])
-	if err := cn.Close(ctx); err != nil {
+	if err := cn.Close(); err != nil {
 		log.Fatal(err)
 	}
 }
