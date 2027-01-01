@@ -2,7 +2,7 @@
 
 ## v0.27.0
 
-**Status:** draft
+**Date:** 2027-01-01
 **Previous release:** v0.26.0
 
 ## Summary
