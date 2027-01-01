@@ -2,7 +2,10 @@
 
 package number
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 func TestParseUint(t *testing.T) {
 	for _, tc := range []struct {
@@ -22,6 +25,24 @@ func TestParseUint(t *testing.T) {
 		got, err := ParseUint(tc.s, tc.bits)
 		if (err == nil) != tc.ok || tc.ok && got != tc.want {
 			t.Errorf("ParseUint(%q, %d) = %d, %v", tc.s, tc.bits, got, err)
+		}
+	}
+}
+
+func TestParseClear(t *testing.T) {
+	for _, s := range []string{"00", "01", "08", "010", "0b1", "0o7", "1_0", "0x_1", "0x1_0", "099999999999999999999999"} {
+		if v, err := ParseClear(s, 64); !errors.Is(err, ErrAmbiguous) {
+			t.Errorf("ParseClear(%q) = %d, %v", s, v, err)
+		}
+	}
+	for s, want := range map[string]uint64{"0": 0, "10": 10, "0x0010": 16} {
+		if v, err := ParseClear(s, 8); err != nil || v != want {
+			t.Errorf("ParseClear(%q) = %d, %v", s, v, err)
+		}
+	}
+	for _, s := range []string{"", "x", "256", "0x", "-1", "1.0", "18446744073709551616"} {
+		if v, err := ParseClear(s, 8); err == nil || errors.Is(err, ErrAmbiguous) {
+			t.Errorf("ParseClear(%q) = %d, %v", s, v, err)
 		}
 	}
 }

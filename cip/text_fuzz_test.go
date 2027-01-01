@@ -37,7 +37,7 @@ func FuzzDecodeForwardClose(f *testing.F) {
 // The text forms of a path and a route: what they give encodes, decodes to
 // the same and, for a path, has a text that parses.
 func FuzzParsePath(f *testing.F) {
-	for _, s := range []string{"@4/100/3", "@0x04/0x64", "@1", "20 04 24 64 30 03", "2004", "1/0", "1/0,2/192.168.1.10", "0x12/7", "01/010", "@/", ",", "1/"} {
+	for _, s := range []string{"@4/100/3", "@0x04/0x64", "@1", "20 04 24 64 30 03", "2004", "1/0", "1/0,2/192.168.1.10", "0x12/7", "01/010", "1/0b1", "@4/0100", "@/", ",", "1/"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {

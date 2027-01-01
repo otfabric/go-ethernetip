@@ -19,6 +19,7 @@ services:
 
 Paths: `cip.AttributePath(cip.ClassIdentity, 1, 7)`, `cip.ObjectPath(...)`,
 or `cip.ParsePath("@1/1/7")` / `cip.ParsePath("20 01 24 01 30 07")`.
+A number with a leading zero is refused (`@4/0100`): write `100` or `0x64`.
 Object-specific services take their code (`cip.Service(0x4B)`) and data.
 
 A status other than success comes back as the response *and* a
@@ -31,7 +32,8 @@ module) is reached with a route path: `client.WithRoute(r)` sends every
 unconnected request as Unconnected_Send with that route, and prefixes the
 connection path of every Forward_Open. `cip.ParseRoute("1/0")` is port 1
 (backplane), slot 0; `"1/0,2/192.168.2.20"` goes on through port 2 to a
-node by its address. `DoRoute` overrides the route for one request.
+node by its address. Check the error: a route that does not parse is nil, and
+a nil route goes to the target itself. `DoRoute` overrides the route for one request.
 
 ## Connected (Class 3)
 

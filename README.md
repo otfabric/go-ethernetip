@@ -236,9 +236,10 @@ _ = cn.Close(ctx)
 ```
 
 A controller behind a communication module is reached with a route:
-`client.WithRoute(route)` where `route, _ := cip.ParseRoute("1/0")` (port
+`client.WithRoute(route)` where `route, err := cip.ParseRoute("1/0")` (port
 1, the backplane, slot 0) sends every request through the module's
-Unconnected_Send.
+Unconnected_Send. Check `err`: without a route, the requests go to the module
+itself.
 
 `client.Discover(ctx, client.DiscoverOptions{Address: "192.168.1.255"})`
 sends one ListIdentity datagram and lists the devices that answer.
@@ -283,7 +284,10 @@ The `logix` package speaks the Rockwell Automation extensions, which only
 Logix controllers (and compatible devices) implement:
 
 ```go
-route, _ := cip.ParseRoute("1/0")
+route, err := cip.ParseRoute("1/0")
+if err != nil {
+    return err // a nil route would address the module itself
+}
 c, _ := client.Dial(ctx, "192.168.1.10", client.WithRoute(route))
 lc := logix.NewClient(c)
 v, err := lc.Read(ctx, "Program:Main.Speeds[3]", 1)

@@ -411,7 +411,7 @@ below.
 | End of a connection | One blocked callback kept other connections producing, or cost them their Forward_Close. A process that stood still timed out connections whose data had arrived. A shutdown could last longer than its bound |
 | Server under pressure | It ended when the process was out of descriptors for a moment. Class 0 multicast data had a sequence count |
 | Bindings | A session with the handle of the last one was taken for it. `WithoutAccessCheck` did not ask for the access |
-| Files | `010` was eight in EDS files, paths and routes. The RPI of a connection was not in the EDS file that was made of it |
+| Files | `010` was eight in EDS files, paths and routes. In a file it is ten, with a warning of `Validate`; in a path or a route it is refused, so that no request goes elsewhere than before. The RPI of a connection was not in the EDS file that was made of it |
 | Tests | Six more fuzz targets, for the decoders that had none |
 
 What the reviews asked and no source answers is not guessed: braces within

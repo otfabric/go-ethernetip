@@ -2,7 +2,7 @@
 
 ## v0.26.0
 
-**Status:** draft
+**Date:** 2027-01-01
 **Previous release:** v0.25.0
 
 ## Summary
@@ -34,9 +34,16 @@ What a program may notice:
 - **client**: `GetAttributeList` refuses an answer with other attributes, or in
   another order, than it asked for, and octets after the last one
   (`ErrProtocol`).
-- **cip**, **eds**: numbers in paths, routes and EDS files are decimal or, after
-  `0x`, hex. `010` is ten and no longer eight; `0b1`, `0o7` and `1_000` are
-  errors. The reserved logical segment type 7 is not encoded.
+- **cip**: `ParsePath` and `ParseRoute` refuse a number that readers disagree
+  about: a decimal one with a leading zero (`@4/0100`, `1/010`, also `01`), and
+  `0b1`, `0o7` and `1_000`. They were read by Go's syntax, in which `0100` is
+  64. Nothing is reinterpreted: what is still accepted has the value that it
+  had. Write `100`, or `0x40`. A program that ignores the error of
+  `ParseRoute` has no route then, and addresses the target itself: check it. The reserved logical segment type 7 is not
+  encoded.
+- **eds**: numbers of an EDS file are decimal or, after `0x`, hex: `010` is ten
+  and no longer eight, and `0b1`, `0o7` and `1_000` are errors. `Validate` warns
+  of each number whose value changes by this, with both values.
 - **eds**: a hex value of an `EnumN` entry of a signed type is its two's
   complement, as in the limits: `0xFF` of a SINT is -1. `Validate` reports a
   section that is there twice, and limits that are not finite, as errors.
@@ -93,6 +100,8 @@ What a program may notice:
 
 ### Tests
 
+- `FuzzNumbersKeepTheirMeaning`: no number of a path or a route has another
+  value than in v0.25.0; it has the same one or is refused.
 - Six more fuzz targets: Forward_Close, the text of paths and routes, connection
   parameters, the fixed items of the common packet format, EPATHs of EDS files
   and capture files.
