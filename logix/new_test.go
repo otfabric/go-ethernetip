@@ -10,6 +10,7 @@ import (
 	ethernetip "github.com/otfabric/go-ethernetip"
 	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/client"
+	"github.com/otfabric/go-ethernetip/internal/testenv"
 )
 
 type nopDoer struct{}
@@ -17,7 +18,7 @@ type nopDoer struct{}
 func (nopDoer) Do(context.Context, cip.Request) (cip.Response, error) { return cip.Response{}, nil }
 
 // TestNew (API-R02): New refuses a nil Doer with ErrInvalidOption, and
-// otherwise returns the client NewClient returns, with its options.
+// otherwise returns a client with its options.
 func TestNew(t *testing.T) {
 	if c, err := New(nil); c != nil || !errors.Is(err, ethernetip.ErrInvalidOption) {
 		t.Fatalf("New(nil) = %v, %v; want ErrInvalidOption", c, err)
@@ -52,7 +53,7 @@ func TestNewClientConnSize(t *testing.T) {
 		{100, nil, 480}, // 60 is below the 64-octet floor of WithMaxData
 		{300, []ClientOption{WithMaxData(200)}, 200},
 	} {
-		if got := NewClient(sizedDoer{size: tc.size}, tc.opts...).maxData; got != tc.want {
+		if got := testenv.Must(New(sizedDoer{size: tc.size}, tc.opts...)).maxData; got != tc.want {
 			t.Errorf("connection of %d octets: maxData %d, want %d", tc.size, got, tc.want)
 		}
 	}

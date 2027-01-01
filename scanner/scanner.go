@@ -202,12 +202,14 @@ func New(c *client.Client, opts ...Option) (*Scanner, error) {
 // Endpoint returns the scanner's I/O endpoint.
 func (s *Scanner) Endpoint() *implicit.Endpoint { return s.ep }
 
-// Close closes every connection of the scanner (with Forward_Close, within
-// the bound of Shutdown) and its own endpoint: Shutdown, except for the error. It returns
-// nil, or the error of closing its endpoint's socket; Abandoned counts the
-// goroutines it stopped waiting for.
-func (s *Scanner) Close(ctx context.Context) error {
-	_, _, err := s.shutdown(ctx)
+// Close closes every connection of the scanner (with Forward_Close) and its
+// own endpoint: it is Shutdown(context.Background()), bounded by
+// WithCloseTimeout (5 s by default), except that goroutines abandoned inside
+// application code are no error of Close: Abandoned counts them. It returns
+// the errors of the Forward_Closes that had no success and of closing its
+// endpoint's socket.
+func (s *Scanner) Close() error {
+	_, _, err := s.shutdown(context.Background())
 	return err
 }
 
@@ -246,19 +248,27 @@ func (s *Scanner) Close(ctx context.Context) error {
 // returns nil at once: the first may be waiting for its goroutine.
 func (s *Scanner) Shutdown(ctx context.Context) error {
 	n, cause, err := s.shutdown(ctx)
-	if n > 0 {
-		if cause == nil {
-			return fmt.Errorf("%w: %d goroutines abandoned in application code", ethernetip.ErrClosed, n)
-		}
+	return errors.Join(abandonedError(n, cause), err)
+}
+
+// abandonedError is the error of a Shutdown that abandoned n goroutines inside
+// application code, nil when there are none; cause is the error of the bound
+// that ended, nil when none did.
+func abandonedError(n uint64, cause error) error {
+	switch {
+	case n == 0:
+		return nil
+	case cause == nil:
+		return fmt.Errorf("%w: %d goroutines abandoned in application code", ethernetip.ErrClosed, n)
+	default:
 		return fmt.Errorf("%w: %w: %d goroutines abandoned in application code", ethernetip.ErrClosed, cause, n)
 	}
-	return err
 }
 
 // shutdown closes the scanner: it waits, and sends the Forward_Closes,
 // within ctx and the close timeout. It returns the number of goroutines
 // abandoned, the error of the bound that ended (nil when none did) and the
-// error of closing its endpoint's socket.
+// errors of the Forward_Closes and of closing its endpoint's socket.
 func (s *Scanner) shutdown(ctx context.Context) (n uint64, cause, err error) {
 	wctx, cancel := context.WithTimeout(ctx, s.closeTimeout)
 	defer cancel()
@@ -301,9 +311,13 @@ func (s *Scanner) shutdown(ctx context.Context) (n uint64, cause, err error) {
 	for i, io := range ios {
 		ks[i] = io.stopClose(ks[i], wctx)
 	}
+	var failed []error
 	for i, io := range ios {
-		m, _ := io.finishClose(ks[i], wctx)
+		m, ferr := io.finishClose(ks[i], wctx)
 		n += m
+		if ferr != nil {
+			failed = append(failed, ferr)
+		}
 	}
 	s.logLane.Close()
 	n += s.count(&s.wg, s.wg.Wait(wctx))
@@ -314,7 +328,7 @@ func (s *Scanner) shutdown(ctx context.Context) (n uint64, cause, err error) {
 			err = nil // reported by the count
 		}
 	}
-	return n, context.Cause(wctx), err
+	return n, context.Cause(wctx), errors.Join(append(failed, err)...)
 }
 
 // account is where abandoned goroutines are counted: a workers.Group, or
@@ -702,7 +716,7 @@ func (s *Scanner) Open(ctx context.Context, cfg IOConfig) (*IO, error) {
 		// Close ran while the connection was being opened: it did not
 		// see this one.
 		s.mu.Unlock()
-		_ = io.Close(ctx)
+		_ = io.Shutdown(ctx)
 		return nil, ethernetip.ErrClosed
 	}
 	// Registered before the state is reported: when the state handler
@@ -939,7 +953,7 @@ func (io *IO) open(ctx context.Context) error {
 		// Closed while the connection was being opened: Close did not see
 		// this one.
 		io.mu.Unlock()
-		conn.Close()
+		_ = conn.Close()
 		_ = c.ForwardClose(ctx, cip.ForwardClose{Triad: fo.Triad, Path: path})
 		return ethernetip.ErrClosed
 	}
@@ -1323,14 +1337,19 @@ func (io *IO) finish(err error) bool {
 
 // SetOutput sets the output (O->T) data, sent from the next interval on.
 // It must be exactly OutputSize octets. data is copied: the caller may
-// reuse it.
+// reuse it. It fails with ethernetip.ErrClosed once the connection has ended
+// for good (Done is closed); while Reconnect opens it again, the data is kept
+// for the connection to come.
 func (io *IO) SetOutput(data []byte) error {
 	if len(data) != io.cfg.OutputSize {
 		return fmt.Errorf("%w: %d octets of output, the connection has %d", ethernetip.ErrInvalidOption, len(data), io.cfg.OutputSize)
 	}
 	io.mu.Lock()
+	defer io.mu.Unlock()
+	if io.closed {
+		return ethernetip.ErrClosed
+	}
 	copy(io.out, data)
-	io.mu.Unlock()
 	return nil
 }
 
@@ -1386,7 +1405,16 @@ func (io *IO) Stats() implicit.Stats {
 	return c.Stats()
 }
 
-// Close stops the exchange and closes the connection with Forward_Close.
+// Close stops the exchange and closes the connection as Shutdown does, within
+// the scanner's WithCloseTimeout (5 s by default), except that goroutines
+// abandoned inside application code are no error of Close: Scanner.Abandoned
+// counts them. It returns the error of the Forward_Close.
+func (io *IO) Close() error {
+	_, _, err := io.shutdown(context.Background())
+	return err
+}
+
+// Shutdown stops the exchange and closes the connection with Forward_Close.
 // It waits for the application code in progress on the connection's
 // goroutines (a reopen attempt, OnInput, OnState) within ctx and the
 // scanner's WithCloseTimeout, whichever ends first: past that it abandons
@@ -1394,18 +1422,28 @@ func (io *IO) Stats() implicit.Stats {
 // OnState on a goroutine of the connection's, and sends the Forward_Close
 // on another (the client's request code runs the client's hooks), which
 // it waits for within the same bound; past it, it counts them as
-// abandoned too, and the Forward_Close is canceled. Close runs no
+// abandoned too, and the Forward_Close is canceled. Shutdown runs no
 // application code on its caller. On a connection that ended by a
-// timeout, Close only waits for an OnInput call still in progress,
-// likewise.
+// timeout, Shutdown sends nothing and only waits for an OnInput call still in
+// progress, likewise. It returns the error of the Forward_Close and, when it
+// abandoned goroutines, one that matches ethernetip.ErrClosed and the error of
+// the bound that ended, with their number.
 //
-// Close is safe to call more than once and from multiple goroutines. A
-// later call waits for the first to return, within its own bound (ctx and
+// Close is safe to call more than once and from multiple goroutines, and so
+// is Shutdown. A later call waits for the first to return, within its own bound (ctx and
 // WithCloseTimeout), and then returns nil; past its bound it returns an
 // error that matches ethernetip.ErrClosed and ctx's error. Called from
 // application code that the library runs (OnState, OnInput), a later call
 // returns nil at once: the first may be waiting for its goroutine.
-func (io *IO) Close(ctx context.Context) error {
+func (io *IO) Shutdown(ctx context.Context) error {
+	n, cause, err := io.shutdown(ctx)
+	return errors.Join(abandonedError(n, cause), err)
+}
+
+// shutdown is Shutdown: it returns the number of goroutines abandoned, the
+// error of the bound that ended (nil when none did), and the error of the
+// Forward_Close or, for a later call, of its own wait.
+func (io *IO) shutdown(ctx context.Context) (n uint64, cause, err error) {
 	wctx, cancel := context.WithTimeout(ctx, io.s.closeTimeout)
 	defer cancel()
 	io.mu.Lock()
@@ -1414,13 +1452,13 @@ func (io *IO) Close(ctx context.Context) error {
 	io.mu.Unlock()
 	if later {
 		if err := closewait.Wait(wctx, io.closeDone, appframe.Inside()); err != nil {
-			return fmt.Errorf("%w: the first Close has not returned: %w", ethernetip.ErrClosed, err)
+			return 0, nil, fmt.Errorf("%w: the first Shutdown has not returned: %w", ethernetip.ErrClosed, err)
 		}
-		return nil
+		return 0, nil, nil
 	}
 	defer close(io.closeDone)
-	_, err := io.finishClose(io.stopClose(io.beginClose(), wctx), wctx)
-	return err
+	n, err = io.finishClose(io.stopClose(io.beginClose(), wctx), wctx)
+	return n, context.Cause(wctx), err
 }
 
 // closing is what beginClose hands to stopClose, and stopClose to

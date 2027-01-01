@@ -121,7 +121,7 @@ func newScanner(t testing.TB, c *client.Client, opts ...Option) *Scanner {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_ = s.Close(ctx)
+		_ = s.Shutdown(ctx)
 	})
 	return s
 }
@@ -206,10 +206,10 @@ func TestOptions(t *testing.T) {
 	if !s.Endpoint().LocalAddr().IsValid() {
 		t.Error("no endpoint address")
 	}
-	if err := s.Close(context.Background()); err != nil {
+	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Close(context.Background()); err != nil {
+	if err := s.Close(); err != nil {
 		t.Fatalf("second Close: %v", err)
 	}
 	if _, err := s.Open(context.Background(), owner(time.Millisecond)); !errors.Is(err, ethernetip.ErrClosed) {
@@ -227,7 +227,7 @@ func TestIOConfigValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = s.Close(context.Background()) }()
+	defer func() { _ = s.Close() }()
 	cases := map[string]func(*IOConfig){
 		"no output":      func(c *IOConfig) { c.OutputInstance = 0 },
 		"no input":       func(c *IOConfig) { c.InputInstance = 0 },
@@ -276,7 +276,7 @@ func TestOpenWithoutTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = s.Close(context.Background()) }()
+	defer func() { _ = s.Close() }()
 	st := &stateRec{}
 	cfg := owner(time.Millisecond)
 	cfg.OnState = st.on
@@ -354,10 +354,10 @@ func TestExchangeAndAPI(t *testing.T) {
 	if info.Class != 1 || info.OTConnID == 0 || len(info.Path) == 0 {
 		t.Errorf("info %+v", info)
 	}
-	if err := io.Close(ctx); err != nil {
+	if err := io.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := io.Close(ctx); err != nil {
+	if err := io.Shutdown(ctx); err != nil {
 		t.Fatalf("second Close: %v", err)
 	}
 	select {
@@ -388,7 +388,7 @@ func TestVariants(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer func() { _ = io.Close(ctx) }()
+		defer func() { _ = io.Shutdown(ctx) }()
 		if io.Info().Class != 0 {
 			t.Errorf("class %d", io.Info().Class)
 		}
@@ -405,7 +405,7 @@ func TestVariants(t *testing.T) {
 		}
 		_ = a.in.SetData([]byte{5, 5, 5, 5, 5, 5, 5, 5})
 		eventually(t, 3*time.Second, "input", func() bool { in, _, _ := io.Input(); return len(in) == ioSize && in[0] == 5 })
-		_ = io.Close(ctx)
+		_ = io.Shutdown(ctx)
 	})
 	t.Run("large", func(t *testing.T) {
 		cfg := IOConfig{OutputInstance: asmBigOut, InputInstance: asmBigIn, OutputSize: bigSize, InputSize: bigSize, RPI: 10 * time.Millisecond}
@@ -413,7 +413,7 @@ func TestVariants(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_ = io.Close(ctx)
+		_ = io.Shutdown(ctx)
 	})
 	t.Run("explicit output format refused", func(t *testing.T) {
 		// The target expects the run/idle header: a modeless output has
@@ -447,7 +447,7 @@ func TestExplicitOutputFormat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = io.Close(ctx) }()
+	defer func() { _ = io.Shutdown(ctx) }()
 	out := []byte{3, 3, 3, 3, 3, 3, 3, 3}
 	_ = io.SetOutput(out)
 	eventually(t, 3*time.Second, "modeless output", func() bool { return bytes.Equal(a.out.Data(), out) })
@@ -470,7 +470,7 @@ func TestMulticast(t *testing.T) {
 		}
 		testenv.Multicast(t, "multicast group not joinable here: %v", err)
 	}
-	defer func() { _ = io.Close(ctx) }()
+	defer func() { _ = io.Shutdown(ctx) }()
 	conns := a.srv.Connections()
 	if len(conns) != 1 || conns[0].TOConnID != io.Info().TOConnID {
 		t.Fatalf("server connections %+v", conns)
@@ -491,7 +491,7 @@ func TestMulticast(t *testing.T) {
 	if io2.Info().TOConnID != io.Info().TOConnID {
 		t.Error("listen-only connection on another production")
 	}
-	_ = io2.Close(ctx)
+	_ = io2.Shutdown(ctx)
 }
 
 // fakeTarget answers RegisterSession and passes every Forward_Open to fo,
@@ -503,6 +503,8 @@ type fakeTarget struct {
 	// refuse, when set and true for a Forward_Open, refuses it with general
 	// status 0x01 and the extended status it returns, before fo is asked.
 	refuse atomic.Pointer[func(cip.ForwardOpen) (uint16, bool)]
+	// refuseClose refuses every Forward_Close: connection not found.
+	refuseClose atomic.Bool
 }
 
 func newFakeTarget(t testing.TB, fo func(req cip.ForwardOpen) (cip.ForwardOpenReply, []encap.Item)) *fakeTarget {
@@ -581,6 +583,10 @@ func (f *fakeTarget) serve(t testing.TB, conn net.Conn, fo func(cip.ForwardOpen)
 				resp, items = cip.Response{Service: req.Service, Data: b}, it
 			case cip.ServiceForwardClose:
 				f.closes.Add(1)
+				if f.refuseClose.Load() {
+					resp = cip.Response{Service: req.Service, Status: cip.StatusConnectionFailure, Extended: []uint16{uint16(cip.ConnStatusNotFound)}}
+					break
+				}
 				fc, _ := cip.DecodeForwardClose(req.Data)
 				b, _ := cip.ForwardCloseReply{Triad: fc.Triad}.Encode()
 				resp = cip.Response{Service: req.Service, Data: b}
@@ -663,7 +669,7 @@ func TestTimeoutWithoutReconnect(t *testing.T) {
 	if !errors.Is(io.Err(), ethernetip.ErrTimeout) || io.State() != ethernetip.StateTimedOut {
 		t.Fatalf("Err = %v, state %v", io.Err(), io.State())
 	}
-	if err := io.Close(ctx); err != nil {
+	if err := io.Shutdown(ctx); err != nil {
 		t.Fatalf("Close after timeout = %v", err)
 	}
 	if st.count(ethernetip.StateTimedOut) != 1 {
@@ -719,7 +725,7 @@ func TestReconnect(t *testing.T) {
 	if len(b.srv.Connections()) != 1 {
 		t.Errorf("target connections %d", len(b.srv.Connections()))
 	}
-	if err := io.Close(ctx); err != nil {
+	if err := io.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, 3*time.Second, "closed at the target", func() bool { return len(b.srv.Connections()) == 0 })
@@ -741,7 +747,7 @@ func TestCloseDuringReconnect(t *testing.T) {
 	a.stop(t)
 	eventually(t, 10*time.Second, "reconnecting", func() bool { return st.count(ethernetip.StateConnecting) >= 2 })
 	done := make(chan error, 1)
-	go func() { done <- s.Close(ctx) }()
+	go func() { done <- s.Shutdown(ctx) }()
 	select {
 	case err := <-done:
 		if err != nil {
@@ -781,7 +787,7 @@ func TestSharedEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Close(ctx); err != nil {
+	if err := s.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -795,7 +801,7 @@ func TestSharedEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("shared endpoint closed by the scanner: %v", err)
 	}
-	cn.Close()
+	_ = cn.Close()
 }
 
 // waitUntil polls cond until it holds or d passes, and reports whether it

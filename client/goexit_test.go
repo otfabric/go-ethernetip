@@ -327,7 +327,7 @@ func TestAllowedServices(t *testing.T) {
 	if _, err := cn.GetAttributeSingle(ctx, cip.ClassIdentity, 1, 1); err != nil {
 		t.Errorf("Conn GetAttributeSingle: %v", err)
 	}
-	if err := cn.Close(ctx); err != nil {
+	if err := cn.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()

@@ -63,12 +63,10 @@ IO is an open I/O connection. It is safe for concurrent use.
 #### func (IO) Close
 
 ```go
-func (io *IO) Close(ctx context.Context) error
+func (io *IO) Close() error
 ```
 
-Close stops the exchange and closes the connection with Forward\_Close. It waits for the application code in progress on the connection's goroutines (a reopen attempt, OnInput, OnState) within ctx and the scanner's WithCloseTimeout, whichever ends first: past that it abandons and counts it (see Scanner.Shutdown). It reports StateDisconnected to OnState on a goroutine of the connection's, and sends the Forward\_Close on another (the client's request code runs the client's hooks), which it waits for within the same bound; past it, it counts them as abandoned too, and the Forward\_Close is canceled. Close runs no application code on its caller. On a connection that ended by a timeout, Close only waits for an OnInput call still in progress, likewise.
-
-Close is safe to call more than once and from multiple goroutines. A later call waits for the first to return, within its own bound (ctx and WithCloseTimeout), and then returns nil; past its bound it returns an error that matches ethernetip.ErrClosed and ctx's error. Called from application code that the library runs (OnState, OnInput), a later call returns nil at once: the first may be waiting for its goroutine.
+Close stops the exchange and closes the connection as Shutdown does, within the scanner's WithCloseTimeout (5 s by default), except that goroutines abandoned inside application code are no error of Close: Scanner.Abandoned counts them. It returns the error of the Forward\_Close.
 
 #### func (IO) Discarded
 
@@ -116,7 +114,7 @@ Input returns a copy of the last input (T->O) data, whether it said run, and whe
 func (io *IO) SetOutput(data []byte) error
 ```
 
-SetOutput sets the output (O->T) data, sent from the next interval on. It must be exactly OutputSize octets. data is copied: the caller may reuse it.
+SetOutput sets the output (O->T) data, sent from the next interval on. It must be exactly OutputSize octets. data is copied: the caller may reuse it. It fails with ethernetip.ErrClosed once the connection has ended for good (Done is closed); while Reconnect opens it again, the data is kept for the connection to come.
 
 #### func (IO) SetRun
 
@@ -125,6 +123,16 @@ func (io *IO) SetRun(run bool)
 ```
 
 SetRun sets the run/idle state the output carries (formats with the 32-bit header). New connections start in run.
+
+#### func (IO) Shutdown
+
+```go
+func (io *IO) Shutdown(ctx context.Context) error
+```
+
+Shutdown stops the exchange and closes the connection with Forward\_Close. It waits for the application code in progress on the connection's goroutines (a reopen attempt, OnInput, OnState) within ctx and the scanner's WithCloseTimeout, whichever ends first: past that it abandons and counts it (see Scanner.Shutdown). It reports StateDisconnected to OnState on a goroutine of the connection's, and sends the Forward\_Close on another (the client's request code runs the client's hooks), which it waits for within the same bound; past it, it counts them as abandoned too, and the Forward\_Close is canceled. Shutdown runs no application code on its caller. On a connection that ended by a timeout, Shutdown sends nothing and only waits for an OnInput call still in progress, likewise. It returns the error of the Forward\_Close and, when it abandoned goroutines, one that matches ethernetip.ErrClosed and the error of the bound that ended, with their number.
+
+Close is safe to call more than once and from multiple goroutines, and so is Shutdown. A later call waits for the first to return, within its own bound (ctx and WithCloseTimeout), and then returns nil; past its bound it returns an error that matches ethernetip.ErrClosed and ctx's error. Called from application code that the library runs (OnState, OnInput), a later call returns nil at once: the first may be waiting for its goroutine.
 
 #### func (IO) State
 
@@ -407,10 +415,10 @@ AbandonedRunning returns the number of the goroutines Abandoned counts whose app
 #### func (Scanner) Close
 
 ```go
-func (s *Scanner) Close(ctx context.Context) error
+func (s *Scanner) Close() error
 ```
 
-Close closes every connection of the scanner (with Forward\_Close, within the bound of Shutdown) and its own endpoint: Shutdown, except for the error. It returns nil, or the error of closing its endpoint's socket; Abandoned counts the goroutines it stopped waiting for.
+Close closes every connection of the scanner (with Forward\_Close) and its own endpoint: it is Shutdown(context.Background()), bounded by WithCloseTimeout (5 s by default), except that goroutines abandoned inside application code are no error of Close: Abandoned counts them. It returns the errors of the Forward\_Closes that had no success and of closing its endpoint's socket.
 
 #### func (Scanner) DroppedLogEntries
 

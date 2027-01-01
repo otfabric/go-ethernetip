@@ -47,7 +47,7 @@ func TestConcurrentClose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	closeAll(c.Close)
+	closeAll(func() { _ = c.Close() })
 	select {
 	case <-c.Done():
 	default:
@@ -91,7 +91,7 @@ func TestCallbacksCallConnection(t *testing.T) {
 				<-ready
 				_, _ = c.Stats(), c.TimedOut()
 				c.Trigger()
-				c.Close()
+				_ = c.Close()
 				close(returned)
 			}
 			cfg := Config{Class: 1, ProducedID: 0x30, Destination: p.addr(), ProduceRPI: time.Hour, ProduceSize: 1,
@@ -150,7 +150,7 @@ func TestCloseFromOnData(t *testing.T) {
 					returned <- e.Close()
 					return
 				}
-				c.Close()
+				_ = c.Close()
 				returned <- nil
 			}})
 		close(ready)
@@ -226,7 +226,7 @@ func TestCloseWaitsForOnDataWithinBound(t *testing.T) {
 							t.Fatal(err)
 						}
 					} else {
-						c.Close()
+						_ = c.Close()
 					}
 					el := time.Since(start)
 					took.End()
@@ -274,7 +274,7 @@ func TestCloseAbandonsCallback(t *testing.T) {
 		name  string
 		close func(e *Endpoint, c *Connection) error
 	}{
-		{"Connection.Close abandons OnTimeout", func(_ *Endpoint, c *Connection) error { c.Close(); return nil }},
+		{"Connection.Close abandons OnTimeout", func(_ *Endpoint, c *Connection) error { _ = c.Close(); return nil }},
 		{"Endpoint.Close abandons OnTimeout", func(e *Endpoint, _ *Connection) error { return e.Close() }},
 		{"Endpoint.Shutdown abandons OnTimeout", func(e *Endpoint, _ *Connection) error {
 			ctx, cancel := context.WithTimeout(context.Background(), bound)

@@ -58,9 +58,9 @@ func TestScannerCloseBoundedWhileOnStateBlocks(t *testing.T) {
 				ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 				defer cancel()
 				if viaScanner {
-					done <- s.Close(ctx)
+					done <- s.Shutdown(ctx)
 				} else {
-					done <- io.Close(ctx)
+					done <- io.Shutdown(ctx)
 				}
 			}()
 			select {
@@ -147,7 +147,7 @@ func TestScannerCloseCountsAbandonedOnInput(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_ = s.Close(ctx)
+	_ = s.Shutdown(ctx)
 	n := s.Abandoned()
 	free()
 	if n == 0 {
@@ -285,7 +285,7 @@ func TestShutdownClosesConnectionsWithinOneBound(t *testing.T) {
 					if shutdown {
 						done <- s.Shutdown(context.Background())
 					} else {
-						done <- s.Close(context.Background())
+						done <- s.Close()
 					}
 				}()
 				var err error
@@ -328,7 +328,7 @@ func TestSharedEndpointAbandonsCountInScanner(t *testing.T) {
 	s := newScanner(t, dial(t, f.ln.Addr().String()), WithEndpoint(ep), WithCloseTimeout(100*time.Millisecond))
 	release, free := gate(t)
 	timingOut(t, s, 1, release)
-	if err := s.Close(context.Background()); err != nil {
+	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if n, r := s.Abandoned(), s.AbandonedRunning(); n != 1 || r != 1 {
@@ -420,13 +420,13 @@ func TestCloseCountsOnInputOfTimedOutConnection(t *testing.T) {
 	case <-time.After(testenv.LeakWait):
 		t.Fatal("the connection did not time out")
 	}
-	if err := s.Close(context.Background()); err != nil {
+	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if n := s.Abandoned(); n != 1 {
 		t.Errorf("Abandoned = %d, want 1: the OnInput call of the connection that timed out", n)
 	}
-	if err := io.Close(context.Background()); err != nil {
+	if err := io.Close(); err != nil {
 		t.Errorf("second Close = %v", err)
 	}
 	free()
@@ -446,7 +446,7 @@ func TestNothingDeliveredAfterIOClose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := io.Close(ctx); err != nil {
+	if err := io.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
 	n := calls.Load()

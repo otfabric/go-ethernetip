@@ -15,6 +15,7 @@ import (
 	ethernetip "github.com/otfabric/go-ethernetip"
 	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/client"
+	"github.com/otfabric/go-ethernetip/internal/testenv"
 	"github.com/otfabric/go-ethernetip/l5x"
 	"github.com/otfabric/go-ethernetip/logix"
 	"github.com/otfabric/go-ethernetip/server"
@@ -46,7 +47,7 @@ func demoTemplates() []logix.Template {
 		{ID: 0x200, Name: "Limits", Handle: 0x2000, Size: 8, Members: []logix.Member{atom("Low", cip.TypeREAL, 0, 0), atom("High", cip.TypeREAL, 0, 4)}},
 		{ID: 0x201, Name: "Motor", Handle: 0x2010, Size: 116, Members: []logix.Member{
 			atom("Speed", cip.TypeDINT, 0, 0), atom("ZZZZZZZZZZMotor1", cip.TypeSINT, 0, 4), atom("Running", cip.TypeBOOL, 0, 4), atom("Faulted", cip.TypeBOOL, 1, 4),
-			atom("Current", cip.TypeREAL, 0, 8), atom("Hours", cip.TypeINT, 4, 12), nested("Limit", 0x200, 0, 20), nested("Name", logix.StringTemplate.ID, 0, 28),
+			atom("Current", cip.TypeREAL, 0, 8), atom("Hours", cip.TypeINT, 4, 12), nested("Limit", 0x200, 0, 20), nested("Name", logix.StringTemplate().ID, 0, 28),
 		}},
 	}
 }
@@ -64,7 +65,7 @@ func demoTags() []demoTag {
 	return []demoTag{
 		{"LineSpeed", cip.TypeDINT, 0, nil, rw}, {"Setpoint", cip.TypeREAL, 0, nil, rw}, {"MaxSpeed", cip.TypeDINT, 0, nil, rw},
 		{"Produced", cip.TypeDINT, 0, nil, ro}, {"Secret", cip.TypeDINT, 0, nil, none}, {"Totals", cip.TypeDINT, 0, []int{3}, rw},
-		{"Pump", 0, 0x201, nil, rw}, {"Fans", 0, 0x201, []int{2}, rw}, {"Label", 0, logix.StringTemplate.ID, nil, rw},
+		{"Pump", 0, 0x201, nil, rw}, {"Fans", 0, 0x201, []int{2}, rw}, {"Label", 0, logix.StringTemplate().ID, nil, rw},
 		{"PumpSpeed", cip.TypeDINT, 0, nil, rw}, {"PumpFaulted", cip.TypeBOOL, 0, nil, rw}, {"FirstTotal", cip.TypeDINT, 0, nil, ro},
 		{"Program:Main.LineSpeed", cip.TypeINT, 0, nil, rw}, {"Program:Main.Step", cip.TypeDINT, 0, nil, rw},
 		{"Program:Main.Hidden", cip.TypeDINT, 0, nil, none}, {"Program:Main.Speed", cip.TypeDINT, 0, nil, ro},
@@ -107,7 +108,7 @@ func testContext(t testing.TB) context.Context {
 
 func compareWith(t testing.TB, d client.Doer, p *l5x.Project) *Report {
 	t.Helper()
-	r, err := CompareController(testContext(t), logix.NewClient(d, logix.WithExternalAccess()), p)
+	r, err := CompareController(testContext(t), testenv.Must(logix.New(d, logix.WithExternalAccess())), p)
 	must(t, err)
 	return r
 }
@@ -346,7 +347,7 @@ func TestCompareControllerParameter(t *testing.T) {
 // Without the option the access is not known, which is not taken for one.
 func TestCompareControllerWithoutAccess(t *testing.T) {
 	_, c := serve(t, demoTemplates(), demoTags())
-	r, err := CompareController(testContext(t), logix.NewClient(c), parse(t, readDemo(t)))
+	r, err := CompareController(testContext(t), testenv.Must(logix.New(c)), parse(t, readDemo(t)))
 	must(t, err)
 	for _, name := range []string{"LineSpeed", "Produced", "Pump"} {
 		if !slices.Contains(reasons(r), "tag "+name+" indeterminate access") {
@@ -372,7 +373,7 @@ func isMark(req cip.Request) bool { return reflect.DeepEqual(req.Path, cip.Objec
 // What the client read before the comparison is not used for it.
 func TestCompareControllerReadsAgain(t *testing.T) {
 	ts, c := serve(t, nil, []demoTag{{"A", cip.TypeDINT, 0, nil, logix.AccessReadWrite}})
-	lc := logix.NewClient(c, logix.WithExternalAccess())
+	lc := testenv.Must(logix.New(c, logix.WithExternalAccess()))
 	if _, err := lc.Browse(testContext(t)); err != nil {
 		t.Fatal(err)
 	}
@@ -386,12 +387,12 @@ func TestCompareControllerReadsAgain(t *testing.T) {
 	// A template that was another one then.
 	_, c = serve(t, demoTemplates(), demoTags())
 	old := true
-	lc = logix.NewClient(doer{c, func(_ cip.Request, resp cip.Response, err error) (cip.Response, error) {
+	lc = testenv.Must(logix.New(doer{c, func(_ cip.Request, resp cip.Response, err error) (cip.Response, error) {
 		if old {
 			resp.Data = bytes.ReplaceAll(resp.Data, []byte("High"), []byte("Long"))
 		}
 		return resp, err
-	}}, logix.WithExternalAccess())
+	}}, logix.WithExternalAccess()))
 	if _, err := lc.Template(testContext(t), 0x200); err != nil {
 		t.Fatal(err)
 	}
@@ -411,14 +412,14 @@ func TestCompareControllerChanges(t *testing.T) {
 
 	// A tag that is added during the comparison.
 	marks := 0
-	_, err := CompareController(testContext(t), logix.NewClient(doer{c, func(req cip.Request, resp cip.Response, err error) (cip.Response, error) {
+	_, err := CompareController(testContext(t), testenv.Must(logix.New(doer{c, func(req cip.Request, resp cip.Response, err error) (cip.Response, error) {
 		if isMark(req) {
 			if marks++; marks == 1 {
 				must(t, ts.AddTag("Late", cip.TypeDINT))
 			}
 		}
 		return resp, err
-	}}), p)
+	}})), p)
 	if !errors.Is(err, logix.ErrChanged) || marks != 2 {
 		t.Errorf("a change: %v after %d marks", err, marks)
 	}
@@ -446,7 +447,7 @@ func TestCompareControllerChanges(t *testing.T) {
 		if name == "no more marks" {
 			failure = refused
 		}
-		r, err := CompareController(testContext(t), logix.NewClient(doer{c, func(req cip.Request, resp cip.Response, err error) (cip.Response, error) {
+		r, err := CompareController(testContext(t), testenv.Must(logix.New(doer{c, func(req cip.Request, resp cip.Response, err error) (cip.Response, error) {
 			if isMark(req) {
 				marks++
 			}
@@ -454,14 +455,14 @@ func TestCompareControllerChanges(t *testing.T) {
 				return cip.Response{}, failure
 			}
 			return resp, err
-		}}), p)
+		}})), p)
 		if r != nil || !errors.Is(err, failure) {
 			t.Errorf("%s: %v, %v", name, r, err)
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := CompareController(ctx, logix.NewClient(c), p); !errors.Is(err, context.Canceled) {
+	if _, err := CompareController(ctx, testenv.Must(logix.New(c)), p); !errors.Is(err, context.Canceled) {
 		t.Errorf("cancelled: %v", err)
 	}
 }
@@ -477,8 +478,8 @@ func TestCompareControllerOddities(t *testing.T) {
 	content := `<DataTypes>` + typeOf("Outer", memberOf("Name", "STRING", "")) + `</DataTypes><Tags>` + tagOf("O", "Outer", "") + tagOf("__X", "DINT", "") + `</Tags><Programs><Program Name="M"><Tags>` +
 		tagOf("S", "STRING", "") + `</Tags></Program></Programs>`
 	for name, want := range map[string][]string{
-		logix.StringTemplate.Name: {"type Outer indeterminate member-access", "tag O indeterminate constant", "tag __X indeterminate constant", "tag __X incompatible kind", "tag Program:M.S indeterminate constant"},
-		"STRING":                  {"type Outer indeterminate member-access", "tag O indeterminate constant", "tag __X indeterminate constant", "tag __X incompatible kind", "tag Program:M.S indeterminate constant"},
+		logix.StringTemplate().Name: {"type Outer indeterminate member-access", "tag O indeterminate constant", "tag __X indeterminate constant", "tag __X incompatible kind", "tag Program:M.S indeterminate constant"},
+		"STRING":                    {"type Outer indeterminate member-access", "tag O indeterminate constant", "tag __X indeterminate constant", "tag __X incompatible kind", "tag Program:M.S indeterminate constant"},
 		"Text": {"type Outer indeterminate member-access", "type Outer incompatible members", "tag O indeterminate constant", "tag __X indeterminate constant", "tag __X incompatible kind",
 			"tag Program:M.S indeterminate constant", "tag Program:M.S incompatible type"},
 	} {
@@ -494,7 +495,7 @@ func TestCompareControllerOddities(t *testing.T) {
 			return resp, err
 		}}
 		for _, p := range []*l5x.Project{project(t, content), project(t, content[strings.Index(content, "<Programs>"):])} {
-			if r, err := CompareController(testContext(t), logix.NewClient(noString), p); r != nil || !errors.Is(err, broken) {
+			if r, err := CompareController(testContext(t), testenv.Must(logix.New(noString)), p); r != nil || !errors.Is(err, broken) {
 				t.Errorf("no template: %v, %v", r, err)
 			}
 		}
@@ -504,7 +505,7 @@ func TestCompareControllerOddities(t *testing.T) {
 		resp.Data = bytes.ReplaceAll(resp.Data, []byte("Setpoint"), []byte("maxspeed"))
 		return resp, err
 	}}
-	if r, err := CompareController(testContext(t), logix.NewClient(list), parse(t, readDemo(t))); r != nil || !errors.Is(err, ethernetip.ErrProtocol) {
+	if r, err := CompareController(testContext(t), testenv.Must(logix.New(list)), parse(t, readDemo(t))); r != nil || !errors.Is(err, ethernetip.ErrProtocol) {
 		t.Errorf("a name twice in the list: %v, %v", r, err)
 	}
 	member := doer{c, func(req cip.Request, resp cip.Response, err error) (cip.Response, error) {
@@ -545,7 +546,7 @@ func TestCompareControllerTemplateFails(t *testing.T) {
 		"tags": `<Tags>` + tagOf("T1", "DINT", "") + tagOf("T2", "REAL", "") + `</Tags>`,
 	} {
 		reads = 0
-		r, err := CompareController(testContext(t), logix.NewClient(with), project(t, content))
+		r, err := CompareController(testContext(t), testenv.Must(logix.New(with)), project(t, content))
 		if err != nil {
 			t.Errorf("%s: %v", name, err)
 			continue
@@ -567,7 +568,7 @@ func TestCompareControllerTemplateFails(t *testing.T) {
 		}
 	}
 	p := project(t, motor(memberOf("Limit", "Limits", "")))
-	if r, err := CompareController(testContext(t), logix.NewClient(with), p); r != nil || !errors.Is(err, broken) || strings.Contains(err.Error(), "tag ") {
+	if r, err := CompareController(testContext(t), testenv.Must(logix.New(with)), p); r != nil || !errors.Is(err, broken) || strings.Contains(err.Error(), "tag ") {
 		t.Errorf("needed: %v, %v", r, err)
 	}
 }

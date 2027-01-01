@@ -51,7 +51,7 @@ func TestOnInputExits(t *testing.T) {
 	if st := io.State(); st != ethernetip.StateConnected {
 		t.Errorf("state %v", st)
 	}
-	if err := io.Close(ctx); err != nil {
+	if err := io.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -77,7 +77,7 @@ func TestOnStateExitsAtOpen(t *testing.T) {
 	if n := len(a.srv.Connections()); n != 1 {
 		t.Fatalf("%d connections at the target", n)
 	}
-	if err := s.Close(ctxT(t)); err != nil {
+	if err := s.Shutdown(ctxT(t)); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, 3*time.Second, "closed at the target", func() bool { return len(a.srv.Connections()) == 0 })
@@ -110,7 +110,7 @@ func TestOnStateExitsAtTimeout(t *testing.T) {
 	if !errors.Is(io.Err(), ethernetip.ErrTimeout) {
 		t.Errorf("Err = %v", io.Err())
 	}
-	if err := io.Close(ctx); err != nil {
+	if err := io.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -149,7 +149,7 @@ func TestOnStateExitsWhileReconnecting(t *testing.T) {
 	if len(b.srv.Connections()) != 1 {
 		t.Errorf("target connections %d", len(b.srv.Connections()))
 	}
-	if err := io.Close(ctx); err != nil {
+	if err := io.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, 3*time.Second, "closed at the target", func() bool { return len(b.srv.Connections()) == 0 })
@@ -179,7 +179,7 @@ func TestOnStateExitsAtReconnected(t *testing.T) {
 	eventually(t, 10*time.Second, "timed out", func() bool { return io.State() != ethernetip.StateConnected })
 	b := startAdapter(t, addr)
 	eventually(t, 10*time.Second, "reconnected", func() bool { return exited.Load() && io.State() == ethernetip.StateConnected })
-	if err := io.Close(ctx); err != nil {
+	if err := io.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, 3*time.Second, "closed at the target", func() bool { return len(b.srv.Connections()) == 0 })
@@ -234,7 +234,7 @@ func TestReopenExitsWhileClosing(t *testing.T) {
 	}
 	<-m.entered
 	closed := make(chan error, 1)
-	go func() { closed <- io.Close(ctx) }()
+	go func() { closed <- io.Shutdown(ctx) }()
 	eventually(t, 5*time.Second, "Close started", func() bool {
 		io.mu.Lock()
 		defer io.mu.Unlock()

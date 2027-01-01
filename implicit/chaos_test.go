@@ -115,14 +115,14 @@ func TestChaosExchange(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer cb.Close()
+		defer func() { _ = cb.Close() }()
 		ca, err := a.Open(Config{Class: 1, ConsumedID: 2, ConsumeSize: 4, Timeout: 500 * time.Millisecond,
 			ProducedID: 1, Destination: b.LocalAddr(), ProduceRPI: 2 * time.Millisecond, ProduceSize: 4,
 			produce: produce, OnTimeout: func() { timeouts.Add(1) }})
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer ca.Close()
+		defer func() { _ = ca.Close() }()
 
 		var na, nb uint64 // received
 		check := func() {
@@ -187,12 +187,12 @@ func TestChaosBlackout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer cb.Close()
+	defer func() { _ = cb.Close() }()
 	ca, err := a.Open(Config{Class: 1, ProducedID: 7, Destination: b.LocalAddr(), ProduceRPI: 2 * time.Millisecond, ProduceSize: 4})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ca.Close()
+	defer func() { _ = ca.Close() }()
 	select {
 	case at := <-timedOut:
 		if d := at.Sub(start); d < 80*time.Millisecond || d > 2*time.Second {

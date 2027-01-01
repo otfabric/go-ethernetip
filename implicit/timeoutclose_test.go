@@ -43,7 +43,7 @@ func TestCloseWaitsForOnTimeout(t *testing.T) {
 				if which == "Endpoint" {
 					_ = e.Close()
 				} else {
-					c.Close()
+					_ = c.Close()
 				}
 				close(closed)
 			}()
@@ -84,7 +84,7 @@ func TestOnTimeoutCallsClose(t *testing.T) {
 						for cur.Load() == nil {
 							time.Sleep(time.Millisecond)
 						}
-						cur.Load().Close()
+						_ = cur.Load().Close()
 					}
 					close(closed)
 				}})

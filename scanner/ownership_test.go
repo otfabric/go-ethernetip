@@ -21,7 +21,7 @@ func TestInputOwned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = io.Close(ctx) }()
+	defer func() { _ = io.Shutdown(ctx) }()
 	want := []byte{5, 6, 7, 8, 9, 10, 11, 12}
 	_ = a.in.SetData(want)
 	eventually(t, 3*time.Second, "input", func() bool { in, _, _ := io.Input(); return bytes.Equal(in, want) })
@@ -58,7 +58,7 @@ func TestOnInputBorrowed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = io.Close(ctx) }()
+	defer func() { _ = io.Shutdown(ctx) }()
 	for _, v := range []byte{1, 2, 3} {
 		want := bytes.Repeat([]byte{v}, ioSize)
 		_ = a.in.SetData(want)
@@ -90,7 +90,7 @@ func TestSetOutputCopies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = io.Close(ctx) }()
+	defer func() { _ = io.Shutdown(ctx) }()
 	want := []byte{3, 1, 4, 1, 5, 9, 2, 6}
 	src := append([]byte(nil), want...)
 	if err := io.SetOutput(src); err != nil {

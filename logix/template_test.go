@@ -55,7 +55,7 @@ func testTemplates() (inner, outer Template) {
 		{Name: "Ins", Type: NewStructType(0x10, 1), Info: 2, Offset: 8},
 		{Name: "Flags", Type: NewAtomicType(cip.TypeBOOL, 1, 0), Info: 40, Offset: 16},
 		{Name: "Raw", Type: NewAtomicType(cip.TypeSINT, 1, 0), Info: 3, Offset: 24},
-		{Name: "Txt", Type: NewStructType(StringTemplate.ID, 0), Offset: 28},
+		{Name: "Txt", Type: NewStructType(StringTemplate().ID, 0), Offset: 28},
 	}}
 	return inner, outer
 }
@@ -140,7 +140,7 @@ func TestRecordedDefinitionShapes(t *testing.T) {
 
 func TestStringTemplateDecode(t *testing.T) {
 	v, _ := Strings("abc")
-	f, err := StringTemplate.Decode(v.Data, nil)
+	f, err := StringTemplate().Decode(v.Data, nil)
 	if err != nil || len(f) != 2 {
 		t.Fatalf("%+v %v", f, err)
 	}
@@ -173,8 +173,8 @@ func TestTemplateDecodeNested(t *testing.T) {
 		switch id {
 		case inner.ID:
 			return &inner
-		case StringTemplate.ID:
-			return &StringTemplate
+		case StringTemplate().ID:
+			return StringTemplate()
 		}
 		return nil
 	}

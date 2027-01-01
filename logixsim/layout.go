@@ -121,7 +121,7 @@ type result struct {
 
 func newLayouter(p *l5x.Project) *layouter {
 	l := &layouter{p: p, done: map[string]*result{}, byID: map[uint16]*Layout{}, name: map[uint16]map[string]int{}, next: firstTemplate}
-	str := &Layout{Type: "STRING", Template: logix.StringTemplate, Rules: []string{RuleString}}
+	str := &Layout{Type: "STRING", Template: *logix.StringTemplate(), Rules: []string{RuleString}}
 	l.done["string"], l.byID[str.Template.ID] = &result{layout: str}, str
 	return l
 }

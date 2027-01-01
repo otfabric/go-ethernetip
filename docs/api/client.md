@@ -196,7 +196,7 @@ Addr returns the address of the target.
 func (c *Client) Close() error
 ```
 
-Close closes the client: Shutdown(context.Background()), bounded by WithCloseTimeout (5 s by default). It returns nil; Abandoned counts the goroutines it stopped waiting for.
+Close closes the client: Shutdown(context.Background()), bounded by WithCloseTimeout (5 s by default), except that goroutines abandoned inside application code are no error of Close: Abandoned counts them.
 
 #### func (Client) Connect
 
@@ -438,6 +438,8 @@ type Conn struct {
 	// closing is set by the first Close; closeDone is closed when it
 	// returns.
 
+	// done is closed when the connection has ended.
+
 }
 ```
 
@@ -446,12 +448,10 @@ Conn is a connected (Class 3) explicit messaging connection. Requests are sent w
 #### func (Conn) Close
 
 ```go
-func (cn *Conn) Close(ctx context.Context) error
+func (cn *Conn) Close() error
 ```
 
-Close closes the connection with Forward\_Close. A request in flight fails with ErrClosed. The connection is unusable afterwards even when Forward\_Close fails (the target then times it out).
-
-Close is safe to call more than once and from multiple goroutines. A later call waits for the first to return, until ctx ends, and then returns nil; past ctx it returns an error that matches ethernetip.ErrClosed and ctx's error. Called from application code that the library runs, a later call returns nil at once.
+Close closes the connection as Shutdown does, within the client's WithCloseTimeout (5 s by default).
 
 #### func (Conn) Do
 
@@ -460,6 +460,22 @@ func (cn *Conn) Do(ctx context.Context, req cip.Request) (cip.Response, error)
 ```
 
 Do sends a request over the connection and returns the response. A response whose status is not success is returned with a \*ethernetip.CIPError.
+
+#### func (Conn) Done
+
+```go
+func (cn *Conn) Done() <-chan struct{}
+```
+
+Done returns a channel that is closed when the connection has ended: when its session ended, or when the first Close or Shutdown returned. Unlike a [Client](#type-client), which outlives its sessions, a Conn that ended stays ended. The loss of the session is what tells of a target that is gone; a target that drops only this connection is noticed by the next request.
+
+#### func (Conn) Err
+
+```go
+func (cn *Conn) Err() error
+```
+
+Err returns why the connection ended, as a request on it would report it: nil until Done is closed, then ethernetip.ErrClosed after Close or Shutdown, or the error of the session that ended.
 
 #### func (Conn) GetAttributeSingle
 
@@ -516,6 +532,16 @@ func (cn *Conn) SetAttributeSingle(ctx context.Context, class cip.Class, instanc
 ```
 
 SetAttributeSingle writes one attribute over the connection.
+
+#### func (Conn) Shutdown
+
+```go
+func (cn *Conn) Shutdown(ctx context.Context) error
+```
+
+Shutdown closes the connection with Forward\_Close, within ctx and the client's WithCloseTimeout (5 s by default), whichever ends first. A request in flight fails with ErrClosed, and so does every later one. The connection is unusable afterwards even when Forward\_Close fails (the target then times it out), and Shutdown returns that error. It returns nil, and sends nothing, when the connection had ended with its session. A Conn has no goroutines: there are none to abandon.
+
+Close and Shutdown are safe to call more than once and from multiple goroutines. A later call waits for the first to return, within its own bound, and then returns nil; past it, it returns an error that matches ethernetip.ErrClosed and the error of the bound. Called from application code that the library runs, a later call returns nil at once.
 
 ### type ConnectionOptions
 

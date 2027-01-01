@@ -158,7 +158,7 @@ func TestTagServerAlias(t *testing.T) {
 		"Whole": {NewAtomicType(cip.TypeINT, 1, 0), 1000, 2}, "Element": {NewAtomicType(cip.TypeINT, 0, 0), 0, 2}, "Cell": {NewAtomicType(cip.TypeREAL, 0, 0), 0, 4},
 		"Words": {NewAtomicType(cip.TypeDWORD, 1, 0), 64, 4}, "Word": {NewAtomicType(cip.TypeDWORD, 0, 0), 0, 4}, "Bit33": {NewAtomicType(cip.TypeBOOL, 0, 0), 0, 1},
 		"Struct": {NewStructType(0x20, 0), 0, 116}, "Structs": {NewStructType(0x20, 1), 2, 116}, "MemberBit": {NewAtomicType(cip.TypeBOOL, 0, 0), 0, 1},
-		"MemberBits": {NewAtomicType(cip.TypeDWORD, 1, 0), 40, 4}, "Inners": {NewStructType(0x10, 1), 2, 4}, "Text": {NewStructType(StringTemplate.ID, 0), 0, 88},
+		"MemberBits": {NewAtomicType(cip.TypeDWORD, 1, 0), 40, 4}, "Inners": {NewStructType(0x10, 1), 2, 4}, "Text": {NewStructType(StringTemplate().ID, 0), 0, 88},
 		"Program:Main": {0x1068, 0, 0},
 	} {
 		got := l[name]
@@ -264,7 +264,7 @@ func TestTagServerMemberAccess(t *testing.T) {
 		wantStatus(t, what+": write inner", h.write("Outs[0].In", value(inner, 1)), write)
 		wantStatus(t, what+": write outer", h.write("Outs", value(outer, 2)), write)
 		wantOK(t, what+": another member", h.write("Outs[0].In.B", ints(t, cip.TypeBOOL, 1)))
-		wantOK(t, what+": another structure", h.write("Text", Value{Handle: StringTemplate.Handle, Count: 1, Data: make([]byte, 88)}))
+		wantOK(t, what+": another structure", h.write("Text", Value{Handle: StringTemplate().Handle, Count: 1, Data: make([]byte, 88)}))
 	}
 	status("all", 0, 0)
 	must(t, h.ts.SetMemberAccess(0x10, "A", AccessReadOnly))

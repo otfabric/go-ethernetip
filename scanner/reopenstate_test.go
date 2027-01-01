@@ -92,7 +92,7 @@ func TestCloseWaitsForReopenOnState(t *testing.T) {
 	r := newReopenState(func() { <-release; close(returned) })
 	_, io := openReopening(t, r)
 	closed := make(chan error, 1)
-	go func() { closed <- io.Close(context.Background()) }()
+	go func() { closed <- io.Close() }()
 	select {
 	case err := <-closed:
 		close(release)
@@ -127,9 +127,9 @@ func TestReopenOnStateCallsClose(t *testing.T) {
 		r := newReopenState(func() {
 			<-ready
 			if viaScanner {
-				closed <- s.Close(context.Background())
+				closed <- s.Close()
 			} else {
-				closed <- io.Close(context.Background())
+				closed <- io.Close()
 			}
 		})
 		s, io = openReopening(t, r)

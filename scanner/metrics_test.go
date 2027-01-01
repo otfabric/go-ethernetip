@@ -33,7 +33,7 @@ func TestWithMetrics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = io.Close(ctxT(t)) }()
+	defer func() { _ = io.Shutdown(ctxT(t)) }()
 	eventually(t, 3*time.Second, "I/O counted by the scanner's metrics", func() bool { return m.sent.Load() > 0 && m.received.Load() > 0 })
 
 	ep, err := implicit.Listen("127.0.0.1:0")

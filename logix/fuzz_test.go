@@ -12,6 +12,7 @@ import (
 
 	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/client"
+	"github.com/otfabric/go-ethernetip/internal/testenv"
 	"github.com/otfabric/go-ethernetip/server"
 )
 
@@ -30,7 +31,7 @@ func fuzzServer(f *testing.F) (*TagServer, *server.Server) {
 		ts.AddTag("Grid", cip.TypeREAL, 3, 4),
 		ts.AddTag("Bits", cip.TypeBOOL, 40),
 		ts.AddTag("Flag", cip.TypeBOOL),
-		ts.AddStructTag("Text", StringTemplate.ID),
+		ts.AddStructTag("Text", StringTemplate().ID),
 		ts.AddStructTag("Outs", outer.ID, 2),
 		ts.AddTag("Program:Main.Local", cip.TypeSINT),
 		ts.AddAlias("AliasTag", "Big"),
@@ -134,7 +135,7 @@ func FuzzTemplateDecode(f *testing.F) {
 	inner, outer := testTemplates()
 	f.Add(outer.definition(), uint16(len(outer.Members)), uint32(outer.Size), outerData())
 	f.Add(inner.definition(), uint16(len(inner.Members)), uint32(inner.Size), []byte{1, 2, 3, 4})
-	f.Add(StringTemplate.definition(), uint16(2), uint32(StringSize), make([]byte, StringSize))
+	f.Add(StringTemplate().definition(), uint16(2), uint32(StringSize), make([]byte, StringSize))
 	self := Template{ID: 7, Name: "Self", Size: 4, Members: []Member{{Name: "S", Type: NewStructType(7, 0)}}}
 	f.Add(self.definition(), uint16(1), uint32(4), []byte{0, 0, 0, 0})
 	f.Fuzz(func(t *testing.T, def []byte, members uint16, size uint32, data []byte) {
@@ -164,8 +165,8 @@ func FuzzTemplateDecode(f *testing.F) {
 			nil,
 			func(uint16) *Template { return tm },
 			func(id uint16) *Template {
-				if id == StringTemplate.ID {
-					return &StringTemplate
+				if id == StringTemplate().ID {
+					return StringTemplate()
 				}
 				return &inner
 			},
@@ -272,7 +273,7 @@ func FuzzBind(f *testing.F) {
 			tm.Members = append(tm.Members, Member{Name: name, Info: binary.LittleEndian.Uint16(m),
 				Type: SymbolType(binary.LittleEndian.Uint16(m[2:])), Offset: uint32(binary.LittleEndian.Uint16(m[4:]))})
 		}
-		c := NewClient(noObjects{})
+		c := testenv.Must(New(noObjects{}))
 		c.templates[tm.ID] = &tm
 		c.tagLists[""] = heldTags{tags: []Tag{{Instance: 1, Name: "X", Type: NewStructType(tm.ID, 0), Access: AccessReadWrite}}, access: true}
 		type goType struct {

@@ -15,6 +15,7 @@ import (
 	ethernetip "github.com/otfabric/go-ethernetip"
 	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/client"
+	"github.com/otfabric/go-ethernetip/internal/testenv"
 	"github.com/otfabric/go-ethernetip/l5x"
 	"github.com/otfabric/go-ethernetip/logix"
 	"github.com/otfabric/go-ethernetip/logixproject"
@@ -104,7 +105,7 @@ func TestDemo(t *testing.T) {
 	if err != nil || id.ProductName != "Simulated Logix controller" || id.VendorID == 1 {
 		t.Errorf("%+v, %v", id, err)
 	}
-	lc := logix.NewClient(cl, logix.WithExternalAccess())
+	lc := testenv.Must(logix.New(cl, logix.WithExternalAccess()))
 	report, err := logixproject.CompareController(ctx, lc, p)
 	must(t, err)
 	for _, d := range report.Declarations {
@@ -175,7 +176,7 @@ func checkRefused(t *testing.T, p *l5x.Project, writes []refused) {
 	t.Helper()
 	c := simulate(t, p)
 	ctx, cl := dial(t, c)
-	lc := logix.NewClient(cl)
+	lc := testenv.Must(logix.New(cl))
 	values := func() map[string]string {
 		all := map[string]string{}
 		for _, name := range c.Report().Served {
@@ -198,7 +199,7 @@ func checkRefused(t *testing.T, p *l5x.Project, writes []refused) {
 	other := simulate(t, p)
 	open(t, other)
 	_, cl = dial(t, other)
-	lc = logix.NewClient(cl)
+	lc = testenv.Must(logix.New(cl))
 	for _, w := range writes {
 		if err := lc.Write(ctx, w.tag, w.value); err != nil {
 			t.Errorf("%s, with the access open: %v", w.tag, err)
@@ -225,7 +226,7 @@ func TestAccess(t *testing.T) {
 	})
 
 	ctx, cl := dial(t, simulate(t, p))
-	lc := logix.NewClient(cl)
+	lc := testenv.Must(logix.New(cl))
 	for _, name := range []string{"Secret", "Program:Main.Hidden"} {
 		var e *ethernetip.CIPError
 		if _, err := lc.Read(ctx, name, 1); !errors.As(err, &e) || e.Status != absent {
@@ -335,7 +336,7 @@ tag Safe excluded left out`
 	}
 	// What the file leaves open permits nothing.
 	ctx, cl := dial(t, c)
-	lc := logix.NewClient(cl)
+	lc := testenv.Must(logix.New(cl))
 	if _, err := readDINT(ctx, lc, "NoAccess"); err == nil {
 		t.Error("NoAccess was read")
 	}

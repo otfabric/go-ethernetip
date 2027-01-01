@@ -167,7 +167,7 @@ func TestMetricsDoNotReturnNormally(t *testing.T) {
 	eventually(t, 5*time.Second, "OnDecodeError called and logged", func() bool {
 		return m.called("Metrics.OnDecodeError") == 1 && log.failed("Metrics.OnDecodeError") == 1
 	})
-	if err := cn.Close(ctx); err != nil {
+	if err := cn.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.Close(); err != nil {

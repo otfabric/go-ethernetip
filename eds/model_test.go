@@ -4,6 +4,7 @@ package eds
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -201,12 +202,12 @@ func TestConnections(t *testing.T) {
 	if !reflect.DeepEqual(c, want) {
 		t.Errorf("%+v\nwant %+v", c, want)
 	}
-	if c.Class() != 1 || cs[1].Class() != 1 {
-		t.Errorf("classes %d %d", c.Class(), cs[1].Class())
+	if !slices.Equal(c.Classes(), []uint8{1}) || !slices.Equal(cs[1].Classes(), []uint8{1}) {
+		t.Errorf("classes %v %v", c.Classes(), cs[1].Classes())
 	}
-	for mask, class := range map[uint32]int{0x01: 0, 0x02: 1, 0x0C: 2, 0x8000: 15, 0x04010000: -1, 0: -1} {
-		if got := (Connection{TriggerTransport: mask}).Class(); got != class {
-			t.Errorf("Class of %#x: %d, want %d", mask, got, class)
+	for mask, classes := range map[uint32][]uint8{0x01: {0}, 0x02: {1}, 0x03: {0, 1}, 0x0C: {2, 3}, 0x8003: {0, 1, 15}, 0x04010000: nil, 0: nil} {
+		if got := (Connection{TriggerTransport: mask}).Classes(); !slices.Equal(got, classes) {
+			t.Errorf("Classes of %#x: %v, want %v", mask, got, classes)
 		}
 	}
 	// A path with references is kept as text.

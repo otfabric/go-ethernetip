@@ -41,8 +41,8 @@ func TestIOLaterCloseWaitsForFirst(t *testing.T) {
 	s := newScanner(t, dial(t, a.addr), WithCloseTimeout(time.Minute))
 	io, release := heldIO(t, s)
 	testenv.LaterCloseWaits(t,
-		func() { _ = io.Close(context.Background()) },
-		func() { _ = io.Close(context.Background()) },
+		func() { _ = io.Close() },
+		func() { _ = io.Close() },
 		func() bool { io.mu.Lock(); defer io.mu.Unlock(); return io.closeCalled },
 		release)
 }
@@ -54,7 +54,7 @@ func TestScannerLaterCloseWaitsForFirst(t *testing.T) {
 	s := newScanner(t, dial(t, a.addr), WithCloseTimeout(time.Minute))
 	_, release := heldIO(t, s)
 	testenv.LaterCloseWaits(t,
-		func() { _ = s.Close(context.Background()) },
+		func() { _ = s.Close() },
 		func() { _ = s.Shutdown(context.Background()) },
 		func() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.closed },
 		release)
@@ -69,8 +69,8 @@ func TestLaterCloseBounded(t *testing.T) {
 		s := newScanner(t, dial(t, a.addr), WithCloseTimeout(time.Minute))
 		io, release := heldIO(t, s)
 		testenv.LaterCloseBounded(t,
-			func() { _ = io.Close(context.Background()) },
-			io.Close,
+			func() { _ = io.Close() },
+			io.Shutdown,
 			func() bool { io.mu.Lock(); defer io.mu.Unlock(); return io.closeCalled },
 			release, ethernetip.ErrClosed)
 	})
@@ -79,7 +79,7 @@ func TestLaterCloseBounded(t *testing.T) {
 		s := newScanner(t, dial(t, a.addr), WithCloseTimeout(time.Minute))
 		_, release := heldIO(t, s)
 		testenv.LaterCloseBounded(t,
-			func() { _ = s.Close(context.Background()) },
+			func() { _ = s.Close() },
 			s.Shutdown,
 			func() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.closed },
 			release, ethernetip.ErrClosed)

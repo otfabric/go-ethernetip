@@ -15,6 +15,7 @@ import (
 	ethernetip "github.com/otfabric/go-ethernetip"
 	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/client"
+	"github.com/otfabric/go-ethernetip/internal/testenv"
 )
 
 func atom(name string, t cip.DataType, info, off int) Member {
@@ -52,7 +53,7 @@ var (
 		atom("Speed", cip.TypeREAL, 0, 0), nested("Part", structA.ID, 2, 4), atom("Bits", cip.TypeDWORD, 2, 36),
 		atom("Total", cip.TypeLINT, 0, 48), atom("Kind", cip.TypeUINT, 0, 56)}}
 	mixedT = Template{ID: 0x302, Name: "Mixed", Handle: 0x3020, Size: 104, Members: []Member{
-		nested("Dwell", timerT.ID, 0, 0), nested("Label", StringTemplate.ID, 0, 12), atom("N", cip.TypeDINT, 0, 100)}}
+		nested("Dwell", timerT.ID, 0, 0), nested("Label", StringTemplate().ID, 0, 12), atom("N", cip.TypeDINT, 0, 100)}}
 )
 
 type goB struct {
@@ -90,7 +91,7 @@ func boundServer(t *testing.T) (*TagServer, *Client, *client.Client) {
 		must(t, ts.AddTemplate(tm))
 	}
 	for name, id := range map[string]uint16{"MachineSummary": structB.ID, "struct1": structA.ID, "Dwell": timerT.ID,
-		"Valve1": aoiT.ID, "Pump": motorT.ID, "Mix": mixedT.ID, "Label": StringTemplate.ID, "Program:Main.B": structB.ID, "Rack:I": structA.ID} {
+		"Valve1": aoiT.ID, "Pump": motorT.ID, "Mix": mixedT.ID, "Label": StringTemplate().ID, "Program:Main.B": structB.ID, "Rack:I": structA.ID} {
 		must(t, ts.AddStructTag(name, id))
 	}
 	must(t, ts.AddStructTag("Fans", motorT.ID, 2))
@@ -99,7 +100,7 @@ func boundServer(t *testing.T) (*TagServer, *Client, *client.Client) {
 	must(t, ts.AddTag("Totals", cip.TypeDINT, 3))
 	must(t, ts.AddTag("Grid", cip.TypeDINT, 2, 2))
 	must(t, ts.AddTag("__sys", cip.TypeDINT))
-	return ts, NewClient(cl), cl
+	return ts, testenv.Must(New(cl)), cl
 }
 
 func bound[T any](t *testing.T, c *Client, tag string, opts ...BindOption) *Binding[T] {
@@ -327,22 +328,22 @@ func TestBindUnknownAccess(t *testing.T) {
 	b := bound[int32](t, c, "Count")
 	b.access = externalAccess(1)
 	refused("a value without a meaning", b)
-	refused("a controller without the attribute", bound[int32](t, NewClient(noAccess{cl}), "Count"))
-	st := bound[goA](t, NewClient(noAccess{cl}), "struct1")
+	refused("a controller without the attribute", bound[int32](t, testenv.Must(New(noAccess{cl})), "Count"))
+	st := bound[goA](t, testenv.Must(New(noAccess{cl})), "struct1")
 	if _, err := st.WriteMembers(ctx, goA{}, "limit4"); !errors.Is(err, ErrAccess) {
 		t.Errorf("members: %v", err)
 	}
 	if n.Load() != 0 {
 		t.Fatalf("%d writes", n.Load())
 	}
-	if err := bound[int32](t, NewClient(noAccess{cl}), "Count", WithoutAccessCheck()).Write(ctx, 1); err != nil || n.Load() != 1 {
+	if err := bound[int32](t, testenv.Must(New(noAccess{cl})), "Count", WithoutAccessCheck()).Write(ctx, 1); err != nil || n.Load() != 1 {
 		t.Errorf("WithoutAccessCheck: %v, %d writes", err, n.Load())
 	}
-	if err := bound[int32](t, NewClient(cl), "Count").Write(ctx, 1); err != nil || n.Load() != 2 {
+	if err := bound[int32](t, testenv.Must(New(cl)), "Count").Write(ctx, 1); err != nil || n.Load() != 2 {
 		t.Errorf("a client without WithExternalAccess: %v, %d writes", err, n.Load())
 	}
 	// The low-level writes ask nothing, as before.
-	if err := NewClient(noAccess{cl}).Write(ctx, "Count", dint(t, 1)); err != nil || n.Load() != 3 {
+	if err := testenv.Must(New(noAccess{cl})).Write(ctx, "Count", dint(t, 1)); err != nil || n.Load() != 3 {
 		t.Errorf("Client.Write: %v, %d writes", err, n.Load())
 	}
 }
@@ -353,7 +354,7 @@ func TestBindUnknownAccess(t *testing.T) {
 func TestBindReadOnlyByDefault(t *testing.T) {
 	ts, _, cl := boundServer(t)
 	must(t, ts.SetAccess("Count", AccessReadOnly))
-	c := NewClient(cl)
+	c := testenv.Must(New(cl))
 	for name, b := range map[string]*Binding[int32]{"default": bound[int32](t, c, "Count"), "known": bound[int32](t, c, "Count", WithoutAccessCheck())} {
 		if err := b.Write(ctx, 1); !errors.Is(err, ErrAccess) || !strings.Contains(err.Error(), AccessReadOnly.String()) {
 			t.Errorf("%s: %v", name, err)
@@ -401,7 +402,7 @@ func TestBindAccess(t *testing.T) {
 func TestBindChanged(t *testing.T) {
 	ts, c, cl := boundServer(t)
 	b := bound[goA](t, c, "struct1")
-	u := bound[int32](t, NewClient(cl), "Count", WithoutChangeCheck())
+	u := bound[int32](t, testenv.Must(New(cl)), "Count", WithoutChangeCheck())
 	var writes atomic.Int32
 	ts.OnWrite(func(string) { writes.Add(1) })
 	must(t, ts.AddTag("New", cip.TypeDINT))
@@ -453,10 +454,10 @@ func TestBindWriteLostAnswer(t *testing.T) {
 func TestBindWithoutChangeObject(t *testing.T) {
 	_, _, cl := boundServer(t)
 	d := &refusing{Client: cl, class: classChange}
-	if _, err := Bind[int32](ctx, NewClient(d), "Count"); !errors.Is(err, ErrNoChangeMark) || !strings.Contains(err.Error(), "WithoutChangeCheck") {
+	if _, err := Bind[int32](ctx, testenv.Must(New(d)), "Count"); !errors.Is(err, ErrNoChangeMark) || !strings.Contains(err.Error(), "WithoutChangeCheck") {
 		t.Fatal(err)
 	}
-	b := bound[int32](t, NewClient(d), "Count", WithoutChangeCheck())
+	b := bound[int32](t, testenv.Must(New(d)), "Count", WithoutChangeCheck())
 	must(t, b.Write(ctx, 4))
 	if v, err := b.Read(ctx); err != nil || v != 4 {
 		t.Fatalf("%d %v", v, err)
@@ -527,7 +528,7 @@ func bindErr[T any](c *Client) error {
 
 // templateClient is a client that holds a tag X of the template.
 func templateClient(t *testing.T, tm Template) *Client {
-	c := NewClient(&fakeDoer{t: t})
+	c := testenv.Must(New(&fakeDoer{t: t}))
 	c.templates[tm.ID] = &tm
 	c.tagLists[""] = heldTags{tags: []Tag{{Instance: 1, Name: "X", Type: NewStructType(tm.ID, 0), Access: AccessReadWrite}}, access: true}
 	return c
@@ -556,7 +557,7 @@ func TestBindForeignAnswer(t *testing.T) {
 
 func TestBrowse(t *testing.T) {
 	ts, _, cl := boundServer(t)
-	c := NewClient(cl, WithExternalAccess())
+	c := testenv.Must(New(cl, WithExternalAccess()))
 	must(t, ts.SetAccess("Flag", AccessNone))
 	must(t, ts.SetAccess("Count", AccessReadOnly))
 	must(t, ts.AddTag("Program:Aux.Step", cip.TypeSINT))
@@ -582,13 +583,13 @@ func TestBrowse(t *testing.T) {
 	}
 	// Without WithExternalAccess the request is the one it was.
 	d := &fakeDoer{t: t, resps: []cip.Response{ok()}}
-	if _, err := NewClient(d).ListTags(ctx, ""); err != nil || !bytes.Equal(d.reqs[0].Data, []byte{3, 0, 1, 0, 2, 0, 8, 0}) {
+	if _, err := testenv.Must(New(d)).ListTags(ctx, ""); err != nil || !bytes.Equal(d.reqs[0].Data, []byte{3, 0, 1, 0, 2, 0, 8, 0}) {
 		t.Errorf("% x %v", d.reqs[0].Data, err)
 	}
 }
 
 func TestKindRules(t *testing.T) {
-	c := NewClient(&fakeDoer{t: t})
+	c := testenv.Must(New(&fakeDoer{t: t}))
 	for typ, want := range map[SymbolType]TagKind{0x00C4: KindAtomic, 0x07C1: KindAtomic, 0x01C4: KindSystem, 0x0FC1: KindSystem,
 		0x0000: KindSystem, 0x10C4: KindSystem, 0x80FF: KindSystem, 0x8F83: KindPredefined, 0x20C4: KindAtomic} {
 		if k, err := c.kindOf(ctx, Tag{Name: "X", Type: typ}); err != nil || k != want {
@@ -608,11 +609,11 @@ func TestKindRules(t *testing.T) {
 	x := ok(append([]byte{1, 0, 0, 0, 1, 0, 'X', 0x23, 0x81}, make([]byte, 12)...)...)
 	prog := ok(append([]byte{1, 0, 0, 0, 9, 0, 'P', 'r', 'o', 'g', 'r', 'a', 'm', ':', 'M', 0x68, 0x10}, make([]byte, 12)...)...)
 	for name, resps := range map[string][]cip.Response{"list": {fail}, "template": {x, fail}, "program": {prog, fail}, "in program": {prog, x, fail}} {
-		if _, err := NewClient(&fakeDoer{t: t, resps: resps}).Browse(ctx); err == nil {
+		if _, err := testenv.Must(New(&fakeDoer{t: t, resps: resps})).Browse(ctx); err == nil {
 			t.Errorf("%s: no error", name)
 		}
 	}
-	if _, err := Bind[int32](ctx, NewClient(&fakeDoer{t: t, resps: []cip.Response{x, fail}}), "X", WithoutChangeCheck()); err == nil {
+	if _, err := Bind[int32](ctx, testenv.Must(New(&fakeDoer{t: t, resps: []cip.Response{x, fail}})), "X", WithoutChangeCheck()); err == nil {
 		t.Error("bound without a template")
 	}
 }

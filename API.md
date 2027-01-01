@@ -59,12 +59,39 @@ timeout rules.
   | `implicit.Config.OnData`, `scanner.IOConfig.OnInput`, `server.Assembly.OnWrite` | the data | borrowed for the call: copy what you keep | `TestOnDataBorrowed`, `TestOnInputBorrowed` |
   | `server.Object.ServeCIP` (`Request.Data`), `server.Attribute.Set` | the request data | borrowed until the handler returns: it aliases the session's read buffer | `TestSetDataLifetime` |
   | `server.SecurityEvent`, `server.Operation` (`ForwardOpen`, configuration data), `client.RefusedError.Path` | the event or decision data | the callee: a copy | the server's and client's security tests |
-- **Closing**: everything with a `Close` must be closed. Close is safe to
-  call more than once and from multiple goroutines: a later call (of
-  `Close` or `Shutdown`) waits for the first to return, within its own
-  bound, so that the resources are released when it returns; called from
-  application code that the library runs, it returns at once.
-  `client.Client` has `Done` and `Err`, like `scanner.IO`.
+- **Closing**: everything with a `Close` must be closed; see
+  [Lifecycle](#lifecycle).
+- **Options**: an option of a client, server, scanner, endpoint or
+  `logix.Client` with a value that it cannot have is an error of the
+  constructor (`ErrInvalidOption`), and is not ignored.
+- **Interfaces**: an interface that applications implement (`Metrics` and the
+  others of the root package, `client.Doer`, `implicit.Conn`, `server.Object`)
+  gets no further method. What is new comes as an optional interface beside it,
+  as `IODropConnMetrics` beside `IOMetrics`.
+
+## Lifecycle
+
+`client.Client`, `client.Conn`, `server.Server`, `scanner.Scanner`,
+`scanner.IO`, `implicit.Endpoint` and `implicit.Connection` all have
+`Close() error`, and so are an `io.Closer`, and `Shutdown(ctx) error`:
+
+| | |
+|---|---|
+| What ends | New use fails with `ErrClosed`, and so does what is in progress. Nothing is delivered to the application once the call returned |
+| The target | `Conn`, `IO` and `Scanner` send a Forward_Close for what is open; `Client` sends UnRegisterSession. The object is closed whatever the target answers |
+| The bound | `Close`: the close timeout of the owner (`WithCloseTimeout` of the client, server, scanner or endpoint; 5 s by default). `Shutdown`: that or the end of `ctx`, whichever is first. Past it the library still waits for its own work, and no longer for code of the application |
+| Called again | The first call does the work. A later `Close` or `Shutdown`, in any mixture, waits for the first to return and then returns nil. When its own bound ends before that, it returns an error that matches `ErrClosed` and `context.DeadlineExceeded` (or `context.Canceled`) |
+| Called from a callback | Allowed. The first call does not wait for a goroutine that may be its caller, and counts it as abandoned; a later call returns nil at once |
+| The error of `Close` | What could not be done: a Forward_Close without success, a socket that did not close. Code of the application that was left running is no error of `Close`; `Abandoned` counts it, and `AbandonedRunning` what of it still runs |
+| The error of `Shutdown` | That of `Close`, and when goroutines were abandoned also one that matches `ErrClosed` and the error of the bound, with their number. From a callback there is no error of a bound |
+| Ended by the peer | After a timeout or the loss of the session, `Close` and `Shutdown` of a `Conn` or `IO` send nothing and return nil |
+
+`Client`, `Conn`, `IO` and `implicit.Connection` have `Done`, closed when they
+have ended; the first three also have `Err`, with the reason. A `Client`
+outlives its sessions, so its `Done` closes only with the application's
+`Close`. A `Conn` ends with the session it was opened in. Nothing tells a
+client of a target that dropped only that one connection: the next request
+fails.
 
 ## Root package `ethernetip`
 
@@ -90,7 +117,7 @@ timeout rules.
 | `GetAttributeSingle`, `SetAttributeSingle`, `GetAttributesAll`, `SetAttributesAll`, `GetAttributeList`, `Reset`, `Identity`, `MultipleService`, `ResponseError` | services |
 | `ListIdentity`, `ListServices`, `ListInterfaces` | over the session |
 | `ForwardOpen`, `ForwardClose`, `NewTriad`, `NewConnectionID` | Connection Manager |
-| `OpenConnection(ctx, ConnectionOptions)` → `*Conn` | Class 3; `Conn.Do`, the same service helpers, `Info`, `Options`, `Close`. `ConnectionOptions.NegotiateSize` follows the target's refusals: 0x08 to a Large_Forward_Open → Forward_Open of at most 511 octets; 0x0109/0x0127/0x0128 name the largest size accepted (both directions, O->T, T->O) → the largest size within every limit named, when smaller; at most `MaxOpenAttempts` (4). `Conn.Options` reports the size and service the connection opened with. `Conn.Do` refuses (`ErrInvalidOption`, nothing sent) a request larger than the connection size less the 2-octet sequence count |
+| `OpenConnection(ctx, ConnectionOptions)` → `*Conn` | Class 3; `Conn.Do`, the same service helpers, `Info`, `Options`, `Done`, `Err`, `Close`, `Shutdown`. `ConnectionOptions.NegotiateSize` follows the target's refusals: 0x08 to a Large_Forward_Open → Forward_Open of at most 511 octets; 0x0109/0x0127/0x0128 name the largest size accepted (both directions, O->T, T->O) → the largest size within every limit named, when smaller; at most `MaxOpenAttempts` (4). `Conn.Options` reports the size and service the connection opened with. `Conn.Do` refuses (`ErrInvalidOption`, nothing sent) a request larger than the connection size less the 2-octet sequence count |
 | `Doer` | `Do(ctx, cip.Request)`: `*Client` and `*Conn` |
 | `Discover(ctx, DiscoverOptions)`, `ListIdentity(ctx, addr)`, `Device` | UDP discovery; `DiscoverOptions.Listener` (a `PacketListener`, such as `*net.ListenConfig`) supplies the socket |
 
@@ -99,9 +126,9 @@ timeout rules.
 | Symbol | |
 |---|---|
 | `New(client, opts...)` with `WithLocalAddr`, `WithEndpoint`, `WithLogger`, `WithMetrics` | a scanner of the client's target |
-| `Scanner.Open(ctx, IOConfig)` → `*IO`; `Scanner.Close(ctx)`, `Endpoint` | I/O connections |
+| `Scanner.Open(ctx, IOConfig)` → `*IO`; `Scanner.Close`, `Shutdown`, `Endpoint` | I/O connections |
 | `IOConfig` | instances, sizes, RPIs, floors on the O->T API (`OTAPIDivisor`, `MinOTAPI`), formats, class 0, multicast and its interface (`MulticastInterface`), timeout multiplier, large, key, `Reconnect`, `OnInput`, `OnState` |
-| `IO.SetOutput`, `SetRun`, `Input`, `State`, `Err`, `Done`, `Info`, `Stats`, `Close` | one connection |
+| `IO.SetOutput`, `SetRun`, `Input`, `State`, `Err`, `Done`, `Info`, `Stats`, `Close`, `Shutdown` | one connection |
 
 ## `server`
 
@@ -109,7 +136,7 @@ timeout rules.
 |---|---|
 | `New(opts...)` | a target with the standard objects |
 | `WithIdentity`, `WithIOAddress`, `WithSlot`, `WithMaxSessions`, `WithMaxSessionsPerSource`, `WithMaxConnections`, `WithMaxConnectionsPerOriginator`, `WithMaxPacket`, `WithInactivityTimeout`, `WithRPIRange`, `WithRunIdleHeader`, `WithDiscoveryDelay`, `WithInterface`, `WithResetHandler`, `WithTLS`, `WithLogger`, `WithMetrics` | options |
-| `ListenAndServe`, `Listen` + `Serve`, `UseListeners`, `Close`, `Addr`, `UDPAddr`, `IOAddr` | lifecycle |
+| `ListenAndServe`, `Listen` + `Serve`, `UseListeners`, `Close`, `Shutdown`, `Addr`, `UDPAddr`, `IOAddr` | lifecycle |
 | `AddAssembly` → `*Assembly` (`SetData`, `Data`, `Run`, `OnWrite`, `Superseded`, `Size`, `Kind`, `Instance`); `Assembly(instance)` | assemblies |
 | `RegisterObject`, `Object`, `Classes`, `HandleSymbols`, `Identity`, `SetIdentityStatus`, `Sessions`, `Connections`, `IOStats` | objects and state |
 | `WithAuthorizer(Authorizer)`, `Operation`, `OperationKind` (`OpConnection`, `OpRegisterSession`, `OpDiscovery`, `OpRequest`, `OpForwardOpen`, `OpForwardClose`), `ConnectionRequest`, `Ownership`, `RefusalError`, `ErrDecisionEnded`; `Peer`, `PeerOf`, `Request.Peer`; `Disconnect`, `CloseConnection`; for a request handler `DropReply`, `EndConnection` | application-defined decisions and ending what they granted ([SECURITY.md](SECURITY.md)) |
@@ -118,9 +145,10 @@ timeout rules.
 
 ## `logix` (vendor specific)
 
-`New(doer, opts...)` (checks the `Doer`) or `NewClient(doer, WithMaxData,
-WithMaxTagListReplies, WithMaxTagListData, WithMaxTemplateReplies)` with `Read`, `Write`, `WriteBit`,
-`ReadMany`, `ListTags`, `Kind`, `Template`, `DecodeStruct`, `ProgramName`;
+`New(doer, opts...)` with the `ClientOption`s `WithMaxData`,
+`WithMaxTagListReplies`, `WithMaxTagListData`, `WithMaxTemplateReplies` and
+`WithExternalAccess` → `*Client` with `Read`, `Write`, `WriteBit`,
+`ReadMany`, `ListTags`, `Kind`, `Template` (a copy), `DecodeStruct`, `ProgramName`;
 `Browse` → `BrowsedTag` with its `TagKind` (`KindAtomic`, `KindStruct`,
 `KindPredefined`, `KindRestricted`, `KindModule`, `KindProgram`,
 `KindSystem`) and, with `WithExternalAccess`, its `ExternalAccess`
@@ -132,7 +160,8 @@ WithMaxTagListReplies, WithMaxTagListData, WithMaxTemplateReplies)` with `Read`,
 `Bind[T]` → `*Binding[T]` (`Tag`, `Read`, `Write`, `WriteMembers`) with the
 `BindOption`s `ByMember`, `WithoutChangeCheck` and `WithoutAccessCheck`;
 `BindReadOnly[T]` → `*ReadBinding[T]` (`Tag`, `Read`); and the
-types `Timer`, `Counter` and `Control` for the predefined structures; the errors `ErrTagName`,
+types `Timer`, `Counter` and `Control` for the predefined structures, and
+`StringTemplate()`; the errors `ErrTagName`,
 `ErrType`, `ErrMismatch` (`MismatchError`), `ErrAccess`, `ErrChanged`,
 `ErrNoChangeMark` and `ErrOutcomeUnknown`;
 `ParseTag`; `Value` (`Int`, `Uint`, `Float`, `Bool`, `Text`) with `Ints`,
@@ -148,7 +177,7 @@ types `Timer`, `Counter` and `Control` for the predefined structures; the errors
 ## `eds`
 
 `Parse`, `ParseString`, `File` (`Section`, `Device`, `Params`,
-`Assemblies`, `Connections`, `Format`), `Validate`, `Issue`, `Build`,
+`Assemblies`, `Connections` with their `Classes`, `Format`), `Validate`, `Issue`, `Build`,
 `Spec`, `GenerateGo`, `GenerateOptions`, `ParseEPATH`, `FormatEPATH`,
 `MaxAssemblySize`. See
 [docs/EDS.md](docs/EDS.md).
@@ -220,11 +249,11 @@ not changed by any function here. See [docs/SNAPSHOT.md](docs/SNAPSHOT.md).
 `IdentityItem`, `ServiceItem`, `SequencedAddress`, `ConnectedAddress`.
 
 `implicit`: `Message`, `Decode`, `Payload`, `AppendPayload`, `SplitPayload`,
-`Format`, `SeqNewer`; `Listen`/`ListenConn`/`NewEndpoint` → `*Endpoint` (`Open` →
-`*Connection`, `LocalAddr`, `Consumes`, `Stats` → `EndpointStats`, `Close`);
+`Format`, `SeqNewer`; `Listen`/`ListenConn` → `*Endpoint` (`Open` →
+`*Connection`, `LocalAddr`, `Consumes`, `Stats` → `EndpointStats`, `Close`, `Shutdown`);
 `Conn` (`ReadFromUDPAddrPort`, `WriteToUDPAddrPort`, `LocalAddr`, `Close`)
 and `MulticastConn` (`JoinGroup`, `LeaveGroup`, `SetMulticastInterface`),
-the socket `NewEndpoint` serves; `Config`,
+the socket `ListenConn` serves; `Config`,
 `Stats`; the drop reasons `DropMalformed`, `DropUnknownConnection`,
 `DropWrongSource`, `DropWrongSize`, `DropOldSequence`.
 

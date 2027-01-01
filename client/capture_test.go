@@ -289,7 +289,7 @@ func TestCaptureReplayClientAgainst1756L63(t *testing.T) {
 	if err != nil || !resp.OK() || len(resp.Data) != 16 {
 		t.Errorf("connected Get_Attribute_List %+v %v", resp, err)
 	}
-	if err := cn.Close(ctx); err != nil {
+	if err := cn.Shutdown(ctx); err != nil {
 		t.Errorf("Forward_Close: %v", err)
 	}
 }
@@ -435,7 +435,7 @@ func TestCaptureReplayClientAgainstMicro850(t *testing.T) {
 	if err != nil || id.ProductName != "2080-LC50-48QBB" || id.ProductCode != 143 || id.Revision != (cip.Revision{Major: 12, Minor: 11}) || id.State != 3 {
 		t.Errorf("Identity %+v %v", id, err)
 	}
-	if err := cn.Close(ctx); err != nil {
+	if err := cn.Shutdown(ctx); err != nil {
 		t.Errorf("Forward_Close: %v", err)
 	}
 }

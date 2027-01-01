@@ -35,7 +35,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	defer func() { _ = s.Close(ctx) }()
+	defer func() { _ = s.Close() }()
 	io, err := s.Open(ctx, scanner.IOConfig{
 		ConfigInstance: 151, OutputInstance: 150, InputInstance: 100,
 		OutputSize: 32, InputSize: 32, RPI: 50 * time.Millisecond,
@@ -52,5 +52,5 @@ func main() {
 	case <-io.Done():
 		log.Printf("connection ended: %v", io.Err())
 	}
-	_ = io.Close(ctx)
+	_ = io.Close()
 }

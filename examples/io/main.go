@@ -46,7 +46,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	defer func() { _ = s.Close(ctx) }()
+	defer func() { _ = s.Close() }()
 	io, err := s.Open(ctx, scanner.IOConfig{
 		ConfigInstance: 151, OutputInstance: 150, InputInstance: 100,
 		OutputSize: 8, InputSize: 8, RPI: 10 * time.Millisecond,
@@ -61,7 +61,7 @@ func main() {
 	}
 	data, run, at := io.Input()
 	fmt.Printf("input %d (run %v) at %s; %+v\n", binary.BigEndian.Uint64(data), run, at.Format(time.StampMilli), io.Stats())
-	if err := io.Close(ctx); err != nil {
+	if err := io.Close(); err != nil {
 		log.Fatal(err)
 	}
 }

@@ -28,7 +28,7 @@ func TestDiscoverServer(t *testing.T) {
 		t.Fatalf("Discover = %+v, %v", devs, err)
 	}
 	d := devs[0]
-	if d.Addr.String() != udp.String() || d.Identity.ProductName != server.DefaultIdentity.ProductName {
+	if d.Addr.String() != udp.String() || d.Identity.ProductName != server.DefaultIdentity().ProductName {
 		t.Errorf("device %+v", d)
 	}
 	// A delay above 65535 ms is sent as the largest one; the server bounds it.
@@ -36,7 +36,7 @@ func TestDiscoverServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	dev, err := ListIdentity(context.Background(), udp.String())
-	if err != nil || dev.Identity.VendorID != server.DefaultIdentity.VendorID {
+	if err != nil || dev.Identity.VendorID != server.DefaultIdentity().VendorID {
 		t.Fatalf("ListIdentity = %+v, %v", dev, err)
 	}
 }

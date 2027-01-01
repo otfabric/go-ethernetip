@@ -11,6 +11,7 @@ import (
 
 	ethernetip "github.com/otfabric/go-ethernetip"
 	"github.com/otfabric/go-ethernetip/cip"
+	"github.com/otfabric/go-ethernetip/internal/testenv"
 )
 
 func unhex(t *testing.T, s string) []byte {
@@ -38,7 +39,7 @@ func markReply(m ChangeMark) cip.Response {
 
 func TestReadChangeMark(t *testing.T) {
 	d := &fakeDoer{t: t, resps: []cip.Response{ok(unhex(t, manualMark)...)}}
-	m, err := NewClient(d).ReadChangeMark(ctx)
+	m, err := testenv.Must(New(d)).ReadChangeMark(ctx)
 	want := ChangeMark{Attr1: 5, Attr2: 1, Attr3: 0xC580B203, Attr4: 0xC580B203, Attr10: 0xB847DEF8}
 	if err != nil || m != want {
 		t.Fatalf("%+v %v, want %+v", m, err, want)
@@ -62,16 +63,16 @@ func TestReadChangeMark(t *testing.T) {
 		"service":   {cip.Response{Status: cip.StatusServiceNotSupported}, ErrNoChangeMark},
 		"object":    {cip.Response{Status: cip.StatusObjectDoesNotExist}, ErrNoChangeMark}, // cB-Sigma enip v0.2.1
 	} {
-		if _, err := NewClient(&fakeDoer{t: t, resps: []cip.Response{c.resp}}).ReadChangeMark(ctx); !errors.Is(err, c.want) {
+		if _, err := testenv.Must(New(&fakeDoer{t: t, resps: []cip.Response{c.resp}})).ReadChangeMark(ctx); !errors.Is(err, c.want) {
 			t.Errorf("%s: %v, want %v", name, err, c.want)
 		}
 	}
 	locked := &fakeDoer{t: t, resps: []cip.Response{{Status: cip.StatusDeviceStateConflict}}}
-	if m, err := NewClient(locked).ReadChangeMark(ctx); err != nil || m != (ChangeMark{Locked: true}) {
+	if m, err := testenv.Must(New(locked)).ReadChangeMark(ctx); err != nil || m != (ChangeMark{Locked: true}) {
 		t.Errorf("locked: %+v %v", m, err)
 	}
 	other := &fakeDoer{t: t, resps: []cip.Response{{Status: cip.StatusResourceUnavailable}}}
-	if _, err := NewClient(other).ReadChangeMark(ctx); err == nil || errors.Is(err, ErrNoChangeMark) {
+	if _, err := testenv.Must(New(other)).ReadChangeMark(ctx); err == nil || errors.Is(err, ErrNoChangeMark) {
 		t.Errorf("another status: %v", err)
 	}
 }
@@ -103,7 +104,7 @@ func TestCheckChanges(t *testing.T) {
 		{"after the download", markReply(base), true, nil},
 	}
 	d := &fakeDoer{t: t}
-	c := NewClient(d)
+	c := testenv.Must(New(d))
 	for _, s := range steps {
 		d.resps = []cip.Response{s.resp}
 		c.mu.Lock()
@@ -145,7 +146,7 @@ func TestHeldTemplatesEndWithSession(t *testing.T) {
 	tm, _ := testTemplates()
 	def := func() []cip.Response { return []cip.Response{templateAttrs(&tm), ok(tm.definition()...)} }
 	d := &sessionDoer{fakeDoer: fakeDoer{t: t}, session: 7}
-	c := NewClient(d)
+	c := testenv.Must(New(d))
 	read := func(want int) {
 		t.Helper()
 		d.reqs, d.resps = nil, def()

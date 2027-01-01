@@ -116,7 +116,7 @@ func open(t testing.TB, e *Endpoint, cfg Config) *Connection {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(c.Close)
+	t.Cleanup(func() { _ = c.Close() })
 	return c
 }
 
@@ -482,8 +482,8 @@ func TestTimeout(t *testing.T) {
 		t.Errorf("Connections = %d after timeout", e.Connections())
 	}
 	// Close after a timeout does nothing more.
-	c.Close()
-	c.Close()
+	_ = c.Close()
+	_ = c.Close()
 	if calls.Load() != 1 {
 		t.Errorf("OnTimeout called %d times", calls.Load())
 	}
@@ -579,7 +579,7 @@ func TestTrigger(t *testing.T) {
 	cons := open(t, e, Config{ConsumedID: 4})
 	cons.Trigger()
 	cons.Trigger()
-	cons.Close()
+	_ = cons.Close()
 	if cons.Stats().Sent != 0 {
 		t.Errorf("consumer sent %d", cons.Stats().Sent)
 	}
@@ -598,8 +598,8 @@ func TestCloseStopsCallbacks(t *testing.T) {
 	}
 	p.send(1, 1, []byte{1, 0, 1})
 	waitFor(t, "data", func() bool { return got.n() == 1 })
-	c.Close()
-	c.Close() // idempotent
+	_ = c.Close()
+	_ = c.Close() // idempotent
 	select {
 	case <-c.Done():
 	default:
@@ -649,7 +649,7 @@ func TestOpenErrors(t *testing.T) {
 	if _, err := e.Open(Config{ConsumedID: 5}); !errors.Is(err, ethernetip.ErrInvalidOption) {
 		t.Errorf("ID in use: %v", err)
 	}
-	c.Close()
+	_ = c.Close()
 	c2 := open(t, e, Config{ConsumedID: 5})
 	// Connections that only produce do not take an ID.
 	open(t, e, Config{ProducedID: 5, ProduceRPI: time.Hour, Destination: dst})
@@ -691,7 +691,7 @@ func TestEndpointClose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c4.Close()
+	_ = c4.Close()
 	e.mu.Lock()
 	tracked := len(e.all)
 	e.mu.Unlock()
@@ -714,7 +714,7 @@ func TestEndpointClose(t *testing.T) {
 	if err := e.Close(); err != nil {
 		t.Errorf("second Close: %v", err)
 	}
-	c1.Close()
+	_ = c1.Close()
 }
 
 func TestListenErrors(t *testing.T) {
@@ -787,11 +787,11 @@ func TestMulticastJoinLeave(t *testing.T) {
 	if users() != 2 {
 		t.Errorf("users = %d, want 2", users())
 	}
-	c1.Close()
+	_ = c1.Close()
 	if users() != 1 {
 		t.Errorf("users = %d after one close, want 1", users())
 	}
-	c2.Close()
+	_ = c2.Close()
 	if users() != 0 {
 		t.Errorf("users = %d after both closed", users())
 	}
@@ -871,12 +871,12 @@ func TestMulticastGroupPerInterface(t *testing.T) {
 	if m := members(); len(m) != 2 || m[sys] != 1 || m[onLo] != 2 {
 		t.Fatalf("memberships %v", m)
 	}
-	c1.Close()
+	_ = c1.Close()
 	if m := members(); len(m) != 1 || m[onLo] != 2 {
 		t.Fatalf("after closing the system's: %v", m)
 	}
-	c2.Close()
-	c3.Close()
+	_ = c2.Close()
+	_ = c3.Close()
 	if m := members(); len(m) != 0 {
 		t.Fatalf("after closing all: %v", m)
 	}
@@ -935,7 +935,7 @@ func TestMulticastSharedConsumption(t *testing.T) {
 	if err != nil {
 		testenv.Multicast(t, "multicast not available: %v", err)
 	}
-	t.Cleanup(c1.Close)
+	t.Cleanup(func() { _ = c1.Close() })
 	// A second multicast consumer shares the ID (a listen-only connection
 	// next to its owner); a point-to-point one cannot.
 	c2 := open(t, e, Config{Class: 1, ConsumedID: 7, Group: group, ConsumeSize: 2, consume: listener.onData})
@@ -952,7 +952,7 @@ func TestMulticastSharedConsumption(t *testing.T) {
 	waitFor(t, "both consumers", func() bool { return owner.n() == 1 && listener.n() == 1 })
 
 	// Closing one leaves the other consuming.
-	c2.Close()
+	_ = c2.Close()
 	p.send(7, 2, []byte{2, 0, 0xCC, 0xDD})
 	waitFor(t, "owner after listener closed", func() bool { return owner.n() == 2 })
 	if listener.n() != 1 {
@@ -961,7 +961,7 @@ func TestMulticastSharedConsumption(t *testing.T) {
 	if d, _ := owner.last(); !bytes.Equal(d, []byte{0xCC, 0xDD}) {
 		t.Errorf("owner data = % X", d)
 	}
-	c1.Close()
+	_ = c1.Close()
 	if e.Connections() != 0 {
 		t.Errorf("Connections = %d", e.Connections())
 	}

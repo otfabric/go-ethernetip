@@ -13,6 +13,7 @@ import (
 	ethernetip "github.com/otfabric/go-ethernetip"
 	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/client"
+	"github.com/otfabric/go-ethernetip/internal/testenv"
 	"github.com/otfabric/go-ethernetip/server"
 )
 
@@ -34,7 +35,7 @@ func liveTagServer(t *testing.T) (*TagServer, *server.Server, *Client, *client.C
 	c, err := client.Dial(ctx, srv.Addr().String(), client.WithTimeout(300*time.Millisecond))
 	must(t, err)
 	t.Cleanup(func() { _ = c.Close() })
-	return ts, srv, NewClient(c), c
+	return ts, srv, testenv.Must(New(c)), c
 }
 
 // TestTagServerCheckWriteLateAllow: a CheckWrite that takes the write after

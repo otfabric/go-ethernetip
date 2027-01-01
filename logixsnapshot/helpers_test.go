@@ -68,7 +68,7 @@ func templates() []logix.Template {
 		}},
 		// A STRING in it: only member by member (1756-PM020H, page 43).
 		{ID: idNamed, Name: "Named", Handle: 0x2020, Size: 104, Members: []logix.Member{
-			nested("Name", logix.StringTemplate.ID, 0, 0), nested("At", idPoint, 0, 88),
+			nested("Name", logix.StringTemplate().ID, 0, 0), nested("At", idPoint, 0, 88),
 		}},
 	}
 }
@@ -120,7 +120,7 @@ func serve(t testing.TB) *fixture {
 	must(t, f.ts.AddTag("Fixed", cip.TypeDINT))
 	must(t, f.ts.SetAccess("Fixed", logix.AccessReadOnly))
 	must(t, f.ts.AddTag("Clock", cip.TypeLTIME))
-	must(t, f.ts.AddStructTag("Text", logix.StringTemplate.ID))
+	must(t, f.ts.AddStructTag("Text", logix.StringTemplate().ID))
 	must(t, f.ts.AddStructTag("Shape1", idShape))
 	must(t, f.ts.AddStructTag("Shapes", idShape, 2, 2))
 	must(t, f.ts.AddStructTag("Named1", idNamed))

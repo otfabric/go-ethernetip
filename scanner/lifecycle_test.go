@@ -4,7 +4,6 @@ package scanner
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"sync"
 	"sync/atomic"
@@ -91,12 +90,10 @@ func TestOnStateCallsClose(t *testing.T) {
 					return
 				}
 				<-ready
-				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				defer cancel()
 				if tc.scanner {
-					returned <- s.Close(ctx)
+					returned <- s.Close()
 				} else {
-					returned <- io.Close(ctx)
+					returned <- io.Close()
 				}
 			}
 			var err error
@@ -140,7 +137,7 @@ func TestClosedIOReportsNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := io.Close(ctx); err != nil {
+	if err := io.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
 	n := reports.Load()
@@ -192,7 +189,7 @@ func TestOpenRacingClose(t *testing.T) {
 		close(release)
 		t.Fatal("no Forward_Open at the target")
 	}
-	if err := s.Close(ctx); err != nil {
+	if err := s.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
 	close(release)
@@ -244,9 +241,9 @@ func TestConcurrentClose(t *testing.T) {
 			}
 		}
 	}
-	closeAll(func() error { return io.Close(ctx) })
+	closeAll(func() error { return io.Shutdown(ctx) })
 	eventually(t, 3*time.Second, "one connection left at the target", func() bool { return len(a.srv.Connections()) == 1 })
-	closeAll(func() error { return s.Close(ctx) })
+	closeAll(func() error { return s.Shutdown(ctx) })
 	<-other.Done()
 	eventually(t, 3*time.Second, "no connection at the target", func() bool { return len(a.srv.Connections()) == 0 })
 }
@@ -292,7 +289,7 @@ func TestCallbacksCallMethods(t *testing.T) {
 		t.Fatal("OnInput not called")
 	}
 	eventually(t, 3*time.Second, "output set from OnInput at the target", func() bool { return bytes.Equal(a.out.Data(), want) })
-	if err := io.Close(ctx); err != nil {
+	if err := io.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -311,9 +308,7 @@ func TestOnInputCallsScannerClose(t *testing.T) {
 	cfg.OnInput = func([]byte, bool, uint64) {
 		once.Do(func() {
 			<-ready
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			returned <- s.Close(ctx)
+			returned <- s.Close()
 		})
 	}
 	io, err := s.Open(ctxT(t), cfg)
@@ -373,11 +368,7 @@ func TestScannerCloseAbandonsOnInput(t *testing.T) {
 	}
 	closed := make(chan error, 1)
 	start := time.Now()
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		closed <- s.Close(ctx)
-	}()
+	go func() { closed <- s.Close() }()
 	select {
 	case err := <-closed:
 		if err != nil {

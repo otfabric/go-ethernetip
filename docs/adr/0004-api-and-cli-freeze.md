@@ -98,7 +98,8 @@ it, an incompatible change needs a new major version.
    Sharing would also make `logix` import the project reader.
 
 8. **`client.Conn`.** `Done() <-chan struct{}` is closed when the connection has
-   ended, by `Close`, with its session or by the target. `Err() error` is nil
+   ended, by `Close` or with its session. (A target that drops only this
+   connection tells nobody; the next request fails.) `Err() error` is nil
    until then, and afterwards `ErrClosed` or what ended it, as the next request
    would report it. This differs from `Client` in one point, which the document
    of both will say: a client outlives its sessions, a `Conn` does not.

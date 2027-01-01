@@ -56,7 +56,7 @@ func TestConnectionLaterCloseWaitsForFirst(t *testing.T) {
 	e := listen(t, WithCloseTimeout(time.Minute))
 	c, release := held(t, e)
 	testenv.LaterCloseWaits(t,
-		c.Close,
+		func() { _ = c.Close() },
 		func() { _ = c.Shutdown(context.Background()) },
 		func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.closed },
 		release)
@@ -75,7 +75,7 @@ func TestCloseAfterTimeoutReturns(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	start := time.Now()
-	c.Close()
+	_ = c.Close()
 	if err := c.Shutdown(ctx); err != nil {
 		t.Fatalf("Shutdown after a timeout = %v", err)
 	}

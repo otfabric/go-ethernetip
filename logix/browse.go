@@ -210,7 +210,7 @@ func predefined(id uint16) bool { return id >= 0xF00 }
 // that each is looked at once and a type that contains itself is found.
 func (c *Client) restricted(ctx context.Context, id uint16, visited map[uint16]bool) (string, error) {
 	if predefined(id) {
-		if id == StringTemplate.ID {
+		if id == stringTemplateID {
 			return "it contains the predefined type STRING", nil
 		}
 		return fmt.Sprintf("it contains the predefined type 0x%03X", id), nil
@@ -227,7 +227,7 @@ func (c *Client) restricted(ctx context.Context, id uint16, visited map[uint16]b
 		visited = map[uint16]bool{}
 	}
 	visited[id] = false
-	t, err := c.Template(ctx, id)
+	t, err := c.template(ctx, id)
 	if err != nil {
 		return "", err
 	}

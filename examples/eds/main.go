@@ -55,7 +55,7 @@ func main() {
 	}
 	conns, _ := f.Connections()
 	for _, c := range conns {
-		fmt.Printf("connection %d %q: class %d, path %s\n", c.Number, c.Name, c.Class(), c.Path)
+		fmt.Printf("connection %d %q: classes %v, path %s\n", c.Number, c.Name, c.Classes(), c.Path)
 	}
 	src, err := eds.GenerateGo(f, eds.GenerateOptions{Package: "device", Source: path})
 	if err != nil {

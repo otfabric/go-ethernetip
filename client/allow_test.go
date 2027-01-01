@@ -140,7 +140,7 @@ func TestAllowedCommands(t *testing.T) {
 	if _, err := cn.Identity(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := cn.Close(ctx); err != nil {
+	if err := cn.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.Close(); err != nil {
@@ -191,7 +191,7 @@ func TestAllowedCommands(t *testing.T) {
 	m.reset()
 	_, err = cn.Identity(ctx)
 	checkRefused(t, m, "Conn.Identity", err, ListCommands, encap.CommandSendUnitData, c.Session(), cn.Info().OTConnID)
-	if err := cn.Close(ctx); err != nil {
+	if err := cn.Shutdown(ctx); err != nil {
 		t.Errorf("Conn.Close: %v", err)
 	}
 
@@ -296,7 +296,7 @@ func TestAllowedConnections(t *testing.T) {
 		if err != nil {
 			t.Fatalf("large %v: %v", large, err)
 		}
-		if err := cn.Close(ctx); err != nil {
+		if err := cn.Shutdown(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -371,7 +371,7 @@ func TestAllowedConnections(t *testing.T) {
 	m.reset()
 	_, err = cn.Do(ctx, foReq(fo(other)))
 	checkRefused(t, m, "Conn.Do", err, ListConnections, encap.CommandSendUnitData, c.Session(), cn.Info().OTConnID)
-	_ = cn.Close(ctx)
+	_ = cn.Shutdown(ctx)
 	m.reset()
 
 	// What cannot be checked is refused.

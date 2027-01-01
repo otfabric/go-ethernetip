@@ -350,7 +350,7 @@ func (c *controller) compareType(ctx context.Context, typ string, array bool, go
 		return nil, nil
 	}
 	t, described := c.p.Type(typ)
-	if !described && got.Template() == logix.StringTemplate.ID {
+	if !described && got.Template() == logix.StringTemplate().ID {
 		return nil, nil
 	}
 	tmpl, err := c.lc.Template(ctx, got.Template())
@@ -410,7 +410,7 @@ func elements(m *logix.Member) int {
 
 // templateName returns the name of a structure as a project calls it.
 func templateName(t *logix.Template) string {
-	if t.Name == logix.StringTemplate.Name {
+	if t.Name == logix.StringTemplate().Name {
 		return "STRING"
 	}
 	return t.Name

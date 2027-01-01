@@ -32,7 +32,7 @@ func init() {
 			}
 		}
 		for _, c := range stopped {
-			c.finish(ctx, true)
+			_, _ = c.finish(ctx, true)
 		}
 	}
 }
@@ -330,14 +330,20 @@ func (c *Connection) unconsume() {
 // Close stops the connection: production ends and consumed datagrams are
 // no longer accepted. OnTimeout is not called. Close is Shutdown with no
 // deadline of the caller's, bounded by the endpoint's WithCloseTimeout (5 s
-// by default).
+// by default), except that goroutines abandoned inside application code are
+// no error of Close: Abandoned counts them.
 //
 // Close is safe to call more than once and from multiple goroutines, and
 // so is Shutdown: a later call waits for the first to return, within its
-// own bound, and for an OnTimeout call still in progress; called from
-// application code that the library runs, it does not wait for the first.
-func (c *Connection) Close() {
-	_ = c.Shutdown(context.Background())
+// own bound, and for an OnTimeout call still in progress, and then returns
+// nil; past its bound it returns an error that matches ethernetip.ErrClosed
+// and the error of the bound. Called from application code that the library
+// runs, it does not wait for the first and returns nil.
+func (c *Connection) Close() error {
+	ctx, cancel := context.WithTimeout(context.Background(), c.e.closeTimeout)
+	defer cancel()
+	_, err := c.close(ctx)
+	return err
 }
 
 // Shutdown stops the connection, as Close. It waits for the connection's
@@ -356,10 +362,11 @@ func (c *Connection) Close() {
 func (c *Connection) Shutdown(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, c.e.closeTimeout)
 	defer cancel()
-	if n := c.close(ctx); n > 0 {
+	n, err := c.close(ctx)
+	if n > 0 {
 		return abandonedError(n, context.Cause(ctx))
 	}
-	return nil
+	return err
 }
 
 // Abandoned returns the number of the connection's goroutines that Close
@@ -372,8 +379,9 @@ func (c *Connection) Abandoned() uint64 { return c.wg.Abandoned() }
 func (c *Connection) AbandonedRunning() uint64 { return c.wg.AbandonedRunning() }
 
 // close closes the connection within the bound ctx; it returns the number
-// of goroutines it abandoned, which it also counts in the endpoint.
-func (c *Connection) close(ctx context.Context) uint64 {
+// of goroutines it abandoned, which it also counts in the endpoint, and the
+// error of a later close that the first one kept waiting past its bound.
+func (c *Connection) close(ctx context.Context) (uint64, error) {
 	return c.finish(ctx, c.stop())
 }
 
@@ -395,22 +403,24 @@ func (c *Connection) stop() bool {
 }
 
 // finish waits for what a connection that stopped leaves behind, within
-// ctx; first is stop's result. It returns the number of goroutines it
-// abandoned.
-func (c *Connection) finish(ctx context.Context, first bool) uint64 {
+// ctx; first is stop's result. Its results are close's.
+func (c *Connection) finish(ctx context.Context, first bool) (uint64, error) {
 	if !first {
 		// The first close may still be leaving the group: it is waited for
 		// within ctx. OnTimeout may be in progress on the connection's
 		// goroutine, which is counted until it returns.
-		_ = closewait.Wait(ctx, c.closeDone, appframe.Inside())
-		return c.wait(ctx)
+		err := closewait.Wait(ctx, c.closeDone, appframe.Inside())
+		if err != nil {
+			err = fmt.Errorf("%w: the first Shutdown has not returned: %w", ethernetip.ErrClosed, err)
+		}
+		return c.wait(ctx), err
 	}
 	defer close(c.closeDone)
 	n := c.wait(ctx)
 	if c.cfg.Group.IsValid() {
 		c.e.leave(c.member)
 	}
-	return n
+	return n, nil
 }
 
 // wait waits for the connection's goroutines within ctx and counts what it

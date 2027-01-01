@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/otfabric/go-ethernetip/cip"
+	"github.com/otfabric/go-ethernetip/internal/testenv"
 	"github.com/otfabric/go-ethernetip/logix"
 )
 
@@ -28,7 +29,7 @@ func TestTypedAccessToCBSigma(t *testing.T) {
 	requireAdapter(t, "cbsigma")
 	const dir, name = "go->ref", "cbsigma"
 	ctx, d := dialServer(t, name, "logix-structures")
-	c := logix.NewClient(d, logix.WithExternalAccess())
+	c := testenv.Must(logix.New(d, logix.WithExternalAccess()))
 	pump := motor{Enabled: true, Speed: 1500, Current: 2.5, Setpoints: [4]int16{10, 20, 30, 40}, Label: "pump"}
 
 	t.Run("ChangeMark", func(t *testing.T) {

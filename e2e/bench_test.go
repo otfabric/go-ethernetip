@@ -9,6 +9,7 @@ import (
 
 	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/client"
+	"github.com/otfabric/go-ethernetip/internal/testenv"
 	"github.com/otfabric/go-ethernetip/logix"
 )
 
@@ -37,7 +38,7 @@ func BenchmarkConnectedLatency(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	defer func() { _ = cn.Close(ctx) }()
+	defer func() { _ = cn.Shutdown(ctx) }()
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
@@ -122,8 +123,8 @@ func BenchmarkLogixReadArray(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	defer func() { _ = cn.Close(ctx) }()
-	lc := logix.NewClient(cn, logix.WithMaxData(3900))
+	defer func() { _ = cn.Shutdown(ctx) }()
+	lc := testenv.Must(logix.New(cn, logix.WithMaxData(3900)))
 	b.SetBytes(2000)
 	b.ReportAllocs()
 	b.ResetTimer()

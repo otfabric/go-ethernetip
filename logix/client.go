@@ -20,12 +20,8 @@ import (
 // controller's slot with client.WithRoute) or a *client.Conn (Class 3, as
 // Logix tools use). It is safe for concurrent use.
 type Client struct {
-	d       client.Doer
-	maxData int
-	// The bounds of ListTags and Template; see the ClientOptions.
-	maxListReplies, maxListData, maxTemplateReplies int
-
-	externalAccess bool
+	d client.Doer
+	clientOptions
 
 	// What was read from the controller, dropped as a whole when it changed
 	// (dropLocked): gen counts the drops, mark is the last change mark and
@@ -38,54 +34,57 @@ type Client struct {
 	tagLists  map[string]heldTags // by lower-case program, "" for the controller
 }
 
-// ClientOption configures a [Client].
-type ClientOption func(*Client)
+// ClientOption configures a [Client]. [New] returns the error of an option
+// with a value that it cannot have.
+type ClientOption func(*clientOptions) error
+
+type clientOptions struct {
+	maxData int
+	// The bounds of ListTags and Template.
+	maxListReplies, maxListData, maxTemplateReplies int
+
+	externalAccess bool
+}
+
+// atLeast sets *to, or fails when n is below least.
+func atLeast(to *int, what string, n, least int) error {
+	if n < least {
+		return fmt.Errorf("%w: logix: %s %d is below %d", ethernetip.ErrInvalidOption, what, n, least)
+	}
+	*to = n
+	return nil
+}
 
 // WithMaxData sets the largest data a request or reply may carry before
 // the fragmented services are used: about the connection size of a Class 3
 // connection less 40 octets, and 480 for unconnected messaging (the
 // default). Over a *client.Conn, whose size a request must fit, the default
 // is its size less 40 octets when that is smaller than 480 (and at least 64).
+// n below 64 is an error.
 func WithMaxData(n int) ClientOption {
-	return func(c *Client) {
-		if n >= 64 {
-			c.maxData = n
-		}
-	}
+	return func(o *clientOptions) error { return atLeast(&o.maxData, "largest data", n, 64) }
 }
 
 // WithMaxTagListReplies sets the most replies ListTags reads before it
 // stops with ethernetip.ErrProtocol: the requests a controller that keeps
 // answering with partial transfers can draw. Default 65536, as for a
-// fragmented read; n below 1 is ignored.
+// fragmented read; n below 1 is an error.
 func WithMaxTagListReplies(n int) ClientOption {
-	return func(c *Client) {
-		if n >= 1 {
-			c.maxListReplies = n
-		}
-	}
+	return func(o *clientOptions) error { return atLeast(&o.maxListReplies, "replies of a tag list", n, 1) }
 }
 
 // WithMaxTagListData sets the most octets of replies ListTags reads before
 // it stops with ethernetip.ErrProtocol: what the list may hold. Default
-// 16 MiB, as for a fragmented read; n below 1 is ignored.
+// 16 MiB, as for a fragmented read; n below 1 is an error.
 func WithMaxTagListData(n int) ClientOption {
-	return func(c *Client) {
-		if n >= 1 {
-			c.maxListData = n
-		}
-	}
+	return func(o *clientOptions) error { return atLeast(&o.maxListData, "data of a tag list", n, 1) }
 }
 
 // WithMaxTemplateReplies sets the most Read_Template replies Template reads
 // for one definition before it stops with ethernetip.ErrProtocol. Default
-// 65536, as for a fragmented read; n below 1 is ignored.
+// 65536, as for a fragmented read; n below 1 is an error.
 func WithMaxTemplateReplies(n int) ClientOption {
-	return func(c *Client) {
-		if n >= 1 {
-			c.maxTemplateReplies = n
-		}
-	}
+	return func(o *clientOptions) error { return atLeast(&o.maxTemplateReplies, "replies of a template", n, 1) }
 }
 
 // WithExternalAccess makes ListTags ask for each tag's external access
@@ -94,23 +93,18 @@ func WithMaxTemplateReplies(n int) ClientOption {
 // to the request is not known here, so it is off by default. [Bind] does not
 // depend on it: it asks for the access of the tag it binds.
 func WithExternalAccess() ClientOption {
-	return func(c *Client) { c.externalAccess = true }
+	return func(o *clientOptions) error { o.externalAccess = true; return nil }
 }
 
-// New returns a client of the controller d speaks to, as NewClient, and
-// fails with ethernetip.ErrInvalidOption when d is nil.
+// New returns a client of the controller d speaks to. It fails with
+// ethernetip.ErrInvalidOption when d is nil or an option has a value that it
+// cannot have.
 func New(d client.Doer, opts ...ClientOption) (*Client, error) {
 	if d == nil {
 		return nil, fmt.Errorf("%w: logix: nil Doer", ethernetip.ErrInvalidOption)
 	}
-	return NewClient(d, opts...), nil
-}
-
-// NewClient returns a client of the controller d speaks to. It does not
-// check d: a nil d fails at the first request. [New] checks it.
-func NewClient(d client.Doer, opts ...ClientOption) *Client {
-	c := &Client{d: d, maxData: 480, templates: map[uint16]*Template{}, tagLists: map[string]heldTags{},
-		maxListReplies: maxReadFragments, maxListData: maxReadData, maxTemplateReplies: maxReadFragments}
+	c := &Client{d: d, templates: map[uint16]*Template{}, tagLists: map[string]heldTags{},
+		clientOptions: clientOptions{maxData: 480, maxListReplies: maxReadFragments, maxListData: maxReadData, maxTemplateReplies: maxReadFragments}}
 	// A Class 3 connection smaller than the default carries less: its size
 	// less 40 octets (WithMaxData overrides it).
 	if cn, ok := d.(interface {
@@ -121,9 +115,11 @@ func NewClient(d client.Doer, opts ...ClientOption) *Client {
 		}
 	}
 	for _, o := range opts {
-		o(c)
+		if err := o(&c.clientOptions); err != nil {
+			return nil, err
+		}
 	}
-	return c
+	return c, nil
 }
 
 func tagPath(name string) (cip.Path, error) {
@@ -455,11 +451,21 @@ func (c *Client) listTags(ctx context.Context, program string, access bool) ([]T
 // attributes, then its definition with Read_Template (at most 65536
 // replies, like a fragmented read; WithMaxTemplateReplies). Templates are
 // kept until CheckChanges sees a change, Refresh is called or the client
-// below opens another session.
+// below opens another session. The result is a copy: changing it changes
+// nothing for the client or for another caller.
 func (c *Client) Template(ctx context.Context, id uint16) (*Template, error) {
-	if id == StringTemplate.ID {
-		t := StringTemplate
-		return &t, nil
+	t, err := c.template(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return t.clone(), nil
+}
+
+// template is Template without the copy: its result is shared and must not be
+// changed.
+func (c *Client) template(ctx context.Context, id uint16) (*Template, error) {
+	if id == stringTemplateID {
+		return stringTemplate, nil
 	}
 	c.mu.Lock()
 	c.checkSessionLocked()
@@ -577,7 +583,7 @@ func decodeTemplateAttributes(b []byte) (templateAttributes, error) {
 // DecodeStruct decodes the first element of a structure value, reading
 // the templates of id and of its nested structures from the controller.
 func (c *Client) DecodeStruct(ctx context.Context, id uint16, v Value) ([]Field, error) {
-	t, err := c.Template(ctx, id)
+	t, err := c.template(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -586,7 +592,7 @@ func (c *Client) DecodeStruct(ctx context.Context, id uint16, v Value) ([]Field,
 	}
 	var lookupErr error
 	lookup := func(sub uint16) *Template {
-		st, err := c.Template(ctx, sub)
+		st, err := c.template(ctx, sub)
 		if err != nil {
 			lookupErr = errors.Join(lookupErr, err)
 			return nil

@@ -19,6 +19,7 @@ import (
 	"github.com/otfabric/go-ethernetip/client"
 	"github.com/otfabric/go-ethernetip/encap"
 	"github.com/otfabric/go-ethernetip/implicit"
+	"github.com/otfabric/go-ethernetip/internal/testenv"
 	"github.com/otfabric/go-ethernetip/logix"
 )
 
@@ -103,7 +104,7 @@ func TestHostileLogixFragments(t *testing.T) {
 			t.Errorf("template request %x on %v answered with %d octets", req.Data, req.Path, len(resp.Data))
 		}
 	}
-	lc := logix.NewClient(c)
+	lc := testenv.Must(logix.New(c))
 	if v, err := lc.Read(ctx, "Big", elems); err != nil || len(v.Data) != 2*elems {
 		t.Fatalf("Big after the attempts: %v", err)
 	}
@@ -257,7 +258,7 @@ func TestChaosTruncatedReplies(t *testing.T) {
 		}
 		opened++
 		cctx, ccancel := context.WithTimeout(context.Background(), 2*time.Second)
-		_ = io.Close(cctx)
+		_ = io.Shutdown(cctx)
 		ccancel()
 	}
 	p.enabled.Store(false)
@@ -324,7 +325,7 @@ func TestHostileSessionLossDuringIO(t *testing.T) {
 	cctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	start := time.Now()
-	_ = io.Close(cctx)
+	_ = io.Shutdown(cctx)
 	if d := time.Since(start); d > 3*time.Second {
 		t.Fatalf("Close took %v", d)
 	}

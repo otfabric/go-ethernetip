@@ -637,7 +637,7 @@ func TestWiresharkDissects(t *testing.T) {
 			if _, err := conn.Do(ctx, cip.Request{Service: cip.ServiceGetAttributeSingle, Path: cip.AttributePath(cip.ClassIdentity, 1, 1)}); err != nil {
 				t.Fatal(err)
 			}
-			if err := conn.Close(ctx); err != nil {
+			if err := conn.Shutdown(ctx); err != nil {
 				t.Fatal(err)
 			}
 			if err := c.Close(); err != nil {

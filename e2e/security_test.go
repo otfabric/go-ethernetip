@@ -13,6 +13,7 @@ import (
 	ethernetip "github.com/otfabric/go-ethernetip"
 	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/client"
+	"github.com/otfabric/go-ethernetip/internal/testenv"
 	"github.com/otfabric/go-ethernetip/logix"
 	"github.com/otfabric/go-ethernetip/server"
 )
@@ -73,7 +74,7 @@ func TestAuthorizerEndToEnd(t *testing.T) {
 	vs := newScanner(t, viewer)
 	_, err = vs.Open(ctx, exclusiveOwner(10*time.Millisecond))
 	refused("I/O Forward_Open", err)
-	lv := logix.NewClient(viewer)
+	lv := testenv.Must(logix.New(viewer))
 	v, _ := logix.Ints(cip.TypeDINT, 7)
 	refused("Write Tag", lv.Write(ctx, "Count", v))
 	if got, err := lv.Read(ctx, "Count", 1); err != nil || got.Data[0] != 0 {
@@ -99,7 +100,7 @@ func TestAuthorizerEndToEnd(t *testing.T) {
 
 	// The operator does everything.
 	must(t, op.SetAttributeSingle(ctx, cip.ClassTCPIPInterface, 1, 8, []byte{9}))
-	must(t, logix.NewClient(op).Write(ctx, "Count", v))
+	must(t, testenv.Must(logix.New(op)).Write(ctx, "Count", v))
 	s := newScanner(t, op)
 	input := make(chan struct{}, 1)
 	cfg := exclusiveOwner(10 * time.Millisecond)
@@ -119,7 +120,7 @@ func TestAuthorizerEndToEnd(t *testing.T) {
 		t.Fatal("no input")
 	}
 	info := io.Info()
-	must(t, io.Close(ctx))
+	must(t, io.Shutdown(ctx))
 	eventually(t, 3*time.Second, "I/O closed at the adapter", func() bool { return len(a.srv.Connections()) == 0 })
 
 	mu.Lock()

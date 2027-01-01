@@ -34,7 +34,13 @@ package:
   constants and `String`;
 - per assembly its instance and size and, when its members are whole
   octets of numeric parameters, a struct with `Encode` and `Decode...`;
-- per I/O connection a function returning its `scanner.IOConfig`.
+- per I/O connection a function returning its `scanner.IOConfig`. An EDS flags
+  the transport classes that a connection allows and gives no preference. The
+  scanner has the classes 0 and 1: where the file allows both, there are two
+  functions, with the suffixes `Class0` and `Class1`, and none without, so that
+  the choice is the application's and can be read where it is made. Where it
+  allows one of them, there is one function, and its comment names the classes
+  that the scanner does not have.
 
 `eds/internal/sampledevice` is the generator's output for
 `eds/testdata/otfabric_adapter.eds`, committed and tested like any package

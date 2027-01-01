@@ -211,7 +211,7 @@ func TestNothingDeliveredAfterClose(t *testing.T) {
 	var calls atomic.Int32
 	c := open(t, e, Config{Class: 1, ConsumedID: 0x77, ConsumeFormat: FormatModeless, ConsumeSize: 1, Timeout: time.Hour,
 		OnData: func([]byte, bool, uint64) { calls.Add(1) }})
-	c.Close()
+	_ = c.Close()
 	c.deliver()
 	if n := calls.Load(); n != 0 {
 		t.Fatalf("OnData called %d times after Close", n)

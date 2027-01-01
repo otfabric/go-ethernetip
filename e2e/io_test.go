@@ -4,7 +4,6 @@ package e2e
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"testing"
 	"time"
@@ -56,7 +55,7 @@ func TestIOExchange(t *testing.T) {
 	if st.Sent == 0 || st.Received == 0 {
 		t.Fatalf("stats %+v", st)
 	}
-	if err := io.Close(ctx); err != nil {
+	if err := io.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, 3*time.Second, "server connection closed", func() bool { return len(a.srv.Connections()) == 0 })
@@ -159,7 +158,7 @@ func TestIOTimeoutAndRecovery(t *testing.T) {
 		in, _, _ := io.Input()
 		return bytes.Equal(in, out)
 	})
-	_ = io.Close(context.Background())
+	_ = io.Close()
 }
 
 func TestTargetTimesOutOriginator(t *testing.T) {
@@ -253,7 +252,7 @@ func TestIOListenOnly(t *testing.T) {
 	}
 
 	// Closing the listen-only connection leaves its owner running.
-	if err := lio.Close(ctx); err != nil {
+	if err := lio.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
 	before := oio.Stats().Received
@@ -268,7 +267,7 @@ func TestIOListenOnly(t *testing.T) {
 
 	// Closing the owner closes the listen-only connection on the target;
 	// the scanner sees its data stop.
-	if err := oio.Close(ctx); err != nil {
+	if err := oio.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, 3*time.Second, "server connections closed", func() bool { return len(a.srv.Connections()) == 0 })
@@ -287,7 +286,7 @@ func TestIOMulticastInterfacePerConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := ctxT(t)
-	defer func() { _ = s.Close(ctx) }()
+	defer func() { _ = s.Shutdown(ctx) }()
 	cfg := exclusiveOwner(5 * time.Millisecond)
 	cfg.Multicast, cfg.MulticastInterface = true, lo
 	io, err := s.Open(ctx, cfg)

@@ -142,7 +142,7 @@ func Bind[T any](ctx context.Context, c *Client, tag string, opts ...BindOption)
 		return nil, err
 	}
 	b.access = r.tag.Access
-	if t := r.elem.typ; t.IsStruct() && t.Template() != StringTemplate.ID && !b.opts.byMember {
+	if t := r.elem.typ; t.IsStruct() && t.Template() != stringTemplateID && !b.opts.byMember {
 		if err := c.wholeAllowed(ctx, r, tag); err != nil {
 			return nil, err
 		}
@@ -440,7 +440,7 @@ func (c *Client) resolveTag(ctx context.Context, path cip.Path, name string, acc
 			if r.elem.array || !r.elem.typ.IsStruct() {
 				return r, fmt.Errorf("%w: %s: %s is not a member of a structure", ethernetip.ErrInvalidOption, name, s.Name)
 			}
-			t, err := c.Template(ctx, r.elem.typ.Template())
+			t, err := c.template(ctx, r.elem.typ.Template())
 			if err != nil {
 				return r, err
 			}
@@ -617,7 +617,7 @@ func (p *compiler) compile(rt reflect.Type, e element, at string, depth int) *no
 		n.typ, n.size = want, want.Size()
 		return n
 	}
-	if e.typ.Template() == StringTemplate.ID {
+	if e.typ.Template() == stringTemplateID {
 		if rt.Kind() != reflect.String {
 			return p.problem("%s: Go type %s, controller type STRING", at, rt)
 		}

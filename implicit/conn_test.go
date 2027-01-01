@@ -16,6 +16,7 @@ import (
 	"time"
 
 	ethernetip "github.com/otfabric/go-ethernetip"
+	"github.com/otfabric/go-ethernetip/internal/testenv"
 )
 
 // plainConn is a Conn that is not a *net.UDPConn: a UDP socket behind the
@@ -106,7 +107,7 @@ func (g *groupConn) recorded() []string {
 func TestEndpointOnSuppliedConn(t *testing.T) {
 	pc := newPlainConn(t)
 	m := newRecMetrics()
-	e := NewEndpoint(pc, WithMetrics(m))
+	e := testenv.Must(ListenConn(pc, WithMetrics(m)))
 	t.Cleanup(func() { _ = e.Close() })
 	if want := pc.c.LocalAddr().(*net.UDPAddr).AddrPort(); e.LocalAddr() != want {
 		t.Fatalf("LocalAddr = %v, want %v", e.LocalAddr(), want)
@@ -125,7 +126,7 @@ func TestEndpointOnSuppliedConn(t *testing.T) {
 	}
 	p.send(0x33, 1, []byte{1, 0, 0, 0})
 	waitFor(t, "the unknown datagram dropped", func() bool { return m.drops(DropUnknownConnection) == 1 })
-	c.Close()
+	_ = c.Close()
 	if e.Consumes(0x31) {
 		t.Error("Consumes(0x31) after the connection closed")
 	}
@@ -142,7 +143,7 @@ func TestEndpointOnSuppliedConn(t *testing.T) {
 // TestSuppliedConnWithoutMulticast: an endpoint whose Conn does not join
 // groups opens no multicast connection, and keeps no trace of it.
 func TestSuppliedConnWithoutMulticast(t *testing.T) {
-	e := NewEndpoint(newPlainConn(t))
+	e := testenv.Must(ListenConn(newPlainConn(t)))
 	t.Cleanup(func() { _ = e.Close() })
 	_, err := e.Open(Config{ConsumedID: 1, Group: netip.MustParseAddr("239.192.13.40")})
 	if !errors.Is(err, ethernetip.ErrUnsupported) {
@@ -160,13 +161,13 @@ func TestSuppliedConnWithoutMulticast(t *testing.T) {
 func TestMulticastConnJoinsOnce(t *testing.T) {
 	g := &groupConn{plainConn: newPlainConn(t)}
 	lo := loopbackInterface(t)
-	e := NewEndpoint(g, WithMulticastInterface(lo))
+	e := testenv.Must(ListenConn(g, WithMulticastInterface(lo)))
 	t.Cleanup(func() { _ = e.Close() })
 	group := netip.MustParseAddr("239.192.13.41")
 	c1 := open(t, e, Config{ConsumedID: 1, Group: group})
 	c2 := open(t, e, Config{ConsumedID: 2, Group: group})
-	c1.Close()
-	c2.Close()
+	_ = c1.Close()
+	_ = c2.Close()
 	want := []string{"interface 127.0.0.1", "join 239.192.13.41 127.0.0.1", "leave 239.192.13.41 127.0.0.1"}
 	waitFor(t, "the group left", func() bool { return len(g.recorded()) == len(want) })
 	if got := g.recorded(); !slices.Equal(got, want) {
@@ -205,7 +206,7 @@ func TestLocalAddrOfAnyConn(t *testing.T) {
 		{addrOnly("not an address"), netip.AddrPort{}},
 		{nil, netip.AddrPort{}},
 	} {
-		e := NewEndpoint(otherAddrConn{plainConn: newPlainConn(t), addr: tc.addr})
+		e := testenv.Must(ListenConn(otherAddrConn{plainConn: newPlainConn(t), addr: tc.addr}))
 		if got := e.LocalAddr(); got != tc.want {
 			t.Errorf("LocalAddr of %v = %v, want %v", tc.addr, got, tc.want)
 		}
@@ -231,7 +232,7 @@ func loopbackInterface(t *testing.T) *net.Interface {
 func TestCloseLeavesGroupsOfMulticastConn(t *testing.T) {
 	g := &groupConn{plainConn: newPlainConn(t)}
 	lo := loopbackInterface(t)
-	e := NewEndpoint(g, WithMulticastInterface(lo))
+	e := testenv.Must(ListenConn(g, WithMulticastInterface(lo)))
 	group := netip.MustParseAddr("239.192.13.42")
 	open(t, e, Config{ConsumedID: 1, Group: group})
 	open(t, e, Config{ConsumedID: 2, Group: group})
@@ -265,7 +266,7 @@ func (c eofConn) ReadFromUDPAddrPort(b []byte) (int, netip.AddrPort, error) {
 // whose Conn reports its end with another error than net.ErrClosed ends at
 // Close and is not abandoned.
 func TestCloseOfConnWithOtherError(t *testing.T) {
-	e := NewEndpoint(eofConn{newPlainConn(t)}, WithCloseTimeout(time.Second))
+	e := testenv.Must(ListenConn(eofConn{newPlainConn(t)}, WithCloseTimeout(time.Second)))
 	if err := e.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +331,7 @@ func (r *routerConn) SetMulticastInterface(netip.Addr) error { return nil }
 // its own lock (Q24 B1).
 func TestMulticastConnRoutingNoDeadlock(t *testing.T) {
 	r := &routerConn{plainConn: newPlainConn(t)}
-	e := NewEndpoint(r)
+	e := testenv.Must(ListenConn(r))
 	r.ep.Store(e)
 	t.Cleanup(func() { _ = e.Close() })
 	p := newPeer(t, e.LocalAddr())
@@ -358,7 +359,7 @@ func TestMulticastConnRoutingNoDeadlock(t *testing.T) {
 				t.Error(err)
 				return
 			}
-			c.Close()
+			_ = c.Close()
 		}
 	}()
 	select {
@@ -435,7 +436,7 @@ func TestShutdownBoundedOnStuckConn(t *testing.T) {
 			s := &stuckConn{plainConn: newPlainConn(t), release: make(chan struct{}),
 				read: tc.read, close: tc.close, write: tc.write}
 			t.Cleanup(func() { close(s.release) })
-			e := NewEndpoint(s, WithCloseTimeout(100*time.Millisecond))
+			e := testenv.Must(ListenConn(s, WithCloseTimeout(100*time.Millisecond)))
 			if tc.write {
 				p := newPeer(t, e.LocalAddr())
 				open(t, e, Config{ProducedID: 0x61, Destination: p.addr(), ProduceRPI: time.Millisecond, ProduceSize: 1})
@@ -454,7 +455,7 @@ func TestShutdownBoundedOnStuckConn(t *testing.T) {
 // ErrTimeout; the join that succeeds later is left at once.
 func TestJoinGroupBoundedByCloseTimeout(t *testing.T) {
 	s := &stuckConn{plainConn: newPlainConn(t), release: make(chan struct{}), join: true}
-	e := NewEndpoint(s, WithCloseTimeout(100*time.Millisecond))
+	e := testenv.Must(ListenConn(s, WithCloseTimeout(100*time.Millisecond)))
 	t.Cleanup(func() { _ = e.Close() })
 	err := within(t, 3*time.Second, "Open with a hanging JoinGroup", func() error {
 		_, err := e.Open(Config{ConsumedID: 1, Group: netip.MustParseAddr("239.192.13.44")})
@@ -504,7 +505,7 @@ func TestJoinOnForeignInterfaceFails(t *testing.T) {
 // with ErrClosed.
 func TestCloseEndsJoinWait(t *testing.T) {
 	s := &stuckConn{plainConn: newPlainConn(t), release: make(chan struct{}), join: true}
-	e := NewEndpoint(s, WithCloseTimeout(5*time.Second))
+	e := testenv.Must(ListenConn(s, WithCloseTimeout(5*time.Second)))
 	res := make(chan error, 1)
 	go func() {
 		_, err := e.Open(Config{ConsumedID: 1, Group: netip.MustParseAddr("239.192.13.46")})
@@ -535,7 +536,7 @@ func TestCloseEndsJoinWait(t *testing.T) {
 func TestLeaveGroupFailureLogged(t *testing.T) {
 	g := &groupConn{plainConn: newPlainConn(t), leaveErr: errors.New("refused")}
 	log := &recLogger{}
-	e := NewEndpoint(g, WithLogger(log))
+	e := testenv.Must(ListenConn(g, WithLogger(log)))
 	open(t, e, Config{ConsumedID: 1, Group: netip.MustParseAddr("239.192.13.47")})
 	if err := e.Close(); err != nil {
 		t.Fatal(err)
@@ -551,7 +552,7 @@ func TestLeaveGroupFailureLogged(t *testing.T) {
 // be its caller, are waited for, not abandoned (Q24 gap check F1).
 func TestCloseFromOnTimeoutClosesConn(t *testing.T) {
 	g := &groupConn{plainConn: newPlainConn(t)}
-	e := NewEndpoint(g)
+	e := testenv.Must(ListenConn(g))
 	group := netip.MustParseAddr("239.192.13.48")
 	open(t, e, Config{ConsumedID: 1, Group: group})
 	res := make(chan error, 1)
@@ -587,7 +588,7 @@ func TestCloseFromOnTimeoutClosesConn(t *testing.T) {
 // inside the Conn (Q24 gap check F2, F3).
 func TestCloseReportsStuckConnClose(t *testing.T) {
 	s := &stuckConn{plainConn: newPlainConn(t), release: make(chan struct{}), close: true}
-	e := NewEndpoint(s, WithCloseTimeout(50*time.Millisecond))
+	e := testenv.Must(ListenConn(s, WithCloseTimeout(50*time.Millisecond)))
 	err := within(t, 3*time.Second, "Close with a stuck Conn.Close", e.Close)
 	if !errors.Is(err, ethernetip.ErrTimeout) {
 		t.Errorf("Close = %v, want ErrTimeout", err)
@@ -603,7 +604,7 @@ func TestCloseReportsStuckConnClose(t *testing.T) {
 // returned are bounded; one more fails with ErrBusy.
 func TestPendingJoinsBounded(t *testing.T) {
 	s := &stuckConn{plainConn: newPlainConn(t), release: make(chan struct{}), join: true}
-	e := NewEndpoint(s, WithCloseTimeout(50*time.Millisecond))
+	e := testenv.Must(ListenConn(s, WithCloseTimeout(50*time.Millisecond)))
 	t.Cleanup(func() { close(s.release); _ = e.Close() })
 	for i := range maxPendingJoins {
 		g := netip.AddrFrom4([4]byte{239, 192, 14, byte(i)})
@@ -623,7 +624,7 @@ func TestPendingJoinsBounded(t *testing.T) {
 // application that Close (Q24 second gap check N-A).
 func TestConnClosedAfterAbandonedJoin(t *testing.T) {
 	s := &stuckConn{plainConn: newPlainConn(t), release: make(chan struct{}), join: true}
-	e := NewEndpoint(s, WithCloseTimeout(100*time.Millisecond))
+	e := testenv.Must(ListenConn(s, WithCloseTimeout(100*time.Millisecond)))
 	if _, err := e.Open(Config{ConsumedID: 1, Group: netip.MustParseAddr("239.192.13.49")}); !errors.Is(err, ethernetip.ErrTimeout) {
 		t.Fatalf("Open = %v, want ErrTimeout", err)
 	}

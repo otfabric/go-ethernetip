@@ -64,7 +64,7 @@ func TestReopenJitter(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatalf("%d reopen waits", len(waits))
 	}
-	if err := io.Close(ctx); err != nil {
+	if err := io.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()

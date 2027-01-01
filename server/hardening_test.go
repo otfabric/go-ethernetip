@@ -16,6 +16,7 @@ import (
 
 	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/implicit"
+	"github.com/otfabric/go-ethernetip/internal/testenv"
 )
 
 // shortListener fails its first accepts as a listener of a process without
@@ -101,7 +102,7 @@ func TestClass0Multicast(t *testing.T) {
 		t.Fatal(err)
 	}
 	tap := &tapConn{UDPConn: uc, got: make(chan int, 1)}
-	ep := implicit.NewEndpoint(tap)
+	ep := testenv.Must(implicit.ListenConn(tap))
 	s, err := New()
 	if err != nil {
 		t.Fatal(err)
@@ -159,7 +160,7 @@ func TestShutdownBoundedOnASharedEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	hc := &hangConn{UDPConn: uc, rel: make(chan struct{})}
-	ep := implicit.NewEndpoint(hc, implicit.WithCloseTimeout(2*time.Second))
+	ep := testenv.Must(implicit.ListenConn(hc, implicit.WithCloseTimeout(2*time.Second)))
 	s, err := New(WithCloseTimeout(200 * time.Millisecond))
 	if err != nil {
 		t.Fatal(err)

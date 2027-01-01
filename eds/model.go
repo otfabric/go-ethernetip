@@ -512,16 +512,18 @@ func (f *File) Connections() ([]Connection, error) {
 	return out, nil
 }
 
-// Class returns the transport class of the trigger and transport mask:
-// bits 0..15 flag classes 0 to 15 (CIP Volume 1, 7-3.6.13 as EDS files use
-// it); the lowest flagged class is returned.
-func (c Connection) Class() int {
-	for i := range 16 {
+// Classes returns the transport classes that the trigger and transport mask
+// flags, in order: bits 0..15 are the classes 0 to 15 (CIP Volume 1, 7-3.6.13
+// as EDS files use it). It is empty when none is flagged. A file that flags
+// several leaves the choice to the originator.
+func (c Connection) Classes() []uint8 {
+	var out []uint8
+	for i := range uint8(16) {
 		if c.TriggerTransport&(1<<i) != 0 {
-			return i
+			out = append(out, i)
 		}
 	}
-	return -1
+	return out
 }
 
 // Format writes the file in canonical form: sections in their order,

@@ -72,9 +72,9 @@ func TestCloseRunsNoClientHookOnItsCaller(t *testing.T) {
 			done := make(chan error, 1)
 			go func() {
 				if scannerClose {
-					done <- s.Close(context.Background())
+					done <- s.Close()
 				} else {
-					done <- io.Close(context.Background())
+					done <- io.Close()
 				}
 			}()
 			select {
@@ -191,7 +191,7 @@ func TestCloseDeliversWaitingInput(t *testing.T) {
 			if inTime {
 				time.AfterFunc(bound/20, unblock)
 			}
-			_ = s.Close(context.Background())
+			_ = s.Close()
 			want, discarded := int32(2), uint64(0)
 			if !inTime {
 				want, discarded = 1, 1
@@ -256,7 +256,7 @@ func TestOnInputReportsMissed(t *testing.T) {
 	case <-time.After(testenv.LeakWait):
 		t.Fatal("OnInput not called again")
 	}
-	if err := io.Close(ctxT(t)); err != nil {
+	if err := io.Shutdown(ctxT(t)); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()
@@ -312,7 +312,7 @@ func closedReopen(t *testing.T, abandoned bool) {
 		if io := current.Load(); !abandoned && armed.Load() && io != nil && !io.isClosed() {
 			// Close begins between the Forward_Open reply and the I/O
 			// connection.
-			go func() { closed <- io.Close(context.Background()) }()
+			go func() { closed <- io.Close() }()
 			for !io.isClosed() {
 				time.Sleep(time.Millisecond)
 			}
@@ -336,7 +336,7 @@ func closedReopen(t *testing.T, abandoned bool) {
 	closes := f.closes.Load()
 	if abandoned {
 		before := opened.Load()
-		go func() { closed <- io.Close(context.Background()) }()
+		go func() { closed <- io.Close() }()
 		if err := <-closed; err != nil {
 			t.Fatal(err)
 		}

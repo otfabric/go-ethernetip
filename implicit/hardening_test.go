@@ -13,6 +13,7 @@ import (
 	"time"
 
 	ethernetip "github.com/otfabric/go-ethernetip"
+	"github.com/otfabric/go-ethernetip/internal/testenv"
 	"github.com/otfabric/go-ethernetip/internal/workers"
 )
 
@@ -46,7 +47,7 @@ func TestWatchdogLooksAtTheLastDatagram(t *testing.T) {
 	for range 16 {
 		wg.Go(func() {
 			sc := &stallConn{UDPConn: loopback(t)}
-			e := NewEndpoint(sc)
+			e := testenv.Must(ListenConn(sc))
 			defer func() { _ = e.Close() }()
 			p := newPeer(t, e.LocalAddr())
 			c, err := e.Open(Config{Class: 1, ProducedID: 1, Destination: p.addr(), ProduceRPI: 5 * time.Millisecond, ProduceSize: 1,
@@ -129,7 +130,7 @@ func TestExpiredReadDeadlineDoesNotSpin(t *testing.T) {
 	uc := loopback(t)
 	_ = uc.SetReadDeadline(time.Now().Add(-time.Second))
 	c := &countReads{UDPConn: uc}
-	e := NewEndpoint(c)
+	e := testenv.Must(ListenConn(c))
 	defer func() { _ = e.Close() }()
 	time.Sleep(100 * time.Millisecond)
 	// At most maxErrorBurst reads for each pause of a millisecond.
@@ -150,7 +151,7 @@ func TestAbandonedConnectionsAreLetGo(t *testing.T) {
 		id := uint32(i + 1)
 		var c *Connection
 		ready, done := make(chan struct{}), make(chan struct{})
-		c = open(t, e, Config{Class: 1, ConsumedID: id, ConsumeSize: 1, OnData: func([]byte, bool, uint64) { <-ready; c.Close(); close(done) }})
+		c = open(t, e, Config{Class: 1, ConsumedID: id, ConsumeSize: 1, OnData: func([]byte, bool, uint64) { <-ready; _ = c.Close(); close(done) }})
 		close(ready)
 		p.send(id, 1, []byte{1, 0, 1})
 		<-done
@@ -181,7 +182,7 @@ func (joinConn) SetMulticastInterface(_ netip.Addr) error { return nil }
 // once it returned.
 func TestFailedOpenEndsItsDelivery(t *testing.T) {
 	jc := joinConn{UDPConn: loopback(t), joining: make(chan struct{}), fail: make(chan struct{})}
-	e := NewEndpoint(jc)
+	e := testenv.Must(ListenConn(jc))
 	defer func() { _ = e.Close() }()
 	p := newPeer(t, e.LocalAddr())
 	var calls atomic.Int64

@@ -7,6 +7,7 @@ package interop
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -55,7 +56,7 @@ func TestCpppoEDS(t *testing.T) {
 			c := cs[0]
 			wantPath := fmt.Sprintf("[class 0x04] [instance %d] [point %d] [point %d]", cfg.Instance, hb.Instance, in.Instance)
 			wantFormat := "Assem" + strconv.Itoa(in.Instance)
-			if c.Class() != 1 || c.Path.String() != wantPath || c.OTSize != "0" ||
+			if !slices.Equal(c.Classes(), []uint8{1}) || c.Path.String() != wantPath || c.OTSize != "0" ||
 				c.TOSize != strconv.Itoa(in.Size) || c.TOFormat != wantFormat {
 				t.Errorf("connection %+v, want class 1, path %s, O->T 0, T->O %d (%s)", c, wantPath, in.Size, wantFormat)
 			}

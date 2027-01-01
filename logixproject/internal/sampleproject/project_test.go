@@ -11,6 +11,7 @@ import (
 
 	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/client"
+	"github.com/otfabric/go-ethernetip/internal/testenv"
 	"github.com/otfabric/go-ethernetip/logix"
 	"github.com/otfabric/go-ethernetip/server"
 )
@@ -38,7 +39,7 @@ func controller(t testing.TB) (*logix.TagServer, *logix.Client, context.Context)
 	must(t, ts.AddTemplate(logix.Template{ID: 0x202, Name: "Status", Handle: 0x2020, Size: 8, Members: []logix.Member{a("Actual", cip.TypeREAL, 0, 0, 0), a("Reset", cip.TypeDINT, 0, 0, 4)}}))
 	must(t, ts.AddStructTag(TagRecipes, 0x201, 2))
 	must(t, ts.AddStructTag(TagState, 0x202))
-	must(t, ts.AddStructTag(TagLabel, logix.StringTemplate.ID))
+	must(t, ts.AddStructTag(TagLabel, logix.StringTemplate().ID))
 	must(t, ts.AddTag(TagFlags, cip.TypeBOOL, 64))
 	must(t, ts.AddTag(TagBatchNumber, cip.TypeDINT))
 	must(t, ts.AddTag(TagMaxSpeed, cip.TypeDINT))
@@ -58,7 +59,7 @@ func controller(t testing.TB) (*logix.TagServer, *logix.Client, context.Context)
 	c, err := client.Dial(ctx, srv.Addr().String())
 	must(t, err)
 	t.Cleanup(func() { _ = c.Close() })
-	return ts, logix.NewClient(c), ctx
+	return ts, testenv.Must(logix.New(c)), ctx
 }
 
 func roundTrip[T any](t *testing.T, ctx context.Context, b *logix.Binding[T], err error, v T) {

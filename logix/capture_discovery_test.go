@@ -14,6 +14,7 @@ import (
 	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/client"
 	"github.com/otfabric/go-ethernetip/internal/capture"
+	"github.com/otfabric/go-ethernetip/internal/testenv"
 	"github.com/otfabric/go-ethernetip/logix"
 	"github.com/otfabric/go-ethernetip/server"
 )
@@ -300,7 +301,7 @@ func TestCaptureDiscovery(t *testing.T) {
 			if len(c.lists[""]) != 14 || len(c.lists["Program:MainProgram"]) != 8 || len(c.templates) != 4 {
 				t.Fatalf("%d and %d tags, %d templates", len(c.lists[""]), len(c.lists["Program:MainProgram"]), len(c.templates))
 			}
-			cl := logix.NewClient(c)
+			cl := testenv.Must(logix.New(c))
 			tags, err := cl.Browse(ctx)
 			if err != nil {
 				t.Fatal(err)
@@ -453,7 +454,7 @@ func TestCaptureDownloadedTemplates(t *testing.T) {
 		if len(c.templates) != 10 || len(c.answers) != 10 {
 			t.Fatalf("%d templates, %d definitions", len(c.templates), len(c.answers))
 		}
-		cl := logix.NewClient(c)
+		cl := testenv.Must(logix.New(c))
 		arrays, nested := 0, 0
 		for id, a := range c.templates {
 			tm, err := cl.Template(context.Background(), uint16(id))

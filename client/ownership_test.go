@@ -21,7 +21,7 @@ func TestResponseDataOwned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = cn.Close(ctx) }()
+	defer func() { _ = cn.Shutdown(ctx) }()
 	for _, tc := range []struct {
 		name string
 		get  func(attribute uint16) ([]byte, error)

@@ -149,7 +149,7 @@ func TestReplyAPIFloors(t *testing.T) {
 			if got := io.Info().OTRPI; got != time.Duration(tc.otAPI)*time.Microsecond {
 				t.Errorf("Info().OTRPI = %v", got)
 			}
-			_ = io.Close(ctx)
+			_ = io.Shutdown(ctx)
 		})
 	}
 }
@@ -200,7 +200,7 @@ func TestReplyAPIs(t *testing.T) {
 			if got := io.Info().OTRPI; got != time.Duration(tc.otAPI)*time.Microsecond {
 				t.Errorf("Info().OTRPI = %v", got)
 			}
-			_ = io.Close(ctx)
+			_ = io.Shutdown(ctx)
 		})
 	}
 }
@@ -224,7 +224,7 @@ func TestSockaddrOTAddress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = io.Close(ctx) }()
+	defer func() { _ = io.Shutdown(ctx) }()
 	_ = pc.SetReadDeadline(time.Now().Add(5 * time.Second))
 	b := make([]byte, 64)
 	if _, err := pc.Read(b); err != nil {

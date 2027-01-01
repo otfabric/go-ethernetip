@@ -488,3 +488,55 @@ func TestGenerateNumberedOnce(t *testing.T) {
 		t.Errorf("output of %d octets, want the %d octets of one entry per number", len(got), len(want))
 	}
 }
+
+// TestGenerateTransportClasses: the generated code names the transport class
+// or leaves it to its caller, and never chooses among several in silence.
+func TestGenerateTransportClasses(t *testing.T) {
+	conn := func(mask string) string {
+		return valid + "[Connection Manager]\n\tConnection1 = " + mask + ", 0x44640405, , 8, , , 8, , , , , , \"Owner\", \"\", \"20 04 24 06 2C 01 2C 02\";"
+	}
+	for _, tc := range []struct {
+		mask     string
+		zero     map[string]string // function and its ClassZero
+		comments []string
+	}{
+		{"0x04010001", map[string]string{"ConnectionOwner": "true"}, nil},
+		{"0x04010002", map[string]string{"ConnectionOwner": "false"}, nil},
+		{"0x04010003", map[string]string{"ConnectionOwnerClass0": "true", "ConnectionOwnerClass1": "false"}, []string{
+			"// ConnectionOwnerClass0 returns the scanner configuration of Connection1, \"Owner\", with transport class 0.\n",
+			"// ConnectionOwnerClass1 returns the scanner configuration of Connection1, \"Owner\", with transport class 1.\n",
+			"// The file allows the transport classes 0 and 1; the scanner has 0 and 1.\n"}},
+		{"0x0401000A", map[string]string{"ConnectionOwner": "false"}, []string{"// The file allows the transport classes 1 and 3; the scanner has 0 and 1.\n"}},
+		{"0x0401000D", map[string]string{"ConnectionOwner": "true"}, []string{"// The file allows the transport classes 0, 2 and 3; the scanner has 0 and 1.\n"}},
+		{"0x04010008", nil, []string{"no configuration is generated."}},
+		{"0x04010000", nil, []string{"no configuration is generated."}},
+	} {
+		src := generate(t, conn(tc.mask))
+		file, scope := typeCheck(t, src)
+		for _, name := range []string{"ConnectionOwner", "ConnectionOwnerClass0", "ConnectionOwnerClass1"} {
+			want, ok := tc.zero[name]
+			if got := scope.Lookup(name) != nil; got != ok {
+				t.Errorf("%s: %s declared %v, want %v", tc.mask, name, got, ok)
+				continue
+			}
+			if ok {
+				if got := ioConfig(t, file, name)["ClassZero"]; got != want {
+					t.Errorf("%s: ClassZero of %s is %s, want %s", tc.mask, name, got, want)
+				}
+			}
+		}
+		for _, c := range tc.comments {
+			if !bytes.Contains(src, []byte(c)) {
+				t.Errorf("%s: no %q in\n%s", tc.mask, c, withLines(src))
+			}
+		}
+		if n := bytes.Contains(src, []byte("The file allows")); n && tc.comments == nil {
+			t.Errorf("%s: a comment about several classes for one", tc.mask)
+		}
+	}
+	// A connection named like the function of another one takes another name.
+	src := generate(t, conn("0x04010003")+"\n\tConnection2 = 0x04010002, 0x44640405, , 8, , , 8, , , , , , \"Owner Class0\", \"\", \"20 04 24 06 2C 01 2C 02\";")
+	if _, scope := typeCheck(t, src); scope.Lookup("ConnectionOwnerClass0") == nil || scope.Lookup("ConnectionOwnerClass02") == nil {
+		t.Errorf("names %v", scope.Names())
+	}
+}

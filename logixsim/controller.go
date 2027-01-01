@@ -201,7 +201,7 @@ func (c *Controller) Attach(s *server.Server) { c.tags.Attach(s) }
 // that it is a simulation. It has neither the vendor nor the product code of a
 // real controller.
 func (c *Controller) Identity() cip.Identity {
-	id := server.DefaultIdentity
+	id := server.DefaultIdentity()
 	id.ProductName = "Simulated Logix controller"
 	return id
 }

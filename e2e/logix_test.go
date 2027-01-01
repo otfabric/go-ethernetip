@@ -10,6 +10,7 @@ import (
 	ethernetip "github.com/otfabric/go-ethernetip"
 	"github.com/otfabric/go-ethernetip/cip"
 	"github.com/otfabric/go-ethernetip/client"
+	"github.com/otfabric/go-ethernetip/internal/testenv"
 	"github.com/otfabric/go-ethernetip/logix"
 )
 
@@ -22,7 +23,7 @@ var motorTemplate = logix.Template{
 		{Name: "Count", Type: logix.NewAtomicType(cip.TypeDINT, 1, 0), Info: 4, Offset: 4},
 		{Name: "ZZZZZZZZZZMotor0", Type: logix.NewAtomicType(cip.TypeSINT, 0, 0), Offset: 20},
 		{Name: "Running", Type: logix.NewAtomicType(cip.TypeBOOL, 0, 0), Info: 0, Offset: 20},
-		{Name: "Name", Type: logix.NewStructType(logix.StringTemplate.ID, 0), Offset: 24},
+		{Name: "Name", Type: logix.NewStructType(logix.StringTemplate().ID, 0), Offset: 24},
 	},
 }
 
@@ -36,7 +37,7 @@ func startLogix(t *testing.T) (*adapter, *logix.TagServer) {
 	must(t, ts.AddTag("Big", cip.TypeINT, 1000))
 	must(t, ts.AddTag("Grid", cip.TypeREAL, 3, 4))
 	must(t, ts.AddTag("Bits", cip.TypeBOOL, 64))
-	must(t, ts.AddStructTag("Text", logix.StringTemplate.ID))
+	must(t, ts.AddStructTag("Text", logix.StringTemplate().ID))
 	must(t, ts.AddStructTag("Motors", motorTemplate.ID, 2))
 	must(t, ts.AddTag("Program:Main.Local", cip.TypeSINT))
 	ts.Attach(a.srv)
@@ -206,7 +207,7 @@ func TestLogixUnconnected(t *testing.T) {
 	route, _ := cip.ParseRoute("1/0")
 	c := dial(t, a.addr, client.WithRoute(route))
 	ctx := ctxT(t)
-	testLogix(t, ctx, logix.NewClient(c), ts)
+	testLogix(t, ctx, testenv.Must(logix.New(c)), ts)
 }
 
 func TestLogixConnected(t *testing.T) {
@@ -215,10 +216,10 @@ func TestLogixConnected(t *testing.T) {
 	ctx := ctxT(t)
 	cn, err := c.OpenConnection(ctx, client.ConnectionOptions{Large: true})
 	must(t, err)
-	defer func() { _ = cn.Close(ctx) }()
-	testLogix(t, ctx, logix.NewClient(cn, logix.WithMaxData(3900)), ts)
+	defer func() { _ = cn.Shutdown(ctx) }()
+	testLogix(t, ctx, testenv.Must(logix.New(cn, logix.WithMaxData(3900))), ts)
 	// Instance addressing, as pycomm3 uses with firmware 21 and later.
-	tags, err := logix.NewClient(cn).ListTags(ctx, "")
+	tags, err := testenv.Must(logix.New(cn)).ListTags(ctx, "")
 	must(t, err)
 	var inst uint32
 	for _, tg := range tags {
@@ -249,7 +250,7 @@ func TestLogixAliases(t *testing.T) {
 	must(t, ts.AddAlias("Limit", "Count"))
 	must(t, ts.SetConstant("Count", true))
 	must(t, ts.SetMemberAccess(motorTemplate.ID, "Running", logix.AccessReadOnly))
-	lc := logix.NewClient(dial(t, a.addr), logix.WithExternalAccess())
+	lc := testenv.Must(logix.New(dial(t, a.addr), logix.WithExternalAccess()))
 
 	tags, err := lc.ListTags(ctx, "")
 	must(t, err)
