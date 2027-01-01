@@ -21,7 +21,7 @@ Thank you for your interest in contributing to `go-ethernetip`!
 - `make fmt` and `make fmt-check` run the gofmt of the Go version in go.mod, which Go downloads (`GOTOOLCHAIN`) on first use
 
 ```sh
-make check        # everything CI checks
+make check        # the gate before a push; CI adds interop, fuzz, 32-bit and other systems
 make test         # tests with the race detector
 make coverage-check
 make fuzz         # FUZZTIME=30s per target by default

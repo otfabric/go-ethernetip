@@ -884,7 +884,9 @@ func TestAcceptDelays(t *testing.T) {
 		go func() { served <- s.Serve() }()
 		time.Sleep(time.Minute)
 		_ = s.Close()
-		<-served
+		if err := <-served; !errors.Is(err, ethernetip.ErrClosed) {
+			t.Errorf("Serve: %v", err)
+		}
 		_ = ep.Close()
 		var delays []time.Duration
 		for i := range l.at[1:] {

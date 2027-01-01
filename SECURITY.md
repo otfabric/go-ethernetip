@@ -341,7 +341,7 @@ The server bounds what a peer can make it hold:
 
 #### Limits at a glance
 
-Every bound on untrusted input, with its default and where it is set. A
+The main bounds on untrusted input, with their defaults and where they are set. A
 fixed bound is a constant of the library.
 
 | Input | Bound | Set by |
@@ -351,6 +351,7 @@ fixed bound is a constant of the library.
 | Common packet format items | 64 | fixed (`encap.MaxItems`) |
 | EPATH segments of one path | 256 | fixed (cip) |
 | Attributes of one Get_Attribute_List | 256 | fixed (server) |
+| Services of one Multiple Service Packet | 1000 | fixed (server) |
 | Sessions | 64 | `server.WithMaxSessions` |
 | Sessions per source | an eighth of the sessions (8) | `server.WithMaxSessionsPerSource` |
 | CIP connections | 128 (at most 65535) | `server.WithMaxConnections` |
@@ -358,6 +359,8 @@ fixed bound is a constant of the library.
 | TCP connections, before a session | 2 × sessions + 16 | follows `WithMaxSessions` |
 | TCP connections per source, before a session | an eighth of the TCP connections, at least the sessions per source + 1 (18) | follows `WithMaxSessions` and `WithMaxSessionsPerSource` |
 | Idle TCP connection | 120 s | `server.WithInactivityTimeout` |
+| TLS handshake; writing one reply | 10 s each | fixed (server) |
+| Requested packet interval | 1 ms to 1 h | `server.WithRPIRange` |
 | UDP discovery decisions in progress | 32, of which 4 per sender | fixed (server) |
 | Delayed UDP ListIdentity replies | 256 | fixed (server) |
 | Security events waiting, per lane | 64 (then counted, `DroppedEvents`) | fixed (server) |
@@ -366,6 +369,8 @@ fixed bound is a constant of the library.
 | Logix read or write data (client) | 16 MiB | fixed (logix) |
 | Logix fragments of one read (client) | 65536 | fixed (logix) |
 | Logix template definition (client) | 1 MiB | fixed (logix) |
+| Logix tag list (client) | 65536 replies, 16 MiB | `logix.WithMaxTagListReplies`, `logix.WithMaxTagListData` |
+| Replies of one Logix template (client) | 65536 | `logix.WithMaxTemplateReplies` |
 | EDS file | 16 MiB, 16384 sections, 262144 entries, 4096 fields per entry, 1048576 fields | fixed (eds) |
 | L5X file | 128 MiB, depth 64, 256 attributes per element, 16384 types, 16384 programs, instructions and modules, 262144 members, 262144 tags, 1048576 values, 64 MiB of text, names of 512 octets, types nested 32 deep, 16 aliases in a chain | `l5x.WithLimits` (attributes: fixed) |
 | Snapshot of Logix tags | 32 MiB, 4096 tags, 4096 types, 65536 members, 262144 values, types nested 32 deep | fixed (logixsnapshot) |

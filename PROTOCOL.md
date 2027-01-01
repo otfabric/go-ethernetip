@@ -82,7 +82,8 @@ sequenceDiagram
 - To read one parameter, the exchange stops after the session: a request
   goes out over TCP and the answer comes back.
 - If the I/O data of the other side stay away for a few intervals, the
-  connection times out and outputs go to their safe state.
+  connection times out. What the outputs then do is up to the device:
+  usually a state chosen in its configuration.
 
 ## Terms
 

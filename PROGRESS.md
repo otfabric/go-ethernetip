@@ -73,8 +73,8 @@ GitHub CI green on the merged commits: go-ethernetip on Linux, macOS and
 Windows (amd64 and arm64; race detector everywhere but Windows arm64), Go
 1.26-1.27, 90% coverage gate (98.6%), lint, fuzz, chaos (with the chaos
 monkey) and stress; interop on amd64 and arm64 against the pinned
-ethernetip-interop v0.9.3 images (thirteen references): 221 pass, 0 fail, 160 N/A,
-2 skipped (the logix-structures fixture has no Counter or Samples)
+ethernetip-interop v0.11.0 images (thirteen references): 294 pass, 0 fail, 176 N/A,
+4 skipped (the structures and engineering fixtures have no Counter or Samples)
 ([matrix](INTEROPERABILITY.md#interop-matrix)). ethernetip-interop native
 amd64/arm64 build, smoke and self-test (52 pass, 0 fail). ethernetipctl
 reusable CI and 32-bit typecheck.
@@ -115,5 +115,5 @@ These wait for a decision of the project owner; nothing is in progress.
 
 ## Next actions
 
-M1 to M4 of [docs/ROADMAP.md](docs/ROADMAP.md) are closed. M5 (gaps with
-evidence, hardening, freeze) has not started. See also [Open issues](#open-issues-owner-decisions).
+M1 to M5 of [docs/ROADMAP.md](docs/ROADMAP.md) are closed. A hardening
+round runs before the API freeze of v1.0.0. See also [Open issues](#open-issues-owner-decisions).

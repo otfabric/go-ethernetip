@@ -325,7 +325,7 @@ func clientCases() []genericCase {
 		ioCase("Large_Forward_Open", []string{"largeForwardOpen"}, "--large"),
 		ioCase("Class 1 I/O, T->O multicast", []string{"multicast"}, "--multicast"),
 		ioCase("Class 1 I/O, configuration data", []string{"configData"}, "--config-data", "0a0b0c0d0e0f10111213"),
-		{"Class 1 I/O, input only (heartbeat O->T)", "adapter", []string{"io"}, []string{"class1", "inputOnly"}, func(t *testing.T, img, host string, c *caps) {
+		{"Class 1 I/O, input only (heartbeat O->T)", "adapter", []string{"io"}, []string{"inputOnly"}, func(t *testing.T, img, host string, c *caps) {
 			r := client(t, img, "io", "--host", host, "--config", "151", "--output", "152", "--input", "100",
 				"--output-size", "0", "--input-size", "32", "--rpi-ms", "10", "--duration-ms", "1000")
 			if !r.ok() || r.obj("forwardOpen").num("status") != 0 || r.num("received") < 10 {

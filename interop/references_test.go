@@ -449,7 +449,15 @@ func TestCpppoToGo(t *testing.T) {
 			t.Fatalf("%v", r)
 		}
 	})
-	notApplicable("Class 1 I/O, exclusive owner, point-to-point", dir, name, "cpppo has no implicit messaging")
+	t.Run("InputOnly", func(t *testing.T) {
+		record(t, "Class 1 I/O, input only (heartbeat O->T)", dir, name, "cpppo's implicit scanner with its InputOnly profile")
+		r := client(t, img, "io", "--host", adapter.ip, "--config", "151", "--output", "152", "--input", "100",
+			"--output-size", "0", "--input-size", "32", "--rpi-ms", "20", "--duration-ms", "1500")
+		if fo, fc := r.obj("forwardOpen"), r.obj("forwardClose"); !r.ok() || fo.num("status") != 0 || fc.num("status") != 0 || r.num("received") < 10 {
+			t.Fatalf("%v", r)
+		}
+	})
+	notApplicable("Class 1 I/O, exclusive owner, point-to-point", dir, name, "cpppo's scanner opens input-only connections only")
 }
 
 // TestGoClientCpppo runs go-ethernetip's originator against cpppo's
@@ -524,8 +532,24 @@ func TestGoClientCpppo(t *testing.T) {
 			t.Fatalf("%v", r)
 		}
 	})
-	notApplicable("Logix bit write (Read Modify Write Tag)", dir, name, "cpppo 5.2.5 rejects service 0x4E: it answers SendRRData with encapsulation status 0x0008")
-	notApplicable("Class 1 I/O, exclusive owner, point-to-point", dir, name, "cpppo has no implicit messaging")
-	notApplicable("Logix tag list (0x55) and LogixDriver open", dir, name, "cpppo has no Symbol object tag list")
-	notApplicable("Logix structure read (UDT)", dir, name, "cpppo's simulator has no structure templates")
+	notApplicable("Logix bit write (Read Modify Write Tag)", dir, name, "cpppo has no service 0x4E: it answers SendRRData with encapsulation status 0x0008")
+	notApplicable("Class 1 I/O, exclusive owner, point-to-point", dir, name, "cpppo's target has input-only connections only, and the fixture that it serves has no point for one")
+	t.Run("TagList", func(t *testing.T) {
+		record(t, "Logix tag list (0x55)", dir, name, "with the tags Assembly100 and Assembly150, which cpppo has for the assemblies of the fixture")
+		r := nodeClient(t, "tag-list", "--host", host)
+		tags, _ := r["tags"].([]any)
+		names := map[string]bool{}
+		for _, x := range tags {
+			names[result(x.(map[string]any)).str("name")] = true
+		}
+		for _, want := range []string{"Counter", "Temperature", "Small", "Word", "Running", "Samples", "Speeds"} {
+			if !names[want] {
+				t.Errorf("no tag %s", want)
+			}
+		}
+		if !r.ok() || len(tags) != 12 {
+			t.Fatalf("%d tags: %v", len(tags), r)
+		}
+	})
+	notApplicable("Logix structure read (UDT)", dir, name, "the fixture that cpppo serves has no structures")
 }

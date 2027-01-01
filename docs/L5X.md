@@ -108,7 +108,7 @@ controller tells. It only reads.
 r := logixproject.Compare(required, actual)
 
 lc, err := logix.New(c, logix.WithExternalAccess())
-r, err := logixproject.CompareController(ctx, lc, required)
+r, err = logixproject.CompareController(ctx, lc, required)
 for _, d := range r.Declarations {
 	for _, x := range d.Reasons {
 		fmt.Println(d.Kind, d.Name, x.Outcome, x.Code, x.Msg)
