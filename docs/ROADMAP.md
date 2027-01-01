@@ -420,7 +420,8 @@ assembly; status 0x64 with the handle 0; a change-of-state connection without
 an inhibit time; a T->O connection ID of 0; whether a Logix controller gives
 a session handle again.
 
-To decide before the API is frozen. Each is a break, or becomes one
+To decide before the API is frozen; [ADR 0004](adr/0004-api-and-cli-freeze.md)
+has the decision on each, and on those of the command. Each is a break, or becomes one
 afterwards; none is a defect that a caller cannot work around.
 
 | | Today | If it is changed |
@@ -433,7 +434,7 @@ afterwards; none is a defect that a caller cannot work around.
 | `logix.Client.Template` | Returns the template that the client keeps | A copy |
 | Outcomes and access | Three outcome types and two of the external access, one for each package | One of each |
 | `client.Conn` | Has no `Done` and `Err`, as `Client` and `IO` have | Additions, possible later |
-| `eds.Connection.Class` | -1 when the file names several classes | A second result |
+| `eds.Connection.Class` | The lowest of several classes, without a sign of the others; -1 for none | A list |
 
 
 ### What depends on what
